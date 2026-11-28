@@ -136,13 +136,21 @@ export function portalsForPlace(
   // Nearest first: the city, then the county, then the state.
   local.sort((a, b) => LEVEL_ORDER.indexOf(a.level) - LEVEL_ORDER.indexOf(b.level));
 
+  // National pages only for a known country, best match first: a page that
+  // shares more of the topic's words, or shares one in its name, comes first.
   const terms = queryTerms(topic).filter((term) => term.length > 2 && !COMMON_TOPIC_WORDS.has(term));
-  const national = terms.length
-    ? PORTALS.filter((portal) => {
-        if (portal.level !== 'federal' || (country && fold(portal.country) !== country)) return false;
-        const words = new Set(queryTerms(`${portal.name} ${portal.notes}`));
-        return terms.some((term) => words.has(term));
-      }).slice(0, MAX_NATIONAL_PORTALS)
+  const national = terms.length && country
+    ? PORTALS.filter((portal) => portal.level === 'federal' && fold(portal.country) === country)
+        .map((portal, index) => {
+          const named = new Set(queryTerms(portal.name));
+          const words = new Set(queryTerms(`${portal.name} ${portal.notes}`));
+          const score = terms.reduce((sum, term) => sum + (named.has(term) ? 2 : words.has(term) ? 1 : 0), 0);
+          return { portal, index, score };
+        })
+        .filter((entry) => entry.score > 0)
+        .sort((a, b) => b.score - a.score || a.index - b.index)
+        .slice(0, MAX_NATIONAL_PORTALS)
+        .map((entry) => entry.portal)
     : [];
   return [...local, ...national].slice(0, MAX_PORTALS_FOR_PLACE).map((portal) => ({ ...portal }));
 }

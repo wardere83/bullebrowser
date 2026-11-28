@@ -189,10 +189,11 @@ describe('applyFilters', () => {
   });
 
   it('place: a comparison that cannot be settled removes nothing', () => {
-    // The county listing gives its state only as a code; the filter gives a name.
+    // A US state asked for by name is compared with a listing's state code, so
+    // this is settled now: New Jersey keeps Essex County and drops Los Angeles.
     expect(
       kept([essex, losAngelesCounty], { place: { country: 'US', region: 'New Jersey', county: '', city: '' } }),
-    ).toEqual(['essex county', 'la county']);
+    ).toEqual(['essex county']);
     const unplaced = listing('somewhere', { level: 'state', region: '', jurisdiction: '' });
     const unnamed = listing('some city', { level: 'city', region: '', jurisdiction: '' });
     expect(
