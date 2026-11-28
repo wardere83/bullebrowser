@@ -46,6 +46,7 @@ jobs:
     # publish_release=true) — used to hard-fail unsigned/un-notarized macOS builds.
     env:
       IS_RELEASE: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true')) && '1' || '0' }}
+      HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' && '1' || '0' }}
     strategy:
       fail-fast: false
       matrix:
@@ -258,6 +259,19 @@ jobs:
             echo "Preflight passed — ready to sign and notarize."
           fi
 
+      # Once the downloads-only repository and its RELEASES_TOKEN secret exist,
+      # new builds look for updates there. The release job mirrors every
+      # release into it, and the code repository keeps getting each release
+      # too, so installs made before the switch keep updating.
+      - name: Send app updates through the downloads repository
+        if: env.HAS_RELEASES_TOKEN == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i.bak 's/^  repo: bullebrowser$/  repo: bullebrowser-downloads/' apps/desktop/electron-builder.yml
+          rm -f apps/desktop/electron-builder.yml.bak
+          grep -q '^  repo: bullebrowser-downloads$' apps/desktop/electron-builder.yml
+
       # Publish only from the final release job, after every platform succeeds.
       # electron-builder otherwise publishes per-platform as soon as it finishes.
       - name: Build, sign & notarize macOS installer
@@ -390,6 +404,8 @@ jobs:
     name: Publish GitHub Release
     needs: [build, agent-benchmark]
     runs-on: ubuntu-22.04
+    env:
+      HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' && '1' || '0' }}
     permissions:
       contents: write
       actions: write
@@ -470,6 +486,26 @@ jobs:
           fail_on_unmatched_files: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # The downloads-only repository holds installers and update files and
+      # nothing else, so the code repository can be made private later
+      # without breaking downloads or updates. Skipped until RELEASES_TOKEN
+      # (contents read/write on that repository only) is saved.
+      - name: Mirror release to the downloads repository
+        if: env.HAS_RELEASES_TOKEN == '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: ${{ github.repository_owner }}/bullebrowser-downloads
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: BulleBrowser ${{ steps.release_meta.outputs.tag }}
+          body: BulleBrowser ${{ steps.release_meta.outputs.tag }}
+          files: release-assets/*
+          generate_release_notes: false
+          draft: false
+          prerelease: false
+          make_latest: true
+          fail_on_unmatched_files: false
 
       - name: Refresh website downloads
         env:
