@@ -3,13 +3,17 @@ import path from 'node:path';
 
 const repoOwner = process.env.NEXT_PUBLIC_REPO_OWNER || 'wardere83';
 const repoName = process.env.NEXT_PUBLIC_REPO_NAME || 'bullebrowser';
+// Installers and update files are mirrored into a downloads-only repository.
+// The site reads it first and falls back to the code repository until it
+// holds a release, so the code repository can later be made private.
+const downloadsRepoName = process.env.RELEASE_DOWNLOADS_REPO || 'bullebrowser-downloads';
 const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
 // Deploys opt in to failing the build when release data is unavailable.
 const strict = process.env.RELEASE_MANIFEST_STRICT === '1';
 const MAX_ATTEMPTS = 3;
 const RETRY_BASE_MS = 2_000;
 
-const url = `https://api.github.com/repos/${repoOwner}/${repoName}/releases?per_page=15`;
+const releasesUrl = (name) => `https://api.github.com/repos/${repoOwner}/${name}/releases?per_page=15`;
 const outDir = path.resolve('public');
 // Public: what the download page shows (versions, sizes, dates). It names no
 // host, repository or release notes, because anyone can open it.
@@ -83,7 +87,8 @@ export function summarize(releases) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isTransient = (status) => status === 429 || status === 403 || status >= 500;
 
-async function fetchReleases() {
+// Resolves to null when the repository does not exist (yet) or is not public.
+async function fetchReleases(url, { missingOk = false } = {}) {
   let useToken = Boolean(token);
   let lastError;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
@@ -95,6 +100,7 @@ async function fetchReleases() {
         },
       });
       if (res.ok) return await res.json();
+      if (missingOk && res.status === 404) return null;
       lastError = new Error(`Failed to fetch releases: ${res.status} ${res.statusText}`);
       // A rejected token must not block a public read: retry anonymously.
       if (res.status === 401 && useToken) {
@@ -113,11 +119,13 @@ async function fetchReleases() {
 async function main() {
   let releases;
   try {
-    releases = await fetchReleases();
+    const mirrored = await fetchReleases(releasesUrl(downloadsRepoName), { missingOk: true });
+    const hasInstallers = (mirrored ?? []).some((r) => !r.draft && (r.assets ?? []).length > 0);
+    releases = hasInstallers ? mirrored : await fetchReleases(releasesUrl(repoName));
   } catch (error) {
     if (strict) throw error;
-    // lib/releases.ts falls back to the live API when the manifest is absent,
-    // so a stale file must not survive and a missing one must not block builds.
+    // A stale file must not survive, and a missing one must not block local
+    // builds: the download page then says the list is unavailable.
     await rm(outFile, { force: true });
     await rm(sourcesFile, { force: true });
     console.warn(`[release-manifest] ${error?.message ?? error}. Skipping manifest; the download page will say the list is unavailable.`);
