@@ -352,7 +352,7 @@ export async function startAgentRun(
           browserSearch: browserSearch({ runtime, activeTabId: () => ctx.activeTabId, signal: controller.signal, fundingOnly,
             presentAction: (tabId, action, signal) => runtime.presentAction(tabId, action, signal),
           }),
-        })), ...grounding.tools, calculatorTool(), ...notesTools(assistantNotes), ...connectorTools({
+        })), ...grounding.tools, calculatorTool(), ...notesTools(assistantNotes, { userMessage: req.userMessage }), ...connectorTools({
           enabled: async () => enabledConnectors(),
           catalog: async () => connectorCatalog(),
           authorize: () => ask('Allow this task to open an enabled connector in your browser?', 'browse_access'),

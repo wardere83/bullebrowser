@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculatorTool, dateContext, evaluateExpression, noteLooksSensitive, notesTools, type AssistantNote } from './assistant-tools.js';
+import { asksAboutNotes, calculatorTool, dateContext, evaluateExpression, noteLooksSensitive, notesTools, type AssistantNote } from './assistant-tools.js';
 
 describe('calculator', () => {
   it.each([
@@ -45,6 +45,19 @@ describe('notes', () => {
     await expect(recall!.execute({ query: 'ohio' })).resolves.toMatchObject({ count: 1 });
     await forget!.execute({ id: notes[0]!.id });
     expect(notes).toHaveLength(0);
+  });
+
+  it('offers the notes only when the user brings them up', () => {
+    const { store } = memory();
+    for (const message of ['Find workforce grants in Seattle', 'Any deadlines before March?', 'Build a strategy for a youth program']) {
+      expect(asksAboutNotes(message)).toBe(false);
+      expect(notesTools(store, { userMessage: message })).toEqual([]);
+    }
+    for (const message of ['Remember that we are a nonprofit', 'What is in my notes?', 'Forget the Ohio note', 'Use what I told you last time']) {
+      expect(asksAboutNotes(message)).toBe(true);
+      expect(notesTools(store, { userMessage: message }).map((tool) => tool.name)).toEqual(['remember_note', 'recall_notes', 'forget_note']);
+    }
+    expect(notesTools(store)).toHaveLength(3);
   });
 
   it('refuses anything that looks like a secret', async () => {

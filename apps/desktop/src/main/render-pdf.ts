@@ -7,7 +7,8 @@ import { BrowserWindow, session } from 'electron';
 const PARTITION = 'bb-pdf-render';
 let guarded = false;
 
-export async function renderPdf(html: string): Promise<Buffer> {
+/** `pageRanges` (for example "1-2") prints only those pages. */
+export async function renderPdf(html: string, options: { pageRanges?: string } = {}): Promise<Buffer> {
   const ses = session.fromPartition(PARTITION, { cache: false });
   if (!guarded) {
     ses.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !details.url.startsWith('data:') }));
@@ -24,7 +25,12 @@ export async function renderPdf(html: string): Promise<Buffer> {
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (event) => event.preventDefault());
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-    return await win.webContents.printToPDF({ pageSize: 'Letter', printBackground: true, preferCSSPageSize: true });
+    return await win.webContents.printToPDF({
+      pageSize: 'Letter',
+      printBackground: true,
+      preferCSSPageSize: true,
+      ...(options.pageRanges ? { pageRanges: options.pageRanges } : {}),
+    });
   } finally {
     if (!win.isDestroyed()) win.destroy();
   }

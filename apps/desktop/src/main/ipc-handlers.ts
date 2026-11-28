@@ -29,8 +29,9 @@ import { feedbackStore } from './storage/feedback.js';
 import { createFeedbackSyncer } from './feedback-sync.js';
 import { assistantNotes } from './storage/assistant-notes.js';
 import { feedbackExport, feedbackMailto, normalizeFeedbackInput } from '../shared/feedback.js';
-import { briefHtml, buildBrief, collectPlaybooks } from '../shared/strategy-brief.js';
+import { buildBrief, collectPlaybooks } from '../shared/strategy-brief.js';
 import { renderPdf } from './render-pdf.js';
+import { renderBriefPdf } from './brief-pdf.js';
 import { startFundingPlatform } from './funding/platform.js';
 import { transcribeAudio } from './voice.js';
 import { prepareSpeech, synthesizeAudio } from './speech.js';
@@ -183,7 +184,7 @@ export function registerIpc(win: BrowserWindow, getWindow: () => BrowserWindow |
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
     });
     if (result.canceled || !result.filePath) return false;
-    writeFileSync(result.filePath, await renderPdf(briefHtml(brief, product.name)));
+    writeFileSync(result.filePath, await renderBriefPdf(playbooks, now, renderPdf, { product: product.name, brief }));
     return true;
   });
 

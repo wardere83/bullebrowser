@@ -28,6 +28,36 @@ export const BRIEF_FULL_LIMIT = 4;
 /** How many points each part of an opportunity keeps in the brief. */
 export const BRIEF_POINTS = 4;
 
+/**
+ * The brief must fit on two Letter pages. A playbook can carry long points, so
+ * the brief is built at the fullest of these levels whose text fits the word
+ * budget, and the PDF is checked again after it is printed (see the brief PDF
+ * handler), moving down a level while it runs past two pages.
+ */
+export interface BriefLevel {
+  /** Opportunities covered in full; the rest are named in one line each. */
+  full: number;
+  /** Points kept in each part of an opportunity. */
+  points: number;
+  risks: number;
+  /** Longest a single point may run, in characters, cut at a word. */
+  chars: number;
+}
+
+export const BRIEF_LEVELS: readonly BriefLevel[] = [
+  { full: BRIEF_FULL_LIMIT, points: BRIEF_POINTS, risks: 3, chars: 220 },
+  { full: 3, points: 3, risks: 2, chars: 190 },
+  { full: 2, points: 3, risks: 2, chars: 170 },
+  { full: 2, points: 2, risks: 1, chars: 150 },
+  { full: 1, points: 2, risks: 1, chars: 130 },
+];
+
+/** About what two Letter pages of the brief's layout hold, with room to spare. */
+export const BRIEF_WORD_BUDGET = 950;
+
+/** The most pages the downloaded brief may run to. */
+export const BRIEF_MAX_PAGES = 2;
+
 const keyOf = (playbook: StrategyPlaybook): string =>
   (playbook.opportunity || playbook.headline).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
@@ -104,6 +134,8 @@ export interface BriefOpportunity {
 }
 
 export interface StrategyBrief {
+  /** The index in BRIEF_LEVELS the brief was built at. */
+  level: number;
   title: string;
   date: string;
   summary: string[];
@@ -124,42 +156,81 @@ const sentence = (text: string): string => {
 const listInWords = (items: string[]): string =>
   items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 
+/** The text cut to at most `max` characters, at a word, ending in an ellipsis when cut. */
+export function clipText(text: string, max: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,;:.!?-]+$/, '')}…`;
+}
+
 const nameOf = (playbook: StrategyPlaybook): string => playbook.opportunity || playbook.headline;
 
-function opportunityOf(playbook: StrategyPlaybook, rank: number): BriefOpportunity {
+function opportunityOf(playbook: StrategyPlaybook, rank: number, level: BriefLevel): BriefOpportunity {
   const outlook = playbook.outlook ? OUTLOOK_WORDS[playbook.outlook] : undefined;
+  const point = (text: string) => clipText(sentence(text), level.chars);
   return {
     rank,
-    name: nameOf(playbook),
-    ...(playbook.funder ? { funder: playbook.funder } : {}),
-    ...(playbook.award ? { award: playbook.award } : {}),
+    name: clipText(nameOf(playbook), 120),
+    ...(playbook.funder ? { funder: clipText(playbook.funder, 80) } : {}),
+    ...(playbook.award ? { award: clipText(playbook.award, 80) } : {}),
     ...(outlook ? { outlook } : {}),
-    angle: sentence(playbook.headline),
-    ...(playbook.fit ? { fit: sentence(playbook.fit) } : {}),
-    requirements: (playbook.requirements ?? []).slice(0, BRIEF_POINTS).map(sentence),
-    winThemes: playbook.winThemes.slice(0, BRIEF_POINTS).map(sentence),
-    actions: playbook.actions.slice(0, BRIEF_POINTS).map((action) => {
+    angle: point(playbook.headline),
+    ...(playbook.fit ? { fit: point(playbook.fit) } : {}),
+    requirements: (playbook.requirements ?? []).slice(0, level.points).map(point),
+    winThemes: playbook.winThemes.slice(0, level.points).map(point),
+    actions: playbook.actions.slice(0, level.points).map((action) => {
       const who = action.owner ? ` (${action.owner}${action.when ? `, ${action.when}` : ''})` : action.when ? ` (${action.when})` : '';
-      return sentence(`${action.step.replace(/[.!?]$/, '')}${who}`);
+      return point(`${action.step.replace(/[.!?]$/, '')}${who}`);
     }),
-    deadlines: (playbook.deadlines ?? []).slice(0, 3),
-    risks: (playbook.risks ?? []).slice(0, 3).map(sentence),
-    ...(playbook.nextMove ? { nextMove: sentence(playbook.nextMove) } : {}),
+    deadlines: (playbook.deadlines ?? []).slice(0, 3).map((line) => clipText(line, 100)),
+    risks: (playbook.risks ?? []).slice(0, level.risks).map(point),
+    ...(playbook.nextMove ? { nextMove: point(playbook.nextMove) } : {}),
     sources: (playbook.sources ?? []).slice(0, 2),
   };
+}
+
+const wordsIn = (text: string | undefined): number => (text ? text.split(/\s+/).filter(Boolean).length : 0);
+
+/** The words the brief prints, sources aside (they are not printed). */
+export function briefWords(brief: StrategyBrief): number {
+  let words = wordsIn(brief.title) + brief.summary.reduce((sum, line) => sum + wordsIn(line), 0);
+  words += brief.priorities.reduce((sum, line) => sum + wordsIn(line), 0);
+  for (const item of brief.opportunities) {
+    words += wordsIn(item.name) + wordsIn(item.funder) + wordsIn(item.award) + wordsIn(item.deadlines[0]) + wordsIn(item.angle) + wordsIn(item.fit) + wordsIn(item.nextMove);
+    for (const list of [item.requirements, item.winThemes, item.actions, item.risks]) words += list.reduce((sum, line) => sum + wordsIn(line), 0);
+  }
+  for (const item of brief.alsoConsidered) words += wordsIn(item.name) + wordsIn(item.angle) + 2;
+  return words;
 }
 
 const dateWords = (now: number): string =>
   new Date(now).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 
-/** The brief for the conversation's playbooks, best first. */
-export function buildBrief(playbooks: readonly StrategyPlaybook[], now: number): StrategyBrief {
+/**
+ * The brief for the conversation's playbooks, best first. Without a level it
+ * is built at the fullest level that fits the two page word budget; the PDF
+ * handler passes a level to step down further when the printed brief still
+ * runs long.
+ */
+export function buildBrief(playbooks: readonly StrategyPlaybook[], now: number, options: { level?: number } = {}): StrategyBrief {
+  if (options.level !== undefined) return briefAt(playbooks, now, Math.max(0, Math.min(BRIEF_LEVELS.length - 1, Math.floor(options.level))));
+  let brief = briefAt(playbooks, now, 0);
+  for (let level = 1; level < BRIEF_LEVELS.length && briefWords(brief) > BRIEF_WORD_BUDGET; level += 1) {
+    brief = briefAt(playbooks, now, level);
+  }
+  return brief;
+}
+
+function briefAt(playbooks: readonly StrategyPlaybook[], now: number, levelIndex: number): StrategyBrief {
+  const level = BRIEF_LEVELS[levelIndex]!;
   const ranked = rankPlaybooks(playbooks, now);
-  const full = ranked.slice(0, BRIEF_FULL_LIMIT).map((playbook, index) => opportunityOf(playbook, index + 1));
-  const rest = ranked.slice(BRIEF_FULL_LIMIT).map((playbook) => ({
-    name: nameOf(playbook),
+  const full = ranked.slice(0, level.full).map((playbook, index) => opportunityOf(playbook, index + 1, level));
+  const rest = ranked.slice(level.full).map((playbook) => ({
+    name: clipText(nameOf(playbook), 120),
     ...(playbook.outlook ? { outlook: OUTLOOK_WORDS[playbook.outlook] } : {}),
-    angle: sentence(playbook.headline),
+    angle: clipText(sentence(playbook.headline), Math.round(level.chars * 0.6)),
   }));
 
   const summary: string[] = [];
@@ -182,7 +253,7 @@ export function buildBrief(playbooks: readonly StrategyPlaybook[], now: number):
       .filter((entry): entry is { playbook: StrategyPlaybook; due: number } => entry.due !== null && entry.due >= now - 86_400_000)
       .sort((a, b) => a.due - b.due)[0];
     if (firstDue) {
-      summary.push(`The nearest deadline is for ${nameOf(firstDue.playbook)}: ${firstDue.playbook.deadlines?.[0] ?? ''}. Confirm every date on the funder's own page before you plan around it.`);
+      summary.push(`The nearest deadline is for ${clipText(nameOf(firstDue.playbook), 120)}: ${clipText(firstDue.playbook.deadlines?.[0] ?? '', 100)}. Confirm every date on the funder's own page before you plan around it.`);
     } else {
       summary.push("Confirm every date and requirement on the funder's own page before you plan around it.");
     }
@@ -206,10 +277,11 @@ export function buildBrief(playbooks: readonly StrategyPlaybook[], now: number):
   }
 
   return {
+    level: levelIndex,
     title: 'Funding Strategy Brief',
     date: dateWords(now),
     summary,
-    priorities: priorities.slice(0, 5),
+    priorities: priorities.slice(0, level.full + 1),
     opportunities: full,
     alsoConsidered: rest,
   };
