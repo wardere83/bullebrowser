@@ -119,8 +119,15 @@ async function fetchReleases(url, { missingOk = false } = {}) {
 async function main() {
   let releases;
   try {
-    const mirrored = await fetchReleases(releasesUrl(downloadsRepoName), { missingOk: true });
-    const hasInstallers = (mirrored ?? []).some((r) => !r.draft && (r.assets ?? []).length > 0);
+    // A failed read of the downloads repository must not block the build
+    // while the code repository still has the releases.
+    const mirrored = await fetchReleases(releasesUrl(downloadsRepoName), { missingOk: true }).catch((error) => {
+      console.warn(`[release-manifest] Downloads repository unavailable (${error?.message ?? error}); using the code repository.`);
+      return null;
+    });
+    const hasInstallers = (mirrored ?? []).some(
+      (r) => !r.draft && (r.assets ?? []).some((a) => classify(a.name) && classify(a.name) !== 'checksums'),
+    );
     releases = hasInstallers ? mirrored : await fetchReleases(releasesUrl(repoName));
   } catch (error) {
     if (strict) throw error;
