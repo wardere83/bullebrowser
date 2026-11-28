@@ -4,7 +4,7 @@ import type { NativeMobile } from '../../../mobile/src/native';
 
 test('mobile adapter executes the real shared page scripts against HTML', async ({ page }) => {
   await page.setContent(
-    '<main><h1>Official grant portal</h1><p>Applications close on December 15.</p><form><label>Name<input name="name"></label><label>Program<select><option>Health</option><option>Education</option></select></label><button>Submit application</button></form><a href="https://agency.gov/opportunity">Official source</a></main>',
+    '<main><h1>Official grant portal</h1><p>Applications close on December 15.</p><form><label>Name<input name="name"></label><label>Email<input type="email" name="email"></label><label>Program<select><option>Health</option><option>Education</option></select></label><button>Submit application</button></form><a href="https://agency.gov/opportunity">Official source</a></main>',
   );
   await page.evaluate(() => {
     document.querySelector('form')!.addEventListener('submit', (event) => {

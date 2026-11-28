@@ -472,7 +472,7 @@ export function createFundingHandlers(parts: HandlerParts): FundingHandlers {
       portals: (_context, filter) =>
         listPortals({
           ...(typeof filter?.level === 'string' ? { level: filter.level as GeoLevel } : {}),
-          ...(typeof filter?.country === 'string' ? { country: filter.country.slice(0, 2) } : {}),
+          ...(typeof filter?.country === 'string' ? { country: filter.country.slice(0, 80) } : {}),
           ...(typeof filter?.region === 'string' ? { region: filter.region.slice(0, 80) } : {}),
         }),
       suggestFilters: (context) => knowledge.suggestFilters(organizationOf(context)),

@@ -107,6 +107,15 @@ describe('effectiveLevel', () => {
     expect(effectiveLevel(ontario, '')).toBe('state');
     expect(levelFrom('county', 'US', '')).toBe('county');
   });
+
+  it('reads the country however it is written, so federal funding is never called foreign at home', () => {
+    for (const country of ['United States', 'USA', 'U.S.', 'u.s.a.', 'United States of America', 'America']) {
+      expect(effectiveLevel(federal, country), country).toBe('federal');
+      expect(effectiveLevel(newJersey, country), country).toBe('state');
+    }
+    expect(effectiveLevel(federal, 'Canada')).toBe('international');
+    expect(effectiveLevel(ontario, 'Canada')).toBe('state');
+  });
 });
 
 describe('applyFilters', () => {
@@ -180,10 +189,11 @@ describe('applyFilters', () => {
   });
 
   it('place: a comparison that cannot be settled removes nothing', () => {
-    // The county listing gives its state only as a code; the filter gives a name.
+    // A US state asked for by name is compared with a listing's state code, so
+    // this is settled now: New Jersey keeps Essex County and drops Los Angeles.
     expect(
       kept([essex, losAngelesCounty], { place: { country: 'US', region: 'New Jersey', county: '', city: '' } }),
-    ).toEqual(['essex county', 'la county']);
+    ).toEqual(['essex county']);
     const unplaced = listing('somewhere', { level: 'state', region: '', jurisdiction: '' });
     const unnamed = listing('some city', { level: 'city', region: '', jurisdiction: '' });
     expect(
@@ -438,6 +448,29 @@ describe('sourceOutsidePlace', () => {
     ).toBe(false);
     expect(
       sourceOutsidePlace(source('state', { region: 'CA' }, 'California'), { ...anywhere, region: 'New Jersey' }),
+    ).toBe(true);
+  });
+
+  it('searches the state’s own source when the country or state is written out in full', () => {
+    const california = source('state', { region: 'CA' }, 'California');
+    for (const country of ['United States', 'USA', 'U.S.', 'United States of America']) {
+      for (const region of ['California', 'CA', 'ca']) {
+        expect(sourceOutsidePlace(california, { country, region, county: '', city: '' }), `${country} ${region}`).toBe(false);
+      }
+      expect(sourceOutsidePlace(california, { country, region: 'Washington', county: '', city: '' }), country).toBe(true);
+    }
+    // A state named in full is compared with a source that states only its code.
+    const washingtonCity = source('city', { region: 'WA', city: 'Seattle' });
+    expect(sourceOutsidePlace(washingtonCity, { country: 'United States', region: 'Washington', county: '', city: 'Seattle' })).toBe(false);
+    expect(sourceOutsidePlace(washingtonCity, { country: 'United States', region: 'Oregon', county: '', city: '' })).toBe(true);
+    // Western Australia is not Washington, however the request is written.
+    expect(
+      sourceOutsidePlace(source('state', { country: 'AU', region: 'WA' }, 'Western Australia'), {
+        country: 'United States',
+        region: 'Washington',
+        county: '',
+        city: '',
+      }),
     ).toBe(true);
   });
 });

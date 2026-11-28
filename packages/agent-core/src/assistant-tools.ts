@@ -204,14 +204,30 @@ export function noteLooksSensitive(text: string): boolean {
   return SECRET_PATTERNS.some((pattern) => pattern.test(text));
 }
 
-export function notesTools(store: AssistantNotesStore): ApiTool[] {
+// Saved notes stay out of a request unless the user brings them up. Without
+// this, the model reads old notes into a new request on its own (an earlier
+// organization, a past focus) and the answer leans on details nobody gave it.
+const NOTES_REQUEST =
+  /\b(?:notes?|remember|remembered|recall|forget|forgot|keep in mind|keep that|save that|save this|last time|previous(?:ly)? (?:chat|conversation|session)|earlier (?:chat|conversation|session)|what i (?:told|said to) you|as i (?:said|told you|mentioned)|you know about (?:me|us))\b/i;
+
+/** True when the user's own message asks about saved notes or what they said before. */
+export function asksAboutNotes(message: string): boolean {
+  return NOTES_REQUEST.test(message);
+}
+
+/**
+ * The notes tools. They are offered only for a message that brings notes up
+ * (see asksAboutNotes): otherwise none is given to the model, so nothing saved
+ * earlier finds its way into a request that did not ask for it.
+ */
+export function notesTools(store: AssistantNotesStore, options: { userMessage?: string } = {}): ApiTool[] {
+  if (options.userMessage !== undefined && !asksAboutNotes(options.userMessage)) return [];
   return [
     {
       name: 'remember_note',
       description:
-        "Save a short note the user wants kept for later conversations: their organization's focus, a " +
-        'preference about how they like answers, an opportunity they are pursuing, a deadline they care ' +
-        'about. Save only what the user told you or asked you to keep, in one plain sentence. Never save ' +
+        'Save a short note only when the user asks you to remember or keep something for later conversations. ' +
+        'Save what they asked you to keep, in one plain sentence. Never save on your own initiative, and never save ' +
         'passwords, card, bank or ID numbers, keys, health details or anything about other people\'s private lives.',
       inputSchema: {
         type: 'object',
@@ -234,8 +250,9 @@ export function notesTools(store: AssistantNotesStore): ApiTool[] {
     {
       name: 'recall_notes',
       description:
-        'Read the notes the user asked you to keep from earlier conversations. Check them when a request ' +
-        'may depend on what you were told before: their organization, preferences, opportunities in progress.',
+        'Read the notes the user asked you to keep from earlier conversations. Use this only when the user asks ' +
+        'about their notes or what they told you before. Never use a note to fill in details of a new request ' +
+        '(who is applying, where, what for): work from what the user says now.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,

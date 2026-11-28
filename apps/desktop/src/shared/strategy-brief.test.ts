@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StrategyPlaybook } from '@bullebrowser/agent-core';
-import { BRIEF_FULL_LIMIT, briefHtml, buildBrief, collectPlaybooks, deadlineTime, rankPlaybooks } from './strategy-brief.js';
+import { BRIEF_FULL_LIMIT, BRIEF_LEVELS, BRIEF_WORD_BUDGET, briefHtml, briefWords, buildBrief, clipText, collectPlaybooks, deadlineTime, rankPlaybooks } from './strategy-brief.js';
 
 const NOW = Date.UTC(2026, 10, 28);
 
@@ -48,6 +48,45 @@ describe('strategy brief', () => {
     expect(brief.opportunities).toHaveLength(BRIEF_FULL_LIMIT);
     expect(brief.alsoConsidered).toHaveLength(2);
     expect(brief.summary.join(' ')).toMatch(/Pursue Program 1 first/);
+  });
+
+  it('cuts long points at a word', () => {
+    expect(clipText('Short point.', 40)).toBe('Short point.');
+    const cut = clipText('Build a coalition of employers, training providers and community colleges across the region', 40);
+    expect(cut.length).toBeLessThanOrEqual(40);
+    expect(cut.endsWith('…')).toBe(true);
+    expect(cut).not.toMatch(/\s…$/);
+  });
+
+  it('keeps a long-winded strategy within the two page word budget', () => {
+    const long = (topic: string) =>
+      `${topic} with a detailed plan that names every partner, every measurable outcome, every reporting date and the budget line that pays for it, so reviewers can score it quickly`;
+    const verbose = Array.from({ length: 7 }, (_, i) =>
+      playbook({
+        opportunity: `Program ${i + 1}`,
+        outlook: 'strong',
+        headline: long('Win it'),
+        fit: long('It fits'),
+        requirements: [long('Need one'), long('Need two'), long('Need three'), long('Need four')],
+        winThemes: [long('Theme one'), long('Theme two'), long('Theme three'), long('Theme four')],
+        actions: [1, 2, 3, 4].map((n) => ({ step: long(`Step ${n}`), owner: 'you', when: 'this week' })),
+        risks: [long('Risk one'), long('Risk two'), long('Risk three')],
+        nextMove: long('Call the program officer'),
+        deadlines: ['2027-02-01'],
+      }));
+    const roomy = buildBrief(verbose, NOW, { level: 0 });
+    expect(briefWords(roomy)).toBeGreaterThan(BRIEF_WORD_BUDGET);
+    const brief = buildBrief(verbose, NOW);
+    expect(brief.level).toBeGreaterThan(0);
+    expect(brief.opportunities.length + brief.alsoConsidered.length).toBe(7);
+    expect(briefWords(brief)).toBeLessThan(briefWords(roomy));
+    const shortest = buildBrief(verbose, NOW, { level: BRIEF_LEVELS.length - 1 });
+    expect(briefWords(shortest)).toBeLessThanOrEqual(BRIEF_WORD_BUDGET);
+  });
+
+  it('leaves a typical strategy at full detail', () => {
+    const brief = buildBrief([playbook({ opportunity: 'Main Street Fund', requirements: ['Two years of audited financials'] })], NOW);
+    expect(brief.level).toBe(0);
   });
 
   it('renders a self-contained page with what a successful proposal needs', () => {

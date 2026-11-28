@@ -238,3 +238,47 @@ describe('grounding a chat in the active organization', () => {
     expect(noFunding.referenceContext.map((item) => item.label)).toEqual(['organization-profile']);
   });
 });
+
+describe('a fresh chat search', () => {
+  const freshTool = async (parts: ReturnType<typeof sources>) => {
+    const { groundFreshChat } = await import('./grounding.js');
+    const grounding = await groundFreshChat(parts as never, { signal: new AbortController().signal, now: NOW });
+    const found = grounding.tools.find((item) => item.name === 'funding_search_opportunities');
+    if (!found) throw new Error('no search tool');
+    return found;
+  };
+
+  it('passes a spelled out country through and lists the official Seattle pages to read', async () => {
+    const parts = sources();
+    const search = await freshTool(parts);
+    const result = (await search.execute({ query: 'youth', country: 'United States', region: 'Washington', city: 'Seattle' })) as {
+      officialSitesToCheck?: { url: string; level: string }[];
+      officialSitesNote?: string;
+    };
+    expect(parts.opportunities.search).toHaveBeenCalledWith(
+      expect.objectContaining({ organization: expect.objectContaining({ country: 'United States', region: 'Washington' }) }),
+    );
+    const urls = (result.officialSitesToCheck ?? []).map((site) => site.url);
+    expect(urls.some((url) => url.includes('seattle.gov'))).toBe(true);
+    expect(urls.some((url) => url.includes('dfi.wa.gov'))).toBe(true);
+    expect(result.officialSitesNote).toContain('not searched automatically');
+  });
+
+  it('adds no official pages when the request names no place', async () => {
+    const search = await freshTool(sources());
+    const result = (await search.execute({ query: 'youth' })) as Record<string, unknown>;
+    expect(result).not.toHaveProperty('officialSitesToCheck');
+  });
+
+  it('still lists the official pages when the search itself fails', async () => {
+    const parts = sources();
+    parts.opportunities.search.mockRejectedValueOnce(new Error('offline'));
+    const search = await freshTool(parts);
+    const result = (await search.execute({ query: 'export', country: 'USA', region: 'WA' })) as {
+      error?: string;
+      officialSitesToCheck?: { url: string }[];
+    };
+    expect(result.error).toBeTruthy();
+    expect((result.officialSitesToCheck ?? []).some((site) => site.url.includes('commerce.wa.gov'))).toBe(true);
+  });
+});

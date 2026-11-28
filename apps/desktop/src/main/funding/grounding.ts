@@ -33,6 +33,7 @@ import {
 import type { ExtractedBlock } from '../documents/types.js';
 import type { IdentityService } from '../identity/service.js';
 import { readFilters } from '../opportunities/filters.js';
+import { portalsForPlace } from '../opportunities/portals.js';
 import { assertOpportunityId } from '../opportunities/saved-store.js';
 import type { OpportunityService } from '../opportunities/service.js';
 import { todayIn } from '../opportunities/status.js';
@@ -178,6 +179,21 @@ function listing(opportunity: Opportunity) {
 const failure = (error: unknown): { error: string } => ({
   error: isFundingError(error) ? error.message : 'That could not be completed. Try again.',
 });
+
+const OFFICIAL_SITES_NOTE =
+  'officialSitesToCheck lists official funding pages for this place that are not searched automatically. ' +
+  'Open the ones that fit the request in the browser and read their current listings before naming an opportunity from them; a page on this list says where to look, not that anything is open.';
+
+/** Official pages for the place that the search above cannot read itself. */
+function officialSites(place: { country?: string; region?: string; county?: string; city?: string }, query: string) {
+  return portalsForPlace(place, query).map((portal) => ({
+    name: portal.name,
+    publisher: portal.operator,
+    level: GEO_LEVEL_LABELS[portal.level],
+    url: portal.url,
+    about: portal.notes,
+  }));
+}
 
 const stringList = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
@@ -354,6 +370,7 @@ export async function groundChat(
             profileTerms: mayReadKnowledge ? await knowledge.profileTerms(organization.id) : [],
             signal: input.signal,
           });
+          const sites = officialSites(organization.location, filters.query);
           return {
             listings: result.opportunities.slice(0, MAX_LISTINGS).map(listing),
             found: result.opportunities.length,
@@ -365,6 +382,7 @@ export async function groundChat(
               message: report.message,
             })),
             note: 'These came from the official sources named, read just now. A source marked failed could not be read, so the list may be incomplete: say so. Never describe a listing as open unless its status is Active.',
+            ...(sites.length > 0 ? { officialSitesToCheck: sites, officialSitesNote: OFFICIAL_SITES_NOTE } : {}),
           };
         } catch (error) {
           return failure(error);
@@ -417,7 +435,7 @@ const FRESH_START =
   'assumption, say which one you made, and keep going rather than stopping to ask.';
 
 const PLACE_PROPERTIES = {
-  country: { type: 'string', description: 'Country of the applicant, for example "United States". Leave empty when the request does not say.' },
+  country: { type: 'string', description: 'Country of the applicant as the user wrote it, for example "United States", "USA" or "US". Leave empty when the request does not say.' },
   region: { type: 'string', description: 'State or region, for example "Washington" or "WA".' },
   county: { type: 'string', description: 'County, when the request names one.' },
   city: { type: 'string', description: 'City, when the request names one.' },
@@ -490,6 +508,7 @@ export async function groundFreshChat(
           place,
         });
         const result = await opportunities.search({ filters, organization: place, profileTerms: [], signal: input.signal });
+        const sites = officialSites(place, filters.query);
         return {
           listings: result.opportunities.slice(0, MAX_LISTINGS).map(listing),
           found: result.opportunities.length,
@@ -501,9 +520,11 @@ export async function groundFreshChat(
             message: report.message,
           })),
           note: 'These came from the official sources named, read just now. A source marked failed could not be read, so the list may be incomplete: say so. Never describe a listing as open unless its status is Active.',
+          ...(sites.length > 0 ? { officialSitesToCheck: sites, officialSitesNote: OFFICIAL_SITES_NOTE } : {}),
         };
       } catch (error) {
-        return failure(error);
+        const sites = officialSites(placeFrom(args), typeof args.query === 'string' ? args.query.slice(0, 200) : '');
+        return sites.length > 0 ? { ...failure(error), officialSitesToCheck: sites, officialSitesNote: OFFICIAL_SITES_NOTE } : failure(error);
       }
     },
   });

@@ -47,6 +47,7 @@ import {
 } from '../../shared/funding.js';
 import { FundingError } from '../funding/errors.js';
 import { queryTerms } from './normalize.js';
+import { countryKey, usStateCode } from './place-names.js';
 import { normalizeIsoDate } from './status.js';
 
 /** Where the organization doing the search is. */
@@ -66,8 +67,8 @@ const fold = (value: string): string => value.normalize('NFKC').trim().toLowerCa
  * what is foreign to it, so the tier is then left as the funder states it.
  */
 export function levelFrom(level: GeoLevel, country: string, organizationCountry: string): GeoLevel {
-  const theirs = fold(country);
-  const ours = fold(organizationCountry);
+  const theirs = countryKey(country);
+  const ours = countryKey(organizationCountry);
   if (!theirs) return 'international';
   if (ours && ours !== theirs) return 'international';
   return level;
@@ -148,10 +149,15 @@ function differentRegion(wanted: string, stated: string[]): boolean {
 
 function outsidePlace(footprint: Footprint, place: PlaceFilter): boolean {
   if (footprint.level === 'federal' || footprint.level === 'international') return false;
-  const wantedCountry = fold(place.country);
-  const country = fold(footprint.country);
+  const wantedCountry = countryKey(place.country);
+  const country = countryKey(footprint.country);
   if (wantedCountry && country && wantedCountry !== country) return true;
-  if (differentRegion(place.region, [footprint.region, footprint.regionName])) return true;
+  // A US state asked for by name ("Washington") is compared by its code, so it
+  // can be told apart from a source that states only a code.
+  const unitedStates = (!wantedCountry || wantedCountry === 'us') && (!country || country === 'us');
+  const wantedRegion = (unitedStates && usStateCode(place.region)) || place.region;
+  const statedRegion = (unitedStates && usStateCode(footprint.region)) || footprint.region;
+  if (differentRegion(wantedRegion, [statedRegion, footprint.regionName])) return true;
   return differentPlace(place.county, footprint.county) || differentPlace(place.city, footprint.city);
 }
 

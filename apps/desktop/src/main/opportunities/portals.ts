@@ -8,6 +8,8 @@
 // only answers a real browser, so those entries are kept.
 
 import type { GeoLevel, OfficialPortal } from '../../shared/funding.js';
+import { queryTerms } from './normalize.js';
+import { countryKey, usStateCode } from './place-names.js';
 
 // The data file is read through the bundler's file matcher, which builds it
 // into the app like any import. A plain import would do the same, but the
@@ -72,12 +74,83 @@ const wanted = (value: unknown): string => (typeof value === 'string' ? fold(val
  */
 export function listPortals(filter: PortalFilter = {}): OfficialPortal[] {
   const level = wanted(filter?.level);
-  const country = wanted(filter?.country);
-  const region = wanted(filter?.region);
+  const country = countryKey(wanted(filter?.country));
+  const region = regionKey(wanted(filter?.region), country);
   return PORTALS.filter(
     (portal) =>
       (!level || portal.level === level) &&
       (!country || fold(portal.country) === country) &&
       (!region || fold(portal.region) === region),
   ).map((portal) => ({ ...portal }));
+}
+
+/** A region as the directory writes it: a US state named in full becomes its code. */
+function regionKey(region: string, country: string): string {
+  if (!region) return '';
+  if (!country || country === 'us') return fold(usStateCode(region) || region);
+  return fold(region);
+}
+
+const placeWords = (value: string): string =>
+  fold(value)
+    .replace(/\b(?:city|county|of|the)\b/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+/** Words in nearly every portal's description, which say nothing about the topic. */
+const COMMON_TOPIC_WORDS = new Set([
+  'grant', 'grants', 'funding', 'fund', 'funds', 'program', 'programs', 'opportunity', 'opportunities',
+  'financial', 'support', 'community', 'services', 'and', 'for', 'the', 'nonprofit', 'nonprofits',
+]);
+
+const MAX_NATIONAL_PORTALS = 3;
+
+/** The most portals one request is pointed to. */
+export const MAX_PORTALS_FOR_PLACE = 8;
+
+/**
+ * The official sites, beyond the sources the app searches itself, that the
+ * user's place and topic point to: the state's, county's and city's own
+ * funding pages first, then national pages whose description shares a word
+ * with the topic (an SBIR request finds the SBIR topic sites). Each is a page
+ * to open and read, never a listing.
+ */
+export function portalsForPlace(
+  place: { country?: string; region?: string; county?: string; city?: string },
+  topic = '',
+): OfficialPortal[] {
+  const country = countryKey(place.country ?? '');
+  const region = regionKey(place.region ?? '', country);
+  const county = placeWords(place.county ?? '');
+  const city = placeWords(place.city ?? '');
+  const local = region
+    ? PORTALS.filter((portal) => {
+        if (portal.level !== 'state' && portal.level !== 'county' && portal.level !== 'city') return false;
+        if (country && fold(portal.country) !== country) return false;
+        if (fold(portal.region) !== region) return false;
+        if (portal.level === 'county' && county && placeWords(portal.jurisdiction) !== county) return false;
+        if (portal.level === 'city' && placeWords(portal.jurisdiction) !== city) return false;
+        return true;
+      })
+    : [];
+  // Nearest first: the city, then the county, then the state.
+  local.sort((a, b) => LEVEL_ORDER.indexOf(a.level) - LEVEL_ORDER.indexOf(b.level));
+
+  // National pages only for a known country, best match first: a page that
+  // shares more of the topic's words, or shares one in its name, comes first.
+  const terms = queryTerms(topic).filter((term) => term.length > 2 && !COMMON_TOPIC_WORDS.has(term));
+  const national = terms.length && country
+    ? PORTALS.filter((portal) => portal.level === 'federal' && fold(portal.country) === country)
+        .map((portal, index) => {
+          const named = new Set(queryTerms(portal.name));
+          const words = new Set(queryTerms(`${portal.name} ${portal.notes}`));
+          const score = terms.reduce((sum, term) => sum + (named.has(term) ? 2 : words.has(term) ? 1 : 0), 0);
+          return { portal, index, score };
+        })
+        .filter((entry) => entry.score > 0)
+        .sort((a, b) => b.score - a.score || a.index - b.index)
+        .slice(0, MAX_NATIONAL_PORTALS)
+        .map((entry) => entry.portal)
+    : [];
+  return [...local, ...national].slice(0, MAX_PORTALS_FOR_PLACE).map((portal) => ({ ...portal }));
 }

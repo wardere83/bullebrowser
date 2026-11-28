@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { GEO_LEVEL_LABELS, type GeoLevel, type OfficialPortal } from '../../shared/funding.js';
-import { listPortals } from './portals.js';
+import { listPortals, MAX_PORTALS_FOR_PLACE, portalsForPlace } from './portals.js';
 
 /** The data file as it is on disk, to compare with what the directory shows. */
 const directory: unknown = JSON.parse(readFileSync(new URL('./data/official-portals.json', import.meta.url), 'utf8'));
@@ -96,7 +96,7 @@ describe('the directory of official portals', () => {
       const url = new URL(portal.url);
       expect(url.protocol, portal.id).toBe('https:');
       expect(url.username + url.password, portal.id).toBe('');
-      expect(portal.checkedOn, portal.id).toBe('2026-10-06');
+      expect(['2026-10-06', '2026-11-28'], portal.id).toContain(portal.checkedOn);
       expect(typeof portal.reachable, portal.id).toBe('boolean');
     }
   });
@@ -257,5 +257,33 @@ describe('listing portals', () => {
       name: 'California Grants Portal',
       reachable: true,
     });
+  });
+});
+
+describe('portalsForPlace', () => {
+  const ids = (portals: OfficialPortal[]) => portals.map((portal) => portal.id);
+
+  it('points a Seattle request to the city, county and state funding pages, nearest first', () => {
+    const found = portalsForPlace({ country: 'United States', region: 'Washington', county: 'King County', city: 'Seattle' });
+    expect(ids(found)).toContain('us-wa-seattle-human-services-funding-opportunities');
+    expect(ids(found)).toContain('us-wa-seattle-neighborhoods-funding-opportunities');
+    expect(ids(found)).toContain('us-wa-king-county-best-starts-for-kids-funding');
+    expect(ids(found)).toContain('us-wa-dfi-financial-education-grants');
+    expect(found[0]!.level).toBe('city');
+    expect(found.length).toBeLessThanOrEqual(MAX_PORTALS_FOR_PLACE);
+    expect(found.every((portal) => portal.region === 'WA' && portal.country === 'US')).toBe(true);
+  });
+
+  it('leaves out another city’s pages and another country’s region of the same code', () => {
+    const found = portalsForPlace({ country: 'US', region: 'WA', city: 'Spokane' });
+    expect(found.some((portal) => portal.level === 'city')).toBe(false);
+    expect(ids(found)).toContain('us-wa-commerce-step-export-vouchers');
+    expect(ids(found)).not.toContain('au-wa-western-australian-government-grants-and-subsidies');
+  });
+
+  it('adds national pages that share a word with the topic, and none for a place it cannot tell', () => {
+    expect(ids(portalsForPlace({ country: 'USA' }, 'SBIR research'))).toContain('us-sbir-gov-funding-opportunities-topics');
+    expect(portalsForPlace({ country: 'United States' }, 'grants funding')).toEqual([]);
+    expect(portalsForPlace({})).toEqual([]);
   });
 });
