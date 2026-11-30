@@ -431,8 +431,8 @@ export async function groundChat(
 
 const FRESH_START =
   'No organization profile is saved or used here. Treat each request on its own: work only from what the user says in this conversation ' +
-  '(who is applying, where, what for). When a detail that changes the answer is missing, such as the applicant type or the place, make a sensible ' +
-  'assumption, say which one you made, and keep going rather than stopping to ask.';
+  '(who is applying, where, what for). Do not assume the applicant type, tax status, geography, stage or experience. ' +
+  'When applicant details are missing, search broadly and report who the funder says can apply separately from the listing\'s search relevance.';
 
 const PLACE_PROPERTIES = {
   country: { type: 'string', description: 'Country of the applicant as the user wrote it, for example "United States", "USA" or "US". Leave empty when the request does not say.' },

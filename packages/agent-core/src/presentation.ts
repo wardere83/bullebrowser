@@ -1,3 +1,4 @@
+export { sourceDisplayUrl } from './source-display-url.js';
 import { destinationFingerprint, isBlockedDestination } from './destinations.js';
 
 const RESTRICTED_LABELS = [{ length: 10, fingerprint: '07cdcdb42f413b87' }];

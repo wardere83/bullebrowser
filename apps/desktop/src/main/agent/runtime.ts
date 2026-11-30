@@ -512,12 +512,13 @@ export class DesktopToolRuntime implements ToolRuntime {
     // and readable body text) so the agent can re-shape it without a
     // second navigation round-trip.
     const wc = this.wcFor(tabId);
+    const sourceUrl = wc.getURL();
     const structured = (await wc.executeJavaScript(EXTRACT_STRUCTURED)) as unknown;
     const readable = (await wc.executeJavaScript(EXTRACT_READABLE_TEXT)) as
       | { text: string }
       | { error: string };
     const text = 'text' in readable ? readable.text : '';
-    return { data: { _schema: schema, _document: structured, _text: text } };
+    return { data: { _schema: schema, _document: structured, _text: text, ...(wc.getURL() === sourceUrl ? { _sourceUrl: sourceUrl } : {}) } };
   }
 
   // These three are optional on ToolRuntime, but the tools are offered to the

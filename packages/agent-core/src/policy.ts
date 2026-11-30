@@ -1,4 +1,5 @@
 import type { PlanStep, PolicyDecision, TargetFacts } from './types.js';
+import { isSensitiveSourceParameter } from './source-display-url.js';
 import { BLOCKED_DESTINATION_MESSAGE, isBlockedDestination } from './destinations.js';
 
 // Blocking a typing action outright is a hard stop with no user override, so
@@ -132,9 +133,12 @@ export class PrivacyPolicyEngine implements PolicyEngine {
             let changed = false;
             if (url.username || url.password) { url.username = ''; url.password = ''; changed = true; }
             for (const key of [...url.searchParams.keys()]) {
-              if (/token|secret|api.?key|signature|credential|authorization|access.?key/i.test(key)) {
+              if (/token|secret|api.?key|signature|credential|authorization|access.?key/i.test(key) || isSensitiveSourceParameter(key, url.searchParams)) {
                 url.searchParams.set(key, '[REDACTED]'); changed = true;
               }
+            }
+            if (url.hash && !/^#(?:[a-z][a-z0-9_.-]{0,79}|!?\/[a-z0-9_./-]{1,200})$/i.test(url.hash)) {
+              url.hash = ''; changed = true;
             }
             return changed ? url.href : raw;
           } catch { return raw; }

@@ -15,6 +15,21 @@ it('distinguishes opened pages from read evidence, preserves excerpts and redact
   expect(report).toContain('Eligible: colleges.');
   expect(report).not.toMatch(/private|Private reasoning|javascript:/);
 });
+it('includes metadata-only extractions as sources in both reports without copying the body', async () => {
+  const { taskAuditJson } = await import('./task-report.js');
+  const steps: AgentStepEvent[] = [
+    { kind: 'tool_result', toolName: 'extract', output: { data: { _sourceUrl: 'https://agency.gov/#/notice/1', _readable: true, _text: 'DONOTEXPORT' } }, ts: 1 },
+    { kind: 'tool_result', toolName: 'extract', output: { data: { _sourceUrl: 'https://agency.gov/#/notice/2', _readable: false } }, ts: 2 },
+  ];
+  expect(taskSources(steps).map(({ url, read }) => [url, read])).toEqual([
+    ['https://agency.gov/#/notice/1', true], ['https://agency.gov/#/notice/2', false],
+  ]);
+  expect(taskReport(steps)).toContain('Read: <https://agency.gov/#/notice/1>');
+  const audit = taskAuditJson(steps, { consents: [] });
+  expect(JSON.parse(audit).sources).toHaveLength(2);
+  expect(audit + taskReport(steps)).not.toContain('DONOTEXPORT');
+});
+
 it('exports consent decisions and tool audit JSON without letting page text terminate its code block', () => {
   const report = taskReport([], { consents: [{ kind: 'destructive', approved: false, at: 1 }], calls: [{
     callId: 'call', name: 'read_page', input: {}, ok: true, result: '```', attempts: 1, startedAt: 1, durationMs: 10,
@@ -58,4 +73,36 @@ it('lists ignored page instructions once per source, without credential URLs', a
   expect(report).not.toMatch(/private|user:pass/);
   expect(JSON.parse(taskAuditJson(steps, { consents: [] })).pageInstructions).toHaveLength(3);
   expect(taskReport([])).not.toContain('Possible source instructions');
+});
+
+it('keeps public source routes, removes private fragments, and flags additional rules', async () => {
+  const { playbookMarkdown } = await import('./task-report.js');
+  const markdown = playbookMarkdown({
+    headline: 'Notice', scope: 'funding', winThemes: [], actions: [], moreApplicantQualifications: true,
+    applicantQualifications: [
+      { requirement: 'Nonprofit public route', sourceUrl: 'https://funder.gov/#/notices/42' },
+      { requirement: 'Local only', sourceUrl: 'https://agency.gov/notice?keyword=maritime&programCode=RFP42&api_key=PRIVATEKEY&session_id=PRIVATESESSION#access_token=PRIVATESECRET' },
+    ],
+  }).join('\n');
+  expect(markdown).toContain('https://funder.gov/#/notices/42');
+  expect(markdown).toContain('https://agency.gov/notice?keyword=maritime&programCode=RFP42&api_key=%5Bredacted%5D&session_id=%5Bredacted%5D>');
+  expect(markdown).not.toMatch(/PRIVATEKEY|PRIVATESESSION/);
+  expect(markdown).not.toContain('PRIVATESECRET');
+  expect(markdown).toContain('remaining rules and exceptions');
+});
+
+it('keeps Markdown action advice consistent with the funding brief', async () => {
+  const { playbookMarkdown } = await import('./task-report.js');
+  const listing = {
+    headline: 'Notice', scope: 'funding' as const, searchRelevance: 'high' as const,
+    winThemes: [], actions: [{ step: 'Register now' }], nextMove: 'Apply now',
+  };
+  const now = Date.UTC(2026, 10, 30);
+  const unknown = playbookMarkdown(listing, now).join(' ');
+  expect(unknown).toContain('Confirm applicant eligibility');
+  expect(unknown).not.toMatch(/Apply now|Register now/);
+  for (const overrides of [{ outlook: 'not a fit' as const }, { searchRelevance: 'low' as const }, { deadlines: ['Applications close 2026-11-20'] }]) {
+    const result = playbookMarkdown({ ...listing, ...overrides }, now).join(' ');
+    expect(result).not.toMatch(/Apply now|Register now/);
+  }
 });

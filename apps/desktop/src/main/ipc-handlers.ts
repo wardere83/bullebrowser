@@ -169,7 +169,7 @@ export function registerIpc(win: BrowserWindow, getWindow: () => BrowserWindow |
   handle(IPC.CONVERSATION_SCRATCHPAD, async (_e, id: string, text: string) => {
     conversationStore.setScratchpad(id, text, await activeOrganizationId());
   });
-  // The Session Scratchpad's strategy brief as a one or two page PDF.
+  // The Session Scratchpad's take-away PDF, generated only on explicit export.
   handle(IPC.CONVERSATION_BRIEF_PDF, async (event, id: string) => {
     appWindowOnly(event);
     const conversation = typeof id === 'string' ? conversationStore.get(id) : null;

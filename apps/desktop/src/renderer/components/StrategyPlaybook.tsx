@@ -2,6 +2,8 @@ import type { StrategyPlaybook as Playbook } from '@bullebrowser/agent-core';
 import { sanitizeAssistantText } from '@bullebrowser/agent-core/presentation';
 import { useId, useState } from 'react';
 import { Icon } from '../workspace/ui/icons.js';
+import { briefQualifications, fundingFollowThrough, isFundingPlaybook, searchRelevanceLabel } from '../../shared/strategy-brief.js';
+import { ApplicantQualifications } from './ApplicantQualifications.js';
 import { FeedbackBar } from './FeedbackBar.js';
 
 const OUTLOOK_TONE: Record<NonNullable<Playbook['outlook']>, string> = {
@@ -25,6 +27,9 @@ function hostOf(url: string): string {
 export function StrategyPlaybook({ playbook, live = false, feedbackKey }: { playbook: Playbook; live?: boolean; feedbackKey?: string }) {
   const [open, setOpen] = useState(true);
   const bodyId = useId();
+  const qualifications = briefQualifications(playbook, 8);
+  const funding = isFundingPlaybook(playbook);
+  const { actions, nextMove } = funding ? fundingFollowThrough(playbook, Date.now()) : playbook;
   const sources = (playbook.sources ?? []).filter((url) => /^https?:\/\//i.test(url));
   return (
     <section aria-label="Strategy playbook" className="border-t border-primary/20 bg-primary/[0.04] px-3 py-2.5 text-ink-primary">
@@ -42,6 +47,12 @@ export function StrategyPlaybook({ playbook, live = false, feedbackKey }: { play
       </button>
       {open && (
         <div id={bodyId} aria-live="polite" className="mt-2 space-y-2.5 pl-[22px]">
+          {funding && (
+            <>
+              <p className="text-ink-secondary">Search relevance: {searchRelevanceLabel(playbook)}. This is not an eligibility assessment.</p>
+              <ApplicantQualifications {...qualifications} />
+            </>
+          )}
           {playbook.fit && <p className="text-ink-secondary">{clean(playbook.fit)}</p>}
           {playbook.winThemes.length > 0 && (
             <div>
@@ -51,10 +62,10 @@ export function StrategyPlaybook({ playbook, live = false, feedbackKey }: { play
               ))}</ul>
             </div>
           )}
-          {playbook.actions.length > 0 && (
+          {actions.length > 0 && (
             <div>
               <h4 className="mb-1 text-[11px] font-medium text-ink-secondary">Action plan</h4>
-              <ol className="space-y-1">{playbook.actions.map((action, index) => (
+              <ol className="space-y-1">{actions.map((action, index) => (
                 <li key={`${index}-${action.step}`} className="flex gap-1.5">
                   <span className="w-4 shrink-0 text-right text-ink-secondary">{index + 1}.</span>
                   <span className="min-w-0">
@@ -83,8 +94,8 @@ export function StrategyPlaybook({ playbook, live = false, feedbackKey }: { play
               ))}</ul>
             </div>
           )}
-          {playbook.nextMove && (
-            <p className="rounded bg-surface px-2 py-1.5"><span className="font-medium">Next move: </span>{clean(playbook.nextMove)}</p>
+          {nextMove && (
+            <p className="rounded bg-surface px-2 py-1.5"><span className="font-medium">Next move: </span>{clean(nextMove)}</p>
           )}
           {sources.length > 0 && (
             <p className="text-[11px] text-ink-secondary">Based on {sources.map((url, index) => (

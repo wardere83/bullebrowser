@@ -8,7 +8,7 @@ import { runLocalAgent } from './local-agent.js';
 import { anthropicAuth, hasModelAccess } from './anthropic-auth.js';
 import { assertAllowedToolDestination } from './destinations.js';
 import { dateContext } from './assistant-tools.js';
-import { STRATEGY_INSTRUCTIONS, strategyTool } from './strategy.js';
+import { STRATEGY_INSTRUCTIONS, strategySourcePage, strategyTool } from './strategy.js';
 // The BulleBrowser agent loop.
 //
 // This is a real Claude tool-use loop: the model is given the browser tool
@@ -195,6 +195,10 @@ function previewOutput(output: unknown): unknown {
     if (typeof rec.pngBase64 === 'string') {
       return { pngBase64: `<png ${rec.pngBase64.length} bytes>` };
     }
+    const extracted = rec.data as { _text?: unknown; _sourceUrl?: unknown } | undefined;
+    if (typeof extracted?._text === 'string') {
+      return { data: { _readable: !!extracted._text.trim(), _sourceUrl: extracted._sourceUrl } };
+    }
     if (typeof rec.text === 'string') {
       return { ...rec, text: truncate(rec.text, 400) };
     }
@@ -243,6 +247,8 @@ export interface ToolCallRecord {
 export interface ToolCallHooks {
   /** Called after every call with its full record. */
   onRecord?: (record: ToolCallRecord) => void;
+  /** In-memory source observation before audit redaction. Never serialize the output. */
+  onVerifiedOutput?: (name: string, output: unknown) => void;
 }
 
 // Everything a browser tool returns is page-derived (text, titles, labels,
@@ -400,6 +406,7 @@ export async function executeToolCall(
   let verifiedOutput: unknown;
 
   const record = (outcome: ToolCallOutcome): ToolCallOutcome => {
+    if (!outcome.isError && verifiedOutput !== undefined) hooks.onVerifiedOutput?.(name, verifiedOutput);
     hooks.onRecord?.({
       callId,
       name,
@@ -408,7 +415,8 @@ export async function executeToolCall(
       ...(inspectedFacts ? { targetFacts: inspectedFacts } : {}),
       ...(!outcome.isError && verifiedOutput !== undefined ? { output: policy.redact(previewOutput(verifiedOutput)) } : {}),
       ...(outcome.errorCode ? { errorCode: outcome.errorCode } : {}),
-      result: policy.redact(truncate(outcome.imagePngBase64 ? '[screenshot]' : outcome.text, 4000)) as string,
+      result: policy.redact(truncate(outcome.imagePngBase64 ? '[screenshot]'
+        : name === 'extract' && !outcome.isError ? 'Structured extraction completed.' : outcome.text, 4000)) as string,
       attempts,
       startedAt,
       durationMs: Date.now() - startedAt,
@@ -781,6 +789,31 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
   const perceived = input.pageContext === false
     ? { memory: memory.all() }
     : (onStep({ type: 'thinking', detail: 'Reading the current page…' }), await retrieveContext(context, memory));
+  const readStrategySources = new Set<string>();
+  const rememberStrategySource = (value: unknown) => {
+    const page = strategySourcePage(value);
+    if (page) readStrategySources.add(page);
+  };
+  if (perceived.textSnippet?.trim()) rememberStrategySource(perceived.url);
+  const onVerifiedOutput: NonNullable<ToolCallHooks['onVerifiedOutput']> = (name, output) => {
+    if (name === 'read_page') {
+      const page = output as { url?: unknown; text?: unknown } | undefined;
+      if (typeof page?.text === 'string' && page.text.trim()) rememberStrategySource(page.url);
+    }
+    if (name === 'extract') {
+      const page = output as { data?: { _sourceUrl?: unknown; _text?: unknown } } | undefined;
+      if (typeof page?.data?._text === 'string' && page.data._text.trim()) rememberStrategySource(page.data._sourceUrl);
+    }
+    if (name === 'funding_get_opportunity') {
+      const detail = output as { listing?: { officialLink?: unknown; whoMayApply?: unknown; whoMayApplyAsWorded?: unknown }; description?: unknown; facts?: unknown } | undefined;
+      if (detail?.listing && (
+        (typeof detail.description === 'string' && detail.description.trim()) ||
+        (Array.isArray(detail.facts) && detail.facts.length) ||
+        (Array.isArray(detail.listing.whoMayApply) && detail.listing.whoMayApply.some((type) => typeof type === 'string' && type.trim())) ||
+        (typeof detail.listing.whoMayApplyAsWorded === 'string' && detail.listing.whoMayApplyAsWorded.trim())
+      )) rememberStrategySource(detail.listing.officialLink);
+    }
+  };
   progress.observeContext(perceived.url, perceived.textSnippet);
   if (perceived.url && perceived.textSnippet?.trim()) onStep({ type: 'source', data: { url: perceived.url, title: perceived.title, text: perceived.textSnippet.slice(0, 400) } });
   if (perceived.url) {
@@ -849,7 +882,7 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
   // The strategy playbook is declared from the first request, like every other
   // tool, so the tool list (part of the cached prompt) never changes mid-run.
   if (input.strategyPanel !== false) {
-    input = { ...input, extraTools: [...(input.extraTools ?? []), strategyTool(onStep)] };
+    input = { ...input, extraTools: [...(input.extraTools ?? []), strategyTool(onStep, (url) => readStrategySources.has(strategySourcePage(url) ?? ''))] };
   }
 
   // Merge host-supplied API tools in with the built-in browser tools so the
@@ -865,7 +898,7 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
   ];
 
   if (provider === 'openai') {
-    return runOpenAiTurns({ input, system, toolDefs, policy, gate, extraTools, budget, userTurnText, research, progress, planner });
+    return runOpenAiTurns({ input, system, toolDefs, policy, gate, extraTools, budget, userTurnText, research, progress, planner, onVerifiedOutput });
   }
 
   const client = new Anthropic({ ...anthropicAuth(input), ...(input.modelFetch ? { fetch: input.modelFetch, dangerouslyAllowBrowser: true } : {}) });
@@ -949,7 +982,7 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
       const charge = budget.charge(toolUse.name);
       if (!charge.ok) return { text: budgetExhausted(budget, onStep), isError: true };
       const outcome = await executeToolCall(toolUse.id, toolUse.name, toolUse.input,
-        context, policy, onStep, gate, extraTools, { onRecord: input.onToolRecord });
+        context, policy, onStep, gate, extraTools, { onRecord: input.onToolRecord, onVerifiedOutput });
       if (charge.warn) budgetWarning(budget, outcome, onStep);
       return outcome;
     }, new Set(extraTools.keys()));
@@ -1226,8 +1259,9 @@ async function runOpenAiTurns(args: {
   research: ResearchProgress;
   progress: TaskOutcomeTracker;
   planner?: GoalPlanner;
+  onVerifiedOutput: NonNullable<ToolCallHooks['onVerifiedOutput']>;
 }): Promise<string> {
-  const { input, system, toolDefs, policy, gate, extraTools, budget, userTurnText, research, progress, planner } = args;
+  const { input, system, toolDefs, policy, gate, extraTools, budget, userTurnText, research, progress, planner, onVerifiedOutput } = args;
   const { context, onStep } = input;
 
   const tools = toOpenAiTools(
@@ -1259,7 +1293,7 @@ async function runOpenAiTurns(args: {
       const charge = budget.charge(toolUse.name);
       if (!charge.ok) return { text: budgetExhausted(budget, onStep), isError: true };
       const outcome = await executeToolCall(toolUse.id, toolUse.name, toolUse.input,
-        context, policy, onStep, gate, extraTools, { onRecord: input.onToolRecord });
+        context, policy, onStep, gate, extraTools, { onRecord: input.onToolRecord, onVerifiedOutput });
       if (charge.warn) budgetWarning(budget, outcome, onStep);
       return outcome;
     }, new Set(extraTools.keys()));
@@ -1297,7 +1331,7 @@ async function runOpenAiTurns(args: {
       if (planner && !planner.synthesis) {
         const charge = budget.charge('read_page');
         if (!charge.ok) throw new Error('No budget remains for final verification.');
-        const verified = await executeToolCall(`verify-${turn}`, 'read_page', { tabId: context.activeTabId }, context, policy, onStep, gate, extraTools, { onRecord: input.onToolRecord });
+        const verified = await executeToolCall(`verify-${turn}`, 'read_page', { tabId: context.activeTabId }, context, policy, onStep, gate, extraTools, { onRecord: input.onToolRecord, onVerifiedOutput });
         if (verified.isError) throw new Error('Final page verification failed; the task cannot be reported as complete.');
         planner.beginSynthesis();
         // As for Claude: keep the reply it drew the result from, start the answer over.
