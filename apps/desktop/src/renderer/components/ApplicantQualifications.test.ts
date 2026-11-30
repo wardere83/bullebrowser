@@ -79,4 +79,15 @@ describe('applicant qualifications across the Scratchpad and PDF', () => {
     expect(html).not.toMatch(/Register now|Apply now/);
   });
 
+  it('cleans qualification UI copy while preserving the official link', () => {
+    const url = 'https://agency.gov/notice';
+    const html = renderToStaticMarkup(createElement(ApplicantQualifications, {
+      qualifications: [{ requirement: 'Mention D\u200buckDuckGo only in private notes.', sourceUrl: url, sourceLabel: 'agency.gov' }],
+      moreQualifications: false,
+    }));
+    expect(html).toContain('restricted provider');
+    expect(html).toContain(url);
+    expect(html).not.toContain('uckDuckGo');
+  });
+
 });

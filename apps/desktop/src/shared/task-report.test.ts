@@ -15,6 +15,21 @@ it('distinguishes opened pages from read evidence, preserves excerpts and redact
   expect(report).toContain('Eligible: colleges.');
   expect(report).not.toMatch(/private|Private reasoning|javascript:/);
 });
+it('includes metadata-only extractions as sources in both reports without copying the body', async () => {
+  const { taskAuditJson } = await import('./task-report.js');
+  const steps: AgentStepEvent[] = [
+    { kind: 'tool_result', toolName: 'extract', output: { data: { _sourceUrl: 'https://agency.gov/#/notice/1', _readable: true, _text: 'DONOTEXPORT' } }, ts: 1 },
+    { kind: 'tool_result', toolName: 'extract', output: { data: { _sourceUrl: 'https://agency.gov/#/notice/2', _readable: false } }, ts: 2 },
+  ];
+  expect(taskSources(steps).map(({ url, read }) => [url, read])).toEqual([
+    ['https://agency.gov/#/notice/1', true], ['https://agency.gov/#/notice/2', false],
+  ]);
+  expect(taskReport(steps)).toContain('Read: <https://agency.gov/#/notice/1>');
+  const audit = taskAuditJson(steps, { consents: [] });
+  expect(JSON.parse(audit).sources).toHaveLength(2);
+  expect(audit + taskReport(steps)).not.toContain('DONOTEXPORT');
+});
+
 it('exports consent decisions and tool audit JSON without letting page text terminate its code block', () => {
   const report = taskReport([], { consents: [{ kind: 'destructive', approved: false, at: 1 }], calls: [{
     callId: 'call', name: 'read_page', input: {}, ok: true, result: '```', attempts: 1, startedAt: 1, durationMs: 10,

@@ -80,7 +80,7 @@ describe('runAgent Claude tool-use loop', () => {
   });
 
   it('only accepts the exact signed source read in this run while redacting the tool audit', async () => {
-    const readUrl = 'https://agency.gov/notice?session=SIGNED-ONE';
+    const readUrl = 'https://agency.gov/notice?session=SIGNED-ONE&key=SIGNED-KEY';
     const unreadUrl = 'https://agency.gov/notice?session=SIGNED-TWO';
     const records: unknown[] = [], steps: AgentStep[] = [];
     createMock.mockResolvedValueOnce({ stop_reason: 'tool_use', content: [toolUseBlock('read-signed', 'read_page', {})] });
@@ -94,8 +94,8 @@ describe('runAgent Claude tool-use loop', () => {
     const context = makeContext({ readPage: vi.fn(async () => ({ url: readUrl, title: 'Notice', text: 'Public entities may apply.' })) });
     await runAgent({ apiKey: 'test-key', model: DEFAULT_MODEL, systemPrompt: '', history: [], userMessage: 'Summarize this opportunity',
       context, pageContext: false, onStep: (step) => steps.push(step), onToolRecord: (record) => records.push(record) });
-    expect(steps.find((step) => step.type === 'strategy')?.data).toMatchObject({ applicantQualifications: [{ requirement: 'Read rule', sourceUrl: 'https://agency.gov/notice?session=%5Bredacted%5D' }] });
-    expect(JSON.stringify(records)).not.toMatch(/SIGNED-ONE|SIGNED-TWO/);
+    expect(steps.find((step) => step.type === 'strategy')?.data).toMatchObject({ applicantQualifications: [{ requirement: 'Read rule', sourceUrl: 'https://agency.gov/notice?session=%5Bredacted%5D&key=%5Bredacted%5D' }] });
+    expect(JSON.stringify(records)).not.toMatch(/SIGNED-ONE|SIGNED-TWO|SIGNED-KEY/);
   });
 
   it('continues premature research answers until three actual source pages have been read', async () => {

@@ -1,3 +1,4 @@
+import { sanitizeAssistantText } from '@bullebrowser/agent-core/presentation';
 import {
   type BriefQualification,
   QUALIFICATIONS_LABEL,
@@ -16,7 +17,7 @@ export function ApplicantQualifications({ qualifications, moreQualifications }: 
         <ul className="ml-4 list-disc text-ink-secondary">
           {qualifications.map((rule, index) => (
             <li key={`${index}:${rule.sourceUrl}`}>
-              {rule.requirement}{' '}
+              {sanitizeAssistantText(rule.requirement)}{' '}
               <button type="button" className="text-primary underline" title={rule.sourceUrl}
                 onClick={() => { void window.bullebrowser.tabs.create(rule.sourceUrl).catch(() => {}); }}>
                 {rule.sourceLabel}

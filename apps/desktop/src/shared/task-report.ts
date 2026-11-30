@@ -10,17 +10,24 @@ export interface TaskSource { url: string; title: string; excerpt: string; read:
 export function taskSources(steps: readonly AgentStepEvent[]): TaskSource[] {
   const sources = new Map<string, TaskSource>();
   for (const step of steps) {
-    if (step.kind !== 'source' && (step.kind !== 'tool_result' || !['navigate', 'new_tab', 'read_page'].includes(step.toolName))) continue;
-    const output = (step.kind === 'source' ? step : step.output) as { url?: unknown; title?: unknown; text?: unknown } | null;
-    if (typeof output?.url !== 'string') continue;
-    const url = cleanUrl(output.url);
+    if (step.kind !== 'source' && (step.kind !== 'tool_result' || !['navigate', 'new_tab', 'read_page', 'extract'].includes(step.toolName))) continue;
+    const output = (step.kind === 'source' ? step : step.output) as {
+      url?: unknown; title?: unknown; text?: unknown; data?: { _sourceUrl?: unknown; _readable?: unknown };
+    } | null;
+    const extract = step.kind === 'tool_result' && step.toolName === 'extract';
+    const source = extract ? output?.data?._sourceUrl : output?.url;
+    if (typeof source !== 'string') continue;
+    const url = cleanUrl(source, true);
     if (!url) continue;
+    if (!/^#!?\//.test(url.hash)) url.hash = '';
     const prior = sources.get(url.href);
-    const read = (step.kind === 'source' || step.toolName === 'read_page') && typeof output.text === 'string' && !!output.text.trim();
+    const excerpt = typeof output?.text === 'string' ? output.text.trim().slice(0, 400) : '';
+    const read = extract ? output?.data?._readable === true
+      : (step.kind === 'source' || step.toolName === 'read_page') && !!excerpt;
     sources.set(url.href, {
       url: url.href,
-      title: typeof output.title === 'string' ? output.title.slice(0, 160) : prior?.title ?? url.hostname,
-      excerpt: read ? String(output.text).slice(0, 400) : prior?.excerpt ?? '',
+      title: typeof output?.title === 'string' ? output.title.slice(0, 160) : prior?.title ?? url.hostname,
+      excerpt: read && excerpt ? excerpt : prior?.excerpt ?? '',
       read: read || prior?.read || false,
     });
   }

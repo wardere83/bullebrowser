@@ -6,6 +6,11 @@ const SENSITIVE_PARAMETER_NAMES = new Set([
   'xamzsignature', 'xamzcredential', 'xamzsecuritytoken', 'xgoogsignature', 'xgoogcredential',
 ]);
 
+export function isSensitiveSourceParameter(key: string, params: URLSearchParams): boolean {
+  return SENSITIVE_PARAMETER_NAMES.has(key.toLowerCase().replace(/[-_]/g, '')) ||
+    (key.toLowerCase() === 'code' && params.has('state'));
+}
+
 // An http(s) page address safe to show and export, or null.
 export function sourceDisplayUrl(raw: string, keepPublicAnchor = false): URL | null {
   try {
@@ -15,7 +20,7 @@ export function sourceDisplayUrl(raw: string, keepPublicAnchor = false): URL | n
     if (!keepPublicAnchor || !/^#(?:[a-z][a-z0-9_.-]{0,79}|!?\/[a-z0-9_./-]{1,200})$/i.test(url.hash)) url.hash = '';
     // Keep signed URLs and credentials out of reports and link tooltips.
     for (const key of [...url.searchParams.keys()]) {
-      if (SENSITIVE_PARAMETER_NAMES.has(key.toLowerCase().replace(/[-_]/g, '')) || (key === 'code' && url.searchParams.has('state'))) {
+      if (isSensitiveSourceParameter(key, url.searchParams)) {
         url.searchParams.set(key, '[redacted]');
         url.hash = '';
       }
