@@ -40,6 +40,8 @@ export interface StrategyPlaybook {
   /** Match to the stated search topic and filters, not an assessment of the applicant. */
   searchRelevance?: 'high' | 'moderate' | 'low';
   applicantQualifications?: ApplicantQualification[];
+  /** At least one additional sourced rule could not fit in the bounded playbook. */
+  moreApplicantQualifications?: true;
   /** What an application package must contain: documents, match, letters, data, registrations. */
   requirements?: string[];
   /** The creative angles that would make this application stand out. */
@@ -73,13 +75,13 @@ export function strategySourcePage(value: unknown): string | undefined {
   try {
     const url = new URL(value);
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return undefined;
-    url.hash = '';
+    if (/^#[a-z0-9_.:-]+$/i.test(url.hash)) url.hash = '';
     return url.href;
   } catch { return undefined; }
 }
 
-function qualificationList(value: unknown, sourceRead: (url: string) => boolean): ApplicantQualification[] {
-  if (!Array.isArray(value)) return [];
+function qualificationList(value: unknown, sourceRead: (url: string) => boolean): { rows: ApplicantQualification[]; more: boolean } {
+  if (!Array.isArray(value)) return { rows: [], more: false };
   const rows: ApplicantQualification[] = [];
   const seen = new Set<string>();
   for (const raw of value) {
@@ -94,11 +96,11 @@ function qualificationList(value: unknown, sourceRead: (url: string) => boolean)
       const key = `${requirement.toLowerCase()}\n${url.href}`;
       if (seen.has(key) || !sourceRead(url.href)) continue;
       seen.add(key);
+      if (rows.length === MAX_ITEMS) return { rows, more: true };
       rows.push({ requirement, sourceUrl: url.href });
     } catch { continue; }
-    if (rows.length === MAX_ITEMS) break;
   }
-  return rows;
+  return { rows, more: false };
 }
 
 /** Bounds and cleans what the model sent, so the panel never renders raw input. */
@@ -122,7 +124,7 @@ export function normalizeStrategy(input: Record<string, unknown>, sourceRead: (u
   const searchRelevance = ['high', 'moderate', 'low'].includes(input.searchRelevance as string)
     ? input.searchRelevance as StrategyPlaybook['searchRelevance']
     : undefined;
-  const applicantQualifications = qualificationList(input.applicantQualifications, sourceRead);
+  const { rows: applicantQualifications, more } = qualificationList(input.applicantQualifications, sourceRead);
   const sources = list(input.sources).filter((url) => /^https?:\/\//i.test(url));
   const scope = input.scope === 'funding' || input.scope === 'general' ? input.scope : undefined;
   return {
@@ -135,6 +137,7 @@ export function normalizeStrategy(input: Record<string, unknown>, sourceRead: (u
     ...(outlook ? { outlook } : {}),
     ...(searchRelevance ? { searchRelevance } : {}),
     ...(applicantQualifications.length ? { applicantQualifications } : {}),
+    ...(more ? { moreApplicantQualifications: true as const } : {}),
     ...(list(input.requirements).length ? { requirements: list(input.requirements) } : {}),
     winThemes: list(input.winThemes),
     actions,
@@ -172,7 +175,7 @@ export function strategyTool(onStep: AgentStepHandler, sourceRead: (url: string)
     inputSchema: {
       type: 'object',
       additionalProperties: false,
-      required: ['headline', 'winThemes', 'actions'],
+      required: ['scope', 'headline', 'winThemes', 'actions'],
       properties: {
         scope: { type: 'string', enum: ['funding', 'general'], description: 'Funding for grants or formal solicitations; general for other strategy.' },
         opportunity: { type: 'string', description: 'The opportunity\'s name as the source gives it.' },
@@ -218,6 +221,7 @@ export function strategyTool(onStep: AgentStepHandler, sourceRead: (url: string)
       },
     },
     execute: async (input) => {
+      if (input.scope !== 'funding' && input.scope !== 'general') throw new Error('Choose funding or general strategy scope.');
       let omittedUnread = false;
       const playbook = normalizeStrategy(input, (url) => {
         const read = sourceRead(url);

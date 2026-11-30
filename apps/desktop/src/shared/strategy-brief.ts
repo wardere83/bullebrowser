@@ -142,7 +142,7 @@ export function briefQualifications(playbook: StrategyPlaybook, limit: number): 
       verified.push({ requirement: item.requirement, sourceUrl: url.href, sourceLabel: url.hostname });
     } catch { continue; }
   }
-  return { qualifications: verified.slice(0, limit), moreQualifications: verified.length > limit };
+  return { qualifications: verified.slice(0, limit), moreQualifications: playbook.moreApplicantQualifications === true || verified.length > limit };
 }
 
 export const isFundingPlaybook = (playbook: StrategyPlaybook): boolean =>
@@ -313,7 +313,7 @@ const bullets = (items: string[]): string =>
 
 function qualificationsHtml(item: BriefListing): string {
   const rules = item.qualifications.map((rule) => {
-    const url = cleanUrl(rule.sourceUrl);
+    const url = cleanUrl(rule.sourceUrl, true);
     const source = url ? ` <a href="${escape(url.href)}">${escape(rule.sourceLabel)}</a>` : '';
     return `<li>${escape(rule.requirement)}${source}</li>`;
   });

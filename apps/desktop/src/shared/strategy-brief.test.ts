@@ -164,12 +164,14 @@ describe('strategy brief', () => {
 
   it('redacts qualification link credentials from printable output', () => {
     const brief = buildBrief([playbook({
+      moreApplicantQualifications: true,
       applicantQualifications: [
         { requirement: 'Public agencies', sourceUrl: 'https://agency.gov/notice?id=42&X-Amz-Signature=SIGNEDSECRET&token=PRIVATEVALUE#SENSITIVE-FRAGMENT' },
       ],
     })], NOW);
     const html = briefHtml(brief);
     expect(html).toContain('id=42');
+    expect(html).toContain('See the official notice for remaining rules and exceptions.');
     expect(html).toContain('X-Amz-Signature=%5Bredacted%5D');
     expect(html).toContain('token=%5Bredacted%5D');
     expect(html).not.toMatch(/SIGNEDSECRET|PRIVATEVALUE|SENSITIVE-FRAGMENT/);

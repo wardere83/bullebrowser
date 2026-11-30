@@ -39,7 +39,7 @@ describe('strategy playbook', () => {
     const tool = strategyTool(onStep, (url) => strategySourcePage(url) === source);
     const documented = { requirement: 'Open to public agencies', sourceUrl: source + '#eligibility' };
     const response = await tool.execute({
-      headline: 'Workforce program', winThemes: [], actions: [], applicantQualifications: [
+      scope: 'funding', headline: 'Workforce program', winThemes: [], actions: [], applicantQualifications: [
         ...Array.from({ length: 8 }, (_, i) => ({ requirement: `Unverified rule ${i}`, sourceUrl: 'https://agency.gov/other-notice' })),
         documented,
       ],
@@ -50,6 +50,21 @@ describe('strategy playbook', () => {
     }));
   });
 
+  it('flags a ninth sourced qualification and keeps distinct hash-routed notices separate', () => {
+    const rows = Array.from({ length: 10 }, (_, i) => ({ requirement: `Rule ${i}`, sourceUrl: 'https://agency.gov/#/notices/1' }));
+    const playbook = normalizeStrategy({ headline: 'Funding', applicantQualifications: rows });
+    expect(playbook.applicantQualifications).toHaveLength(8);
+    expect(playbook.moreApplicantQualifications).toBe(true);
+    expect(strategySourcePage('https://agency.gov/#/notices/1')).not.toBe(strategySourcePage('https://agency.gov/#/notices/2'));
+    expect(strategySourcePage('https://agency.gov/notice#eligibility')).toBe('https://agency.gov/notice');
+  });
+
+  it('requires scope for new playbooks', async () => {
+    const onStep = vi.fn(), tool = strategyTool(onStep);
+    await expect(tool.execute({ headline: 'No scope', winThemes: [], actions: [] })).rejects.toThrow('scope');
+    expect(onStep).not.toHaveBeenCalled();
+  });
+
   it('needs a headline', () => {
     expect(() => normalizeStrategy({ winThemes: ['x'], actions: [] })).toThrow();
   });
@@ -57,7 +72,7 @@ describe('strategy playbook', () => {
   it('shows the playbook as a step and costs the task nothing', async () => {
     const onStep = vi.fn();
     const tool = strategyTool(onStep);
-    await expect(tool.execute({ headline: 'Go', winThemes: ['a'], actions: [{ step: 'b' }] })).resolves.toMatchObject({ shown: true });
+    await expect(tool.execute({ scope: 'general', headline: 'Go', winThemes: ['a'], actions: [{ step: 'b' }] })).resolves.toMatchObject({ shown: true });
     expect(onStep).toHaveBeenCalledWith(expect.objectContaining({ type: 'strategy', detail: 'Go' }));
   });
 });

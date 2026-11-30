@@ -59,3 +59,18 @@ it('lists ignored page instructions once per source, without credential URLs', a
   expect(JSON.parse(taskAuditJson(steps, { consents: [] })).pageInstructions).toHaveLength(3);
   expect(taskReport([])).not.toContain('Possible source instructions');
 });
+
+it('keeps public source routes, removes private fragments, and flags additional rules', async () => {
+  const { playbookMarkdown } = await import('./task-report.js');
+  const markdown = playbookMarkdown({
+    headline: 'Notice', scope: 'funding', winThemes: [], actions: [], moreApplicantQualifications: true,
+    applicantQualifications: [
+      { requirement: 'Nonprofit public route', sourceUrl: 'https://funder.gov/#/notices/42' },
+      { requirement: 'Local only', sourceUrl: 'https://agency.gov/notice#access_token=PRIVATESECRET' },
+    ],
+  }).join('\n');
+  expect(markdown).toContain('https://funder.gov/#/notices/42');
+  expect(markdown).toContain('https://agency.gov/notice>');
+  expect(markdown).not.toContain('PRIVATESECRET');
+  expect(markdown).toContain('remaining rules and exceptions');
+});

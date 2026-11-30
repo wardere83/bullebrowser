@@ -798,10 +798,11 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
       if (typeof page?.data?._text === 'string' && page.data._text.trim()) rememberStrategySource(page.data._sourceUrl);
     }
     if (record.ok && record.name === 'funding_get_opportunity') {
-      const detail = record.output as { listing?: { officialLink?: unknown; whoMayApplyAsWorded?: unknown }; description?: unknown; facts?: unknown } | undefined;
+      const detail = record.output as { listing?: { officialLink?: unknown; whoMayApply?: unknown; whoMayApplyAsWorded?: unknown }; description?: unknown; facts?: unknown } | undefined;
       if (detail?.listing && (
         (typeof detail.description === 'string' && detail.description.trim()) ||
         (Array.isArray(detail.facts) && detail.facts.length) ||
+        (Array.isArray(detail.listing.whoMayApply) && detail.listing.whoMayApply.some((type) => typeof type === 'string' && type.trim())) ||
         (typeof detail.listing.whoMayApplyAsWorded === 'string' && detail.listing.whoMayApplyAsWorded.trim())
       )) rememberStrategySource(detail.listing.officialLink);
     }
