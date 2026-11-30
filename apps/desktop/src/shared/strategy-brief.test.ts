@@ -121,7 +121,9 @@ describe('strategy brief', () => {
     expect(html).toContain(requirement);
     expect(html).toContain('href="https://agency.gov/notice?cycle=1&amp;edition=2"');
     expect(html).toContain('A work plan and budget.');
-    expect(html).not.toContain('Apply now');
+    expect(html).toContain('Check the official notice for eligible entities and any exceptions.');
+    expect(html).toContain('Verify the submission deadline and any required preliminary steps.');
+    expect(html).not.toMatch(/Apply now|Register on the funder portal/);
   });
 
   it('does not infer eligibility or recommend action for unknown, negative, low relevance or expired results', () => {
@@ -158,6 +160,19 @@ describe('strategy brief', () => {
     expect(html).toContain('https://agency.gov/Third');
     expect(html).not.toContain('javascript:');
     expect(html.match(/https:\/\/agency.gov\/region/g)).toHaveLength(3);
+  });
+
+  it('redacts qualification link credentials from printable output', () => {
+    const brief = buildBrief([playbook({
+      applicantQualifications: [
+        { requirement: 'Public agencies', sourceUrl: 'https://agency.gov/notice?id=42&X-Amz-Signature=SIGNEDSECRET&token=PRIVATEVALUE#SENSITIVE-FRAGMENT' },
+      ],
+    })], NOW);
+    const html = briefHtml(brief);
+    expect(html).toContain('id=42');
+    expect(html).toContain('X-Amz-Signature=%5Bredacted%5D');
+    expect(html).toContain('token=%5Bredacted%5D');
+    expect(html).not.toMatch(/SIGNEDSECRET|PRIVATEVALUE|SENSITIVE-FRAGMENT/);
   });
 
   it('does not treat opening, questions or webinar dates as the application deadline', () => {

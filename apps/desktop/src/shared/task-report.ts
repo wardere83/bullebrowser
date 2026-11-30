@@ -1,23 +1,10 @@
 import type { StrategyPlaybook } from '@bullebrowser/agent-core';
 import type { TaskRunLog } from './ipc.js';
 import type { AgentStepEvent } from './agent-events.js';
+import { cleanUrl } from './report-url.js';
 import { briefQualifications, isFundingPlaybook, QUALIFICATIONS_LABEL, QUALIFICATIONS_UNKNOWN, searchRelevanceLabel } from './strategy-brief.js';
 
 export interface TaskSource { url: string; title: string; excerpt: string; read: boolean }
-
-// An http(s) page address safe to show and export, or null.
-function cleanUrl(raw: string): URL | null {
-  try {
-    const url = new URL(raw);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
-    url.hash = '';
-    // Keep signed URLs and credentials out of reports and link tooltips.
-    for (const key of [...url.searchParams.keys()]) if (/token|key|secret|signature|credential|auth|code/i.test(key)) url.searchParams.set(key, '[redacted]');
-    return url;
-  } catch {
-    return null;
-  }
-}
 
 /** A navigation is not evidence. Only nonempty page reads earn the Read marker. */
 export function taskSources(steps: readonly AgentStepEvent[]): TaskSource[] {

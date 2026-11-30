@@ -9,6 +9,7 @@
 // Everything here is pure: the panel and the PDF are built from the same brief.
 
 import type { StrategyPlaybook } from '@bullebrowser/agent-core';
+import { cleanUrl } from './report-url.js';
 
 interface RunLike {
   startedAt: number;
@@ -206,6 +207,11 @@ function opportunityOf(playbook: StrategyPlaybook, rank: number, level: BriefLev
   const mayReview = reviewable(playbook, now);
   const mayPrepare = mayReview && (playbook.outlook === 'strong' || playbook.outlook === 'promising');
   const point = (text: string) => clipText(sentence(text), level.chars);
+  // Keep verification useful without echoing advice that assumes an eligible applicant.
+  const followUp = mayReview && !mayPrepare ? [
+    'Check the official notice for eligible entities and any exceptions.',
+    'Verify the submission deadline and any required preliminary steps.',
+  ] : [];
   return {
     rank,
     name: clipText(nameOf(playbook), 120),
@@ -219,7 +225,7 @@ function opportunityOf(playbook: StrategyPlaybook, rank: number, level: BriefLev
     actions: (mayPrepare ? playbook.actions : []).slice(0, level.points).map((action) => {
       const who = action.owner ? ` (${action.owner}${action.when ? `, ${action.when}` : ''})` : action.when ? ` (${action.when})` : '';
       return point(`${action.step.replace(/[.!?]$/, '')}${who}`);
-    }),
+    }).concat(followUp.slice(0, level.points).map(point)),
     deadlines: (playbook.deadlines ?? []).slice(0, 3).map((line) => clipText(line, 100)),
     risks: (playbook.risks ?? []).slice(0, level.risks).map(point),
     nextMove: deadlinePassed(playbook, now) ? 'Check for a new round before proceeding.'
@@ -306,8 +312,11 @@ const bullets = (items: string[]): string =>
   items.length ? `<ul>${items.map((item) => `<li>${escape(item)}</li>`).join('')}</ul>` : '';
 
 function qualificationsHtml(item: BriefListing): string {
-  const rules = item.qualifications.map((rule) =>
-    `<li>${escape(rule.requirement)} <a href="${escape(rule.sourceUrl)}">${escape(rule.sourceLabel)}</a></li>`);
+  const rules = item.qualifications.map((rule) => {
+    const url = cleanUrl(rule.sourceUrl);
+    const source = url ? ` <a href="${escape(url.href)}">${escape(rule.sourceLabel)}</a>` : '';
+    return `<li>${escape(rule.requirement)}${source}</li>`;
+  });
   return `<div class="part eligibility"><h4>${QUALIFICATIONS_LABEL}</h4>${rules.length ? `<ul>${rules.join('')}</ul>` : `<p>${QUALIFICATIONS_UNKNOWN}</p>`}${item.moreQualifications ? `<p>${QUALIFICATIONS_MORE}</p>` : ''}</div>`;
 }
 
