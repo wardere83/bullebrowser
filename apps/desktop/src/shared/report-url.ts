@@ -1,3 +1,11 @@
+// Compare complete names after normalizing capitalization and separators.
+const SENSITIVE_PARAMETER_NAMES = new Set([
+  'token', 'accesstoken', 'refreshtoken', 'idtoken', 'authtoken', 'sessiontoken', 'securitytoken',
+  'key', 'apikey', 'accesskey', 'accesskeyid', 'awsaccesskeyid', 'secret', 'clientsecret',
+  'signature', 'sig', 'credential', 'credentials', 'auth', 'authorization', 'authcode', 'authorizationcode',
+  'xamzsignature', 'xamzcredential', 'xamzsecuritytoken', 'xgoogsignature', 'xgoogcredential',
+]);
+
 // An http(s) page address safe to show and export, or null.
 export function cleanUrl(raw: string, keepPublicAnchor = false): URL | null {
   try {
@@ -7,7 +15,7 @@ export function cleanUrl(raw: string, keepPublicAnchor = false): URL | null {
     if (!keepPublicAnchor || !/^#(?:[a-z][a-z0-9_.-]{0,79}|!?\/[a-z0-9_./-]{1,200})$/i.test(url.hash)) url.hash = '';
     // Keep signed URLs and credentials out of reports and link tooltips.
     for (const key of [...url.searchParams.keys()]) {
-      if (/token|key|secret|signature|credential|auth|code/i.test(key)) {
+      if (SENSITIVE_PARAMETER_NAMES.has(key.toLowerCase().replace(/[-_]/g, '')) || (key === 'code' && url.searchParams.has('state'))) {
         url.searchParams.set(key, '[redacted]');
         url.hash = '';
       }
