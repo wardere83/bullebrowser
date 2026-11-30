@@ -157,7 +157,24 @@ describe('strategy brief', () => {
     const html = briefHtml(buildBrief(entries, NOW, { level: BRIEF_LEVELS.length - 1 }));
     expect(html).toContain('https://agency.gov/Third');
     expect(html).not.toContain('javascript:');
-    expect(html).toContain('See the official notice for remaining rules and exceptions.');
+    expect(html.match(/https:\/\/agency.gov\/region/g)).toHaveLength(3);
+  });
+
+  it('does not treat opening, questions or webinar dates as the application deadline', () => {
+    const listing = playbook({
+      opportunity: 'Active program',
+      searchRelevance: 'high',
+      deadlines: ['Applications open 2026-10-01', 'Questions due 2026-10-20', 'Applications close 2027-02-01'],
+    });
+    expect(deadlineTime(listing)).toBe(Date.UTC(2027, 1, 1));
+    expect(buildBrief([listing], NOW).summary.join(' ')).toContain('Review Active program');
+    expect(deadlineTime(playbook({ deadlines: ['Webinar 2026-10-01'] }))).toBeNull();
+  });
+
+  it('leaves explicitly general strategy playbooks outside the funding Scratchpad', () => {
+    const generic = playbook({ headline: 'Partner strategy', scope: 'general' });
+    const funding = playbook({ headline: 'Grant with missing rules', scope: 'funding' });
+    expect(collectPlaybooks([run(1, [generic, funding])])).toEqual([funding]);
   });
 
 });

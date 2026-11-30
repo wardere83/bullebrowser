@@ -68,7 +68,7 @@ export function collectPlaybooks(runs: readonly RunLike[]): StrategyPlaybook[] {
   const ordered = [...runs].sort((a, b) => a.startedAt - b.startedAt);
   for (const run of ordered) {
     for (const step of run.steps) {
-      if (step.kind !== 'strategy' || !step.playbook?.headline) continue;
+      if (step.kind !== 'strategy' || !step.playbook?.headline || step.playbook.scope === 'general') continue;
       const key = keyOf(step.playbook);
       if (!key) continue;
       const previous = latest.get(key);
@@ -78,9 +78,14 @@ export function collectPlaybooks(runs: readonly RunLike[]): StrategyPlaybook[] {
   return [...latest.values()].map((entry) => entry.playbook);
 }
 
-/** The first date a deadline line names, when one can be read from it. */
+/** A closing/due date, not a webinar, opening date, or other dated milestone. */
 export function deadlineTime(playbook: StrategyPlaybook): number | null {
-  for (const line of playbook.deadlines ?? []) {
+  const lines = playbook.deadlines ?? [];
+  const close = /\b(?:due|clos(?:e|es|ing)|deadline|must be (?:received|submitted)|submit by|(?:applications?|proposals?) by)\b/i;
+  const candidates = lines.filter((line) => close.test(line) && !/\b(?:questions?|webinar|briefing|letter of intent|LOI|intent to apply)\b/i.test(line));
+  // Legacy playbooks sometimes store a bare ISO date as the deadline.
+  if (!candidates.length && lines.length === 1 && /^\s*20\d{2}-\d{2}-\d{2}\s*$/.test(lines[0]!)) candidates.push(lines[0]!);
+  for (const line of candidates) {
     const iso = line.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
     if (iso) return Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
     const words = line.match(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})\b/i);
@@ -139,6 +144,10 @@ export function briefQualifications(playbook: StrategyPlaybook, limit: number): 
   return { qualifications: verified.slice(0, limit), moreQualifications: verified.length > limit };
 }
 
+export const isFundingPlaybook = (playbook: StrategyPlaybook): boolean =>
+  playbook.scope !== 'general' && (playbook.scope === 'funding' || !!playbook.searchRelevance || !!playbook.applicantQualifications?.length);
+
+const BRIEF_QUALIFICATION_LIMIT = 8;
 type BriefListing = ReturnType<typeof briefQualifications> & { name: string; relevance: string };
 
 export const searchRelevanceLabel = (playbook: StrategyPlaybook): string =>
@@ -203,7 +212,7 @@ function opportunityOf(playbook: StrategyPlaybook, rank: number, level: BriefLev
     ...(playbook.funder ? { funder: clipText(playbook.funder, 80) } : {}),
     ...(playbook.award ? { award: clipText(playbook.award, 80) } : {}),
     relevance: searchRelevanceLabel(playbook),
-    ...briefQualifications(playbook, level.points),
+    ...briefQualifications(playbook, BRIEF_QUALIFICATION_LIMIT),
     angle: point(playbook.headline),
     requirements: (playbook.requirements ?? []).slice(0, level.points).map(point),
     winThemes: playbook.winThemes.slice(0, level.points).map(point),
@@ -260,7 +269,7 @@ function briefAt(playbooks: readonly StrategyPlaybook[], now: number, levelIndex
   const rest = ranked.slice(level.full).map((playbook) => ({
     name: clipText(nameOf(playbook), 120),
     relevance: searchRelevanceLabel(playbook),
-    ...briefQualifications(playbook, 1),
+    ...briefQualifications(playbook, BRIEF_QUALIFICATION_LIMIT),
   }));
 
   const summary: string[] = [];
@@ -312,7 +321,7 @@ const part = (label: string, items: string[]): string =>
 export function briefHtml(brief: StrategyBrief, product = 'BulleBrowser'): string {
   const opportunities = brief.opportunities
     .map((item) => {
-      const facts = [item.funder ? `Funder: ${item.funder}` : '', item.award ? `Award: ${item.award}` : '', item.deadlines[0] ? `Deadline: ${item.deadlines[0]}` : '']
+      const facts = [item.funder ? `Funder: ${item.funder}` : '', item.award ? `Award: ${item.award}` : '', item.deadlines[0] ? `Key date: ${item.deadlines[0]}` : '']
         .filter(Boolean)
         .map(escape)
         .join(' &nbsp;·&nbsp; ');
@@ -365,6 +374,7 @@ export function briefHtml(brief: StrategyBrief, product = 'BulleBrowser'): strin
   .part li { margin: 1px 0; font-size: 9pt; }
   .eligibility p { margin: 1px 0; font-size: 9pt; }
   .eligibility a { color: #0E6473; }
+  .eligibility li { break-inside: avoid; }
   .next { margin: 6px 0 0; font-size: 9.5pt; }
   .rest li { margin: 2px 0; font-size: 9pt; }
   footer { margin-top: 12px; border-top: 1px solid #DCE9EC; padding-top: 6px; color: #818891; font-size: 8pt; }

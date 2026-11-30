@@ -24,6 +24,8 @@ export interface ApplicantQualification {
 }
 
 export interface StrategyPlaybook {
+  /** Funding includes government solicitations; general covers other strategy work. */
+  scope?: 'funding' | 'general';
   /** The opportunity's own name, as the source gives it. One playbook per opportunity. */
   opportunity?: string;
   /** Who funds it. */
@@ -76,7 +78,7 @@ export function strategySourcePage(value: unknown): string | undefined {
   } catch { return undefined; }
 }
 
-function qualificationList(value: unknown): ApplicantQualification[] {
+function qualificationList(value: unknown, sourceRead: (url: string) => boolean): ApplicantQualification[] {
   if (!Array.isArray(value)) return [];
   const rows: ApplicantQualification[] = [];
   const seen = new Set<string>();
@@ -90,7 +92,7 @@ function qualificationList(value: unknown): ApplicantQualification[] {
       const url = new URL(rawUrl);
       if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) continue;
       const key = `${requirement.toLowerCase()}\n${url.href}`;
-      if (seen.has(key)) continue;
+      if (seen.has(key) || !sourceRead(url.href)) continue;
       seen.add(key);
       rows.push({ requirement, sourceUrl: url.href });
     } catch { continue; }
@@ -100,7 +102,7 @@ function qualificationList(value: unknown): ApplicantQualification[] {
 }
 
 /** Bounds and cleans what the model sent, so the panel never renders raw input. */
-export function normalizeStrategy(input: Record<string, unknown>): StrategyPlaybook {
+export function normalizeStrategy(input: Record<string, unknown>, sourceRead: (url: string) => boolean = () => true): StrategyPlaybook {
   const headline = text(input.headline, 200);
   if (!headline) throw new Error('A strategy needs a headline.');
   const outlook = ['strong', 'promising', 'long shot', 'not a fit'].includes(input.outlook as string)
@@ -120,9 +122,11 @@ export function normalizeStrategy(input: Record<string, unknown>): StrategyPlayb
   const searchRelevance = ['high', 'moderate', 'low'].includes(input.searchRelevance as string)
     ? input.searchRelevance as StrategyPlaybook['searchRelevance']
     : undefined;
-  const applicantQualifications = qualificationList(input.applicantQualifications);
+  const applicantQualifications = qualificationList(input.applicantQualifications, sourceRead);
   const sources = list(input.sources).filter((url) => /^https?:\/\//i.test(url));
+  const scope = input.scope === 'funding' || input.scope === 'general' ? input.scope : undefined;
   return {
+    ...(scope ? { scope } : {}),
     ...(text(input.opportunity, 160) ? { opportunity: text(input.opportunity, 160) } : {}),
     ...(text(input.funder, 160) ? { funder: text(input.funder, 160) } : {}),
     ...(text(input.award, 120) ? { award: text(input.award, 120) } : {}),
@@ -144,7 +148,8 @@ export function normalizeStrategy(input: Record<string, unknown>): StrategyPlayb
 /** How the model is told to use the playbook. Stable text: it sits in the cached system prompt. */
 export const STRATEGY_INSTRUCTIONS =
   'Strategy playbook: share one playbook per opportunity read (up to five) and update it if a source changes the facts. ' +
-  'Separately report which applicants the funder says are eligible and how closely the listing matches the search topic and filters. ' +
+  'For non-funding strategy, such as a partnership, market or client, set `scope` to general, give a useful angle and practical next steps, and omit funding eligibility fields. ' +
+  'For grants, funding and public solicitations, set `scope` to funding even when eligibility is unknown. In a funding playbook, separately report which applicants the funder says are eligible and how closely the listing matches the search topic and filters. ' +
   'In `applicantQualifications`, report only explicitly stated rules, each with the exact official notice, guidance or addendum URL you read. ' +
   'Cover entity types, nonprofit or 501(c)(3) status or fiscal sponsor allowances, geography, organization stage, experience and other thresholds when stated. ' +
   'Preserve qualifiers such as alternatives, exceptions, minimums and preferences. State that a requirement does not apply only when the source explicitly says so. ' +
@@ -152,7 +157,7 @@ export const STRATEGY_INSTRUCTIONS =
   'Use `searchRelevance` only for how well the opportunity matches the explicit topic, location and filters in the request, not the applicant. ' +
   'If no applicant details were supplied, do not guess them or use `fit` or `outlook`. Only assess personal fit if the user explicitly asks and supplies the necessary facts. ' +
   'Put submission documents, registrations, letters, match and other proposal content in `requirements`, separate from who can apply. ' +
-  'Use neutral headlines and conditional preparation and verification steps, never a claim that the user qualifies or should apply based on search relevance. ' +
+  'For funding, use neutral headlines and conditional preparation and verification steps, never a claim that the user qualifies or should apply based on search relevance. ' +
   'Never invent dates, amounts, requirements or source URLs. Skip the playbook for small talk, quick facts and tasks with no opportunity to analyze.';
 
 export function strategyTool(onStep: AgentStepHandler, sourceRead: (url: string) => boolean = () => false): ApiTool {
@@ -169,6 +174,7 @@ export function strategyTool(onStep: AgentStepHandler, sourceRead: (url: string)
       additionalProperties: false,
       required: ['headline', 'winThemes', 'actions'],
       properties: {
+        scope: { type: 'string', enum: ['funding', 'general'], description: 'Funding for grants or formal solicitations; general for other strategy.' },
         opportunity: { type: 'string', description: 'The opportunity\'s name as the source gives it.' },
         funder: { type: 'string', description: 'Who funds it.' },
         award: { type: 'string', description: 'The award amount or range exactly as the source states it.' },
@@ -212,13 +218,14 @@ export function strategyTool(onStep: AgentStepHandler, sourceRead: (url: string)
       },
     },
     execute: async (input) => {
-      const playbook = normalizeStrategy(input);
-      const supplied = playbook.applicantQualifications ?? [];
-      const retained = supplied.filter((item) => sourceRead(item.sourceUrl));
-      if (retained.length) playbook.applicantQualifications = retained;
-      else delete playbook.applicantQualifications;
+      let omittedUnread = false;
+      const playbook = normalizeStrategy(input, (url) => {
+        const read = sourceRead(url);
+        omittedUnread ||= !read;
+        return read;
+      });
       onStep({ type: 'strategy', detail: playbook.headline, data: playbook });
-      return supplied.length > retained.length
+      return omittedUnread
         ? { shown: true, note: 'Some applicant qualifications were omitted because their source page was not read. Read the exact official source and update the playbook.' }
         : { shown: true };
     },

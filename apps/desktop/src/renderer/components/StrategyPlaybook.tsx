@@ -2,7 +2,7 @@ import type { StrategyPlaybook as Playbook } from '@bullebrowser/agent-core';
 import { sanitizeAssistantText } from '@bullebrowser/agent-core/presentation';
 import { useId, useState } from 'react';
 import { Icon } from '../workspace/ui/icons.js';
-import { briefQualifications, searchRelevanceLabel } from '../../shared/strategy-brief.js';
+import { briefQualifications, isFundingPlaybook, searchRelevanceLabel } from '../../shared/strategy-brief.js';
 import { ApplicantQualifications } from './ApplicantQualifications.js';
 import { FeedbackBar } from './FeedbackBar.js';
 
@@ -45,7 +45,7 @@ export function StrategyPlaybook({ playbook, live = false, feedbackKey }: { play
       </button>
       {open && (
         <div id={bodyId} aria-live="polite" className="mt-2 space-y-2.5 pl-[22px]">
-          {(playbook.opportunity || playbook.applicantQualifications?.length) && (
+          {isFundingPlaybook(playbook) && (
             <>
               <p className="text-ink-secondary">Search relevance: {searchRelevanceLabel(playbook)}. This is not an eligibility assessment.</p>
               <ApplicantQualifications {...qualifications} />

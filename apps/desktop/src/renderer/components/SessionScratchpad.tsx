@@ -20,7 +20,7 @@ function Points({ label, items }: { label: string; items: string[] }) {
 }
 
 function Opportunity({ item }: { item: BriefOpportunity }) {
-  const facts = [item.funder, item.award, item.deadlines[0] ? `Deadline: ${item.deadlines[0]}` : ''].filter(Boolean).join(' · ');
+  const facts = [item.funder, item.award, item.deadlines[0] ? `Key date: ${item.deadlines[0]}` : ''].filter(Boolean).join(' · ');
   return (
     <li className="rounded border border-line bg-white p-2.5" data-testid="scratchpad-opportunity">
       <details open={item.rank === 1}>
@@ -117,7 +117,7 @@ export function SessionScratchpad({ conversation, liveSteps = NO_STEPS }: { conv
         {!brief ? (
           <p className="text-ink-secondary">
             When BulleBrowser finds funding, this shows how relevant it is to your search, who the funder says can apply,
-            and what a successful proposal needs. Search relevance is not applicant eligibility. Download the findings as a short PDF brief.
+            and what a successful proposal needs. Search relevance is not applicant eligibility. Export a PDF only if you need a copy.
           </p>
         ) : (
           <>

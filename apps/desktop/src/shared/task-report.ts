@@ -1,6 +1,7 @@
 import type { StrategyPlaybook } from '@bullebrowser/agent-core';
 import type { TaskRunLog } from './ipc.js';
 import type { AgentStepEvent } from './agent-events.js';
+import { briefQualifications, isFundingPlaybook, QUALIFICATIONS_LABEL, QUALIFICATIONS_UNKNOWN, searchRelevanceLabel } from './strategy-brief.js';
 
 export interface TaskSource { url: string; title: string; excerpt: string; read: boolean }
 
@@ -109,6 +110,18 @@ export function taskAuditJson(steps: readonly AgentStepEvent[], audit: Pick<Task
 /** The strategy playbook as Markdown, for the exported task report. */
 export function playbookMarkdown(playbook: StrategyPlaybook): string[] {
   const out = ['## Strategy playbook', '', `**${playbook.headline}**${playbook.outlook ? ` (${playbook.outlook})` : ''}`, ''];
+  if (isFundingPlaybook(playbook)) {
+    const { qualifications } = briefQualifications(playbook, 8);
+    out.push(`Search relevance: ${searchRelevanceLabel(playbook)} (not applicant eligibility).`, '', `### ${QUALIFICATIONS_LABEL}`, '',
+      ...(qualifications.length
+        ? qualifications.flatMap((rule) => {
+          const source = cleanUrl(rule.sourceUrl);
+          // The input URL has already been validated; keep the public section anchor.
+          if (source) source.hash = new URL(rule.sourceUrl).hash;
+          return source ? [`- ${rule.requirement} <${source.href}>`] : [];
+        })
+        : [QUALIFICATIONS_UNKNOWN]), '');
+  }
   if (playbook.fit) out.push(playbook.fit, '');
   if (playbook.winThemes.length) out.push('### How to win', '', ...playbook.winThemes.map((theme) => `- ${theme}`), '');
   if (playbook.actions.length) out.push('### Action plan', '', ...playbook.actions.map((action, index) =>

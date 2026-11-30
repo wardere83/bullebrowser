@@ -793,6 +793,10 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
       const page = record.output as { url?: unknown; text?: unknown } | undefined;
       if (typeof page?.text === 'string' && page.text.trim()) rememberStrategySource(page.url);
     }
+    if (record.ok && record.name === 'extract') {
+      const page = record.output as { data?: { _sourceUrl?: unknown; _text?: unknown } } | undefined;
+      if (typeof page?.data?._text === 'string' && page.data._text.trim()) rememberStrategySource(page.data._sourceUrl);
+    }
     if (record.ok && record.name === 'funding_get_opportunity') {
       const detail = record.output as { listing?: { officialLink?: unknown; whoMayApplyAsWorded?: unknown }; description?: unknown; facts?: unknown } | undefined;
       if (detail?.listing && (

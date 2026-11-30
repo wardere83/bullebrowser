@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { briefHtml, buildBrief } from '../../shared/strategy-brief.js';
 import { ApplicantQualifications } from './ApplicantQualifications.js';
+import { StrategyPlaybook } from './StrategyPlaybook.js';
 import { SessionScratchpad } from './SessionScratchpad.js';
 import type { AgentStepEvent } from '../../shared/agent-events.js';
 import type { ConversationDetail } from '../../shared/ipc.js';
@@ -60,6 +61,14 @@ describe('applicant qualifications across the Scratchpad and PDF', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('shows relevance and missing qualification status for a headline-only live playbook', () => {
+    const playbook = { headline: 'Headline only', searchRelevance: 'moderate' as const, winThemes: [], actions: [] };
+    const html = renderToStaticMarkup(createElement(StrategyPlaybook, { playbook, live: true }));
+    expect(html).toContain('Search relevance: ');
+    expect(html).toContain('Moderate');
+    expect(html).toContain('Not verified in the official sources reviewed.');
   });
 
 });

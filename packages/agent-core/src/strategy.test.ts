@@ -40,7 +40,8 @@ describe('strategy playbook', () => {
     const documented = { requirement: 'Open to public agencies', sourceUrl: source + '#eligibility' };
     const response = await tool.execute({
       headline: 'Workforce program', winThemes: [], actions: [], applicantQualifications: [
-        documented, { requirement: 'Invented age limit', sourceUrl: 'https://agency.gov/other-notice' },
+        ...Array.from({ length: 8 }, (_, i) => ({ requirement: `Unverified rule ${i}`, sourceUrl: 'https://agency.gov/other-notice' })),
+        documented,
       ],
     });
     expect(response).toMatchObject({ note: expect.stringContaining('source page was not read') });

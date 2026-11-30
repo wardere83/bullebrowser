@@ -38,4 +38,18 @@ describe('the strategy brief PDF', () => {
     expect(last[1]).toEqual({ pageRanges: '1-2' });
     expect(render.mock.calls.length).toBeLessThanOrEqual(BRIEF_LEVELS.length + 1);
   });
+  it('preserves every source-backed qualification through compression and never cuts off its pages', async () => {
+    const sourced = playbooks.map((entry, i) => ({ ...entry, applicantQualifications: [
+      { requirement: 'Only small businesses may apply', sourceUrl: `https://agency.gov/nofo-${i}` },
+      { requirement: 'An eligible sponsor is accepted', sourceUrl: `https://agency.gov/faq-${i}` },
+    ] }));
+    const render = vi.fn(async (_html: string, _options?: { pageRanges?: string }) => pdf(3));
+    const result = await renderBriefPdf(sourced, NOW, render);
+    expect(result).toEqual(pdf(3));
+    for (const [html, options] of render.mock.calls) {
+      expect(options).toBeUndefined();
+      expect(html.match(/https:\/\/agency.gov\/(?:nofo|faq)-/g)).toHaveLength(10);
+    }
+  });
+
 });
