@@ -7,9 +7,7 @@ import { pageMetadata } from '@/lib/metadata';
 import { DOWNLOAD_FILES, type DownloadFile } from '@/lib/releases';
 
 // One page per file the site hands out, at /get/<file>/. The download buttons
-// link here, so every link stays on the site's own address; the page then
-// starts the newest file of that kind. Where each file is stored is read at
-// build time from a list that is never published.
+// link here, and this page starts the installer from the branded download host.
 
 export const dynamicParams = false;
 
@@ -23,7 +21,7 @@ function sourceFor(file: DownloadFile): string | null {
       readFileSync(path.join(process.cwd(), '.release-downloads.json'), 'utf8'),
     ) as Partial<Record<DownloadFile, string>>;
     const url = list[file];
-    return typeof url === 'string' && url.startsWith('https://') ? url : null;
+    return typeof url === 'string' && url.startsWith('https://dl.bullebrowser.com/') ? url : null;
   } catch {
     return null;
   }
