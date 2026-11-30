@@ -20,7 +20,7 @@ describe('strategy brief', () => {
   it('keeps one playbook per opportunity, the latest version of each', () => {
     const first = playbook({ opportunity: 'Youth Workforce Grant', headline: 'Old take' });
     const updated = playbook({ opportunity: 'youth workforce grant', headline: 'New take' });
-    const other = playbook({ opportunity: 'Main Street Fund', headline: 'Small business angle' });
+    const other = playbook({ opportunity: 'Main Street Fund', headline: 'Small business angle', funder: 'Agency' });
     const collected = collectPlaybooks([run(2, [updated]), run(1, [first, other])]);
     expect(collected.map((p) => p.headline)).toEqual(['New take', 'Small business angle']);
   });
@@ -197,10 +197,19 @@ describe('strategy brief', () => {
     expect(brief.summary.join(' ')).toContain('Review Review this first');
   });
 
+  it('keeps future application rounds reviewable after earlier rounds close', () => {
+    const listing = playbook({ opportunity: 'Multi-round listing', searchRelevance: 'high',
+      deadlines: ['Round 1 closes 2026-10-01', 'Round 2 closes 2027-02-01', 'Round 3 closes 2027-06-01'] });
+    expect(deadlineTime(listing, NOW)).toBe(Date.UTC(2027, 1, 1));
+    expect(buildBrief([listing], NOW).summary.join(' ')).toContain('Review Multi-round listing');
+    expect(buildBrief([listing], Date.UTC(2027, 6, 1)).priorities).toEqual([]);
+  });
+
   it('leaves explicitly general strategy playbooks outside the funding Scratchpad', () => {
     const generic = playbook({ headline: 'Partner strategy', scope: 'general' });
     const funding = playbook({ headline: 'Grant with missing rules', scope: 'funding' });
-    expect(collectPlaybooks([run(1, [generic, funding])])).toEqual([funding]);
+    const legacyPartner = playbook({ headline: 'Small business partner outreach', opportunity: 'Potential partner' });
+    expect(collectPlaybooks([run(1, [generic, legacyPartner, funding])])).toEqual([funding]);
   });
 
 });

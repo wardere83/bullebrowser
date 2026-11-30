@@ -69,7 +69,7 @@ export function collectPlaybooks(runs: readonly RunLike[]): StrategyPlaybook[] {
   const ordered = [...runs].sort((a, b) => a.startedAt - b.startedAt);
   for (const run of ordered) {
     for (const step of run.steps) {
-      if (step.kind !== 'strategy' || !step.playbook?.headline || step.playbook.scope === 'general') continue;
+      if (step.kind !== 'strategy' || !step.playbook?.headline || !isFundingPlaybook(step.playbook)) continue;
       const key = keyOf(step.playbook);
       if (!key) continue;
       const previous = latest.get(key);
@@ -80,29 +80,31 @@ export function collectPlaybooks(runs: readonly RunLike[]): StrategyPlaybook[] {
 }
 
 /** A closing/due date, not a webinar, opening date, or other dated milestone. */
-export function deadlineTime(playbook: StrategyPlaybook): number | null {
+export function deadlineTime(playbook: StrategyPlaybook, now = Date.now()): number | null {
   const lines = playbook.deadlines ?? [];
   const close = /\b(?:due|clos(?:e|es|ing)|deadline|must be (?:received|submitted)|submit by|(?:applications?|proposals?) by)\b/i;
   // Break composite schedules apart before excluding preliminary milestones.
   const candidates = lines.flatMap((line) => line.split(/[;\n]|\s+(?:·|\|)\s+|,\s+(?=(?:full\s+)?(?:applications?|proposals?)\s)/i)).filter((line) => close.test(line) && !/\b(?:questions?|webinar|briefing|letter of intent|LOI|intent to apply)\b/i.test(line));
   // Legacy playbooks sometimes store a bare ISO date as the deadline.
   if (!candidates.length && lines.length === 1 && /^\s*20\d{2}-\d{2}-\d{2}\s*$/.test(lines[0]!)) candidates.push(lines[0]!);
+  const dates: number[] = [];
   for (const line of candidates) {
     const iso = line.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
-    if (iso) return Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+    if (iso) { dates.push(Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]))); continue; }
     const words = line.match(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})\b/i);
     if (words) {
       const parsed = Date.parse(`${words[1]} ${words[2]}, ${words[3]} UTC`);
-      if (!Number.isNaN(parsed)) return parsed;
+      if (!Number.isNaN(parsed)) { dates.push(parsed); continue; }
     }
     const numeric = line.match(/\b(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/);
-    if (numeric) return Date.UTC(Number(numeric[3]), Number(numeric[1]) - 1, Number(numeric[2]));
+    if (numeric) dates.push(Date.UTC(Number(numeric[3]), Number(numeric[1]) - 1, Number(numeric[2])));
   }
-  return null;
+  dates.sort((left, right) => left - right);
+  return dates.find((date) => date >= now - 86_400_000) ?? dates.at(-1) ?? null;
 }
 
 const deadlinePassed = (playbook: StrategyPlaybook, now: number): boolean => {
-  const due = deadlineTime(playbook);
+  const due = deadlineTime(playbook, now);
   return due !== null && due < now - 86_400_000;
 };
 
@@ -112,7 +114,7 @@ const negativeAssessment = (playbook: StrategyPlaybook): boolean =>
 /** Sort by relevance to the search, then by deadline, without equating relevance and eligibility. */
 export function rankPlaybooks(playbooks: readonly StrategyPlaybook[], now: number): StrategyPlaybook[] {
   return playbooks
-    .map((playbook, index) => ({ playbook, index, due: deadlineTime(playbook) }))
+    .map((playbook, index) => ({ playbook, index, due: deadlineTime(playbook, now) }))
     .sort((a, b) => {
       const dateOrder = Number(deadlinePassed(a.playbook, now)) - Number(deadlinePassed(b.playbook, now));
       if (dateOrder) return dateOrder;
@@ -137,17 +139,19 @@ export function briefQualifications(playbook: StrategyPlaybook, limit: number): 
   const verified: BriefQualification[] = [];
   for (const item of playbook.applicantQualifications ?? []) {
     if (typeof item?.requirement !== 'string' || !item.requirement.trim() || item.requirement.length > 400 || typeof item.sourceUrl !== 'string' || item.sourceUrl.length > 2048) continue;
-    try {
-      const url = new URL(item.sourceUrl);
-      if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) continue;
-      verified.push({ requirement: item.requirement, sourceUrl: url.href, sourceLabel: url.hostname });
-    } catch { continue; }
+    const url = cleanUrl(item.sourceUrl, true);
+    if (url) verified.push({ requirement: item.requirement, sourceUrl: url.href, sourceLabel: url.hostname });
   }
   return { qualifications: verified.slice(0, limit), moreQualifications: playbook.moreApplicantQualifications === true || verified.length > limit };
 }
 
-export const isFundingPlaybook = (playbook: StrategyPlaybook): boolean =>
-  playbook.scope !== 'general' && (playbook.scope === 'funding' || !!playbook.searchRelevance || !!playbook.applicantQualifications?.length);
+export const isFundingPlaybook = (playbook: StrategyPlaybook): boolean => {
+  if (playbook.scope) return playbook.scope === 'funding';
+  if (playbook.searchRelevance || playbook.applicantQualifications?.length) return true;
+  // Only carry older playbooks into the funding brief when they carry recognizable funding evidence.
+  return !!playbook.funder || /\b(?:grants?|funding|RFP|RFQ|NOFO|request for (?:proposals?|qualifications?))\b/i
+    .test(`${playbook.opportunity ?? ''} ${playbook.headline}`);
+};
 
 const BRIEF_QUALIFICATION_LIMIT = 8;
 type BriefListing = ReturnType<typeof briefQualifications> & { name: string; relevance: string };

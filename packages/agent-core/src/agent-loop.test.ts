@@ -94,7 +94,7 @@ describe('runAgent Claude tool-use loop', () => {
     const context = makeContext({ readPage: vi.fn(async () => ({ url: readUrl, title: 'Notice', text: 'Public entities may apply.' })) });
     await runAgent({ apiKey: 'test-key', model: DEFAULT_MODEL, systemPrompt: '', history: [], userMessage: 'Summarize this opportunity',
       context, pageContext: false, onStep: (step) => steps.push(step), onToolRecord: (record) => records.push(record) });
-    expect(steps.find((step) => step.type === 'strategy')?.data).toMatchObject({ applicantQualifications: [{ requirement: 'Read rule', sourceUrl: readUrl }] });
+    expect(steps.find((step) => step.type === 'strategy')?.data).toMatchObject({ applicantQualifications: [{ requirement: 'Read rule', sourceUrl: 'https://agency.gov/notice?session=%5Bredacted%5D' }] });
     expect(JSON.stringify(records)).not.toMatch(/SIGNED-ONE|SIGNED-TWO/);
   });
 

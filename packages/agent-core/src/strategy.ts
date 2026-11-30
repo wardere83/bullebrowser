@@ -5,6 +5,7 @@
 // and updated as the agent learns more.
 
 import type { AgentStepHandler, ApiTool } from './types.js';
+import { sourceDisplayUrl } from './source-display-url.js';
 
 export const STRATEGY_TOOL = 'share_strategy';
 
@@ -97,7 +98,8 @@ function qualificationList(value: unknown, sourceRead: (url: string) => boolean)
       if (seen.has(key) || !sourceRead(url.href)) continue;
       seen.add(key);
       if (rows.length === MAX_ITEMS) return { rows, more: true };
-      rows.push({ requirement, sourceUrl: url.href });
+      const display = sourceDisplayUrl(url.href, true);
+      if (display) rows.push({ requirement, sourceUrl: display.href });
     } catch { continue; }
   }
   return { rows, more: false };
@@ -125,7 +127,10 @@ export function normalizeStrategy(input: Record<string, unknown>, sourceRead: (u
     ? input.searchRelevance as StrategyPlaybook['searchRelevance']
     : undefined;
   const { rows: applicantQualifications, more } = qualificationList(input.applicantQualifications, sourceRead);
-  const sources = list(input.sources).filter((url) => /^https?:\/\//i.test(url));
+  const sources = list(input.sources).flatMap((url) => {
+    const display = sourceDisplayUrl(url, true);
+    return display ? [display.href] : [];
+  });
   const scope = input.scope === 'funding' || input.scope === 'general' ? input.scope : undefined;
   return {
     ...(scope ? { scope } : {}),
