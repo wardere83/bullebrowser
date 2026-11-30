@@ -57,7 +57,7 @@ describe('strategy playbook', () => {
     expect(playbook.moreApplicantQualifications).toBe(true);
     expect(strategySourcePage('https://agency.gov/#/notices/1')).not.toBe(strategySourcePage('https://agency.gov/#/notices/2'));
     expect(strategySourcePage('https://agency.gov/notice#eligibility')).toBe('https://agency.gov/notice');
-    expect(strategySourcePage('https://agency.gov/notice?id=1&signature=KEY')).toBe(strategySourcePage('https://agency.gov/notice?id=1&signature=%5BREDACTED%5D'));
+    expect(strategySourcePage('https://agency.gov/notice?id=1&signature=KEY')).not.toBe(strategySourcePage('https://agency.gov/notice?id=1&signature=%5BREDACTED%5D'));
     expect(strategySourcePage('https://agency.gov/notice?id=2&signature=KEY')).not.toBe(strategySourcePage('https://agency.gov/notice?id=1&signature=KEY'));
   });
 

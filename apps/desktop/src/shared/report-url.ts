@@ -2,7 +2,7 @@
 const SENSITIVE_PARAMETER_NAMES = new Set([
   'token', 'accesstoken', 'refreshtoken', 'idtoken', 'authtoken', 'sessiontoken', 'securitytoken',
   'key', 'apikey', 'accesskey', 'accesskeyid', 'awsaccesskeyid', 'secret', 'clientsecret',
-  'signature', 'sig', 'credential', 'credentials', 'auth', 'authorization', 'authcode', 'authorizationcode',
+  'signature', 'sig', 'credential', 'credentials', 'auth', 'authorization', 'authcode', 'authorizationcode', 'session', 'sessionid', 'sid', 'jsessionid', 'phpsessid',
   'xamzsignature', 'xamzcredential', 'xamzsecuritytoken', 'xgoogsignature', 'xgoogcredential',
 ]);
 

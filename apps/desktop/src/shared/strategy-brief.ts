@@ -83,7 +83,8 @@ export function collectPlaybooks(runs: readonly RunLike[]): StrategyPlaybook[] {
 export function deadlineTime(playbook: StrategyPlaybook): number | null {
   const lines = playbook.deadlines ?? [];
   const close = /\b(?:due|clos(?:e|es|ing)|deadline|must be (?:received|submitted)|submit by|(?:applications?|proposals?) by)\b/i;
-  const candidates = lines.filter((line) => close.test(line) && !/\b(?:questions?|webinar|briefing|letter of intent|LOI|intent to apply)\b/i.test(line));
+  // Break composite schedules apart before excluding preliminary milestones.
+  const candidates = lines.flatMap((line) => line.split(/[;\n]|\s+(?:·|\|)\s+|,\s+(?=(?:full\s+)?(?:applications?|proposals?)\s)/i)).filter((line) => close.test(line) && !/\b(?:questions?|webinar|briefing|letter of intent|LOI|intent to apply)\b/i.test(line));
   // Legacy playbooks sometimes store a bare ISO date as the deadline.
   if (!candidates.length && lines.length === 1 && /^\s*20\d{2}-\d{2}-\d{2}\s*$/.test(lines[0]!)) candidates.push(lines[0]!);
   for (const line of candidates) {

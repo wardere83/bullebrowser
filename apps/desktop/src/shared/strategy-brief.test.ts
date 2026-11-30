@@ -184,6 +184,7 @@ describe('strategy brief', () => {
       deadlines: ['Applications open 2026-10-01', 'Questions due 2026-10-20', 'Applications close 2027-02-01'],
     });
     expect(deadlineTime(listing)).toBe(Date.UTC(2027, 1, 1));
+    expect(deadlineTime(playbook({ deadlines: ['LOI due October 1, 2026; full applications due December 1, 2026'] }))).toBe(Date.UTC(2026, 11, 1));
     expect(buildBrief([listing], NOW).summary.join(' ')).toContain('Review Active program');
     expect(deadlineTime(playbook({ deadlines: ['Webinar 2026-10-01'] }))).toBeNull();
   });

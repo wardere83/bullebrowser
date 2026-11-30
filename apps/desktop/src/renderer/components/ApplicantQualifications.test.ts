@@ -71,4 +71,12 @@ describe('applicant qualifications across the Scratchpad and PDF', () => {
     expect(html).toContain('Not verified in the official sources reviewed.');
   });
 
+  it('does not tell a low-relevance funding user to apply from the live panel', () => {
+    const playbook = { headline: 'Off-topic program', scope: 'funding' as const, searchRelevance: 'low' as const,
+      winThemes: [], actions: [{ step: 'Register now' }], nextMove: 'Apply now' };
+    const html = renderToStaticMarkup(createElement(StrategyPlaybook, { playbook, live: true }));
+    expect(html).toContain('Check the official notice');
+    expect(html).not.toMatch(/Register now|Apply now/);
+  });
+
 });

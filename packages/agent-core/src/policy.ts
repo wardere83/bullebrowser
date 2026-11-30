@@ -132,7 +132,7 @@ export class PrivacyPolicyEngine implements PolicyEngine {
             let changed = false;
             if (url.username || url.password) { url.username = ''; url.password = ''; changed = true; }
             for (const key of [...url.searchParams.keys()]) {
-              if (/token|secret|api.?key|signature|credential|authorization|access.?key/i.test(key)) {
+              if (/token|secret|api.?key|signature|credential|authorization|access.?key/i.test(key) || /^(?:session(?:[-_]?id)?|sid|jsessionid|phpsessid|sig)$/i.test(key)) {
                 url.searchParams.set(key, '[REDACTED]'); changed = true;
               }
             }

@@ -66,12 +66,12 @@ it('keeps public source routes, removes private fragments, and flags additional 
     headline: 'Notice', scope: 'funding', winThemes: [], actions: [], moreApplicantQualifications: true,
     applicantQualifications: [
       { requirement: 'Nonprofit public route', sourceUrl: 'https://funder.gov/#/notices/42' },
-      { requirement: 'Local only', sourceUrl: 'https://agency.gov/notice?keyword=maritime&programCode=RFP42&api_key=PRIVATEKEY#access_token=PRIVATESECRET' },
+      { requirement: 'Local only', sourceUrl: 'https://agency.gov/notice?keyword=maritime&programCode=RFP42&api_key=PRIVATEKEY&session_id=PRIVATESESSION#access_token=PRIVATESECRET' },
     ],
   }).join('\n');
   expect(markdown).toContain('https://funder.gov/#/notices/42');
-  expect(markdown).toContain('https://agency.gov/notice?keyword=maritime&programCode=RFP42&api_key=%5Bredacted%5D>');
-  expect(markdown).not.toContain('PRIVATEKEY');
+  expect(markdown).toContain('https://agency.gov/notice?keyword=maritime&programCode=RFP42&api_key=%5Bredacted%5D&session_id=%5Bredacted%5D>');
+  expect(markdown).not.toMatch(/PRIVATEKEY|PRIVATESESSION/);
   expect(markdown).not.toContain('PRIVATESECRET');
   expect(markdown).toContain('remaining rules and exceptions');
 });

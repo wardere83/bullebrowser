@@ -79,6 +79,25 @@ describe('runAgent Claude tool-use loop', () => {
     expect(JSON.stringify(createMock.mock.calls[1])).toContain('PRIVATE-PAGE-BODY');
   });
 
+  it('only accepts the exact signed source read in this run while redacting the tool audit', async () => {
+    const readUrl = 'https://agency.gov/notice?session=SIGNED-ONE';
+    const unreadUrl = 'https://agency.gov/notice?session=SIGNED-TWO';
+    const records: unknown[] = [], steps: AgentStep[] = [];
+    createMock.mockResolvedValueOnce({ stop_reason: 'tool_use', content: [toolUseBlock('read-signed', 'read_page', {})] });
+    createMock.mockResolvedValueOnce({ stop_reason: 'tool_use', content: [toolUseBlock('share-signed', 'share_strategy', {
+      scope: 'funding', headline: 'Funding', winThemes: [], actions: [], applicantQualifications: [
+        { requirement: 'Read rule', sourceUrl: readUrl },
+        { requirement: 'Unread rule', sourceUrl: unreadUrl },
+      ],
+    })] });
+    createMock.mockResolvedValueOnce({ stop_reason: 'end_turn', content: [textBlock('Done.')] });
+    const context = makeContext({ readPage: vi.fn(async () => ({ url: readUrl, title: 'Notice', text: 'Public entities may apply.' })) });
+    await runAgent({ apiKey: 'test-key', model: DEFAULT_MODEL, systemPrompt: '', history: [], userMessage: 'Summarize this opportunity',
+      context, pageContext: false, onStep: (step) => steps.push(step), onToolRecord: (record) => records.push(record) });
+    expect(steps.find((step) => step.type === 'strategy')?.data).toMatchObject({ applicantQualifications: [{ requirement: 'Read rule', sourceUrl: readUrl }] });
+    expect(JSON.stringify(records)).not.toMatch(/SIGNED-ONE|SIGNED-TWO/);
+  });
+
   it('continues premature research answers until three actual source pages have been read', async () => {
     createMock.mockResolvedValueOnce({ stop_reason: 'end_turn', content: [textBlock('Unverified findings.')] });
     for (let index = 1; index <= 3; index++) {
