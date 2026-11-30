@@ -2,15 +2,9 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const repoOwner = process.env.NEXT_PUBLIC_REPO_OWNER || 'wardere83';
-const repoName = process.env.NEXT_PUBLIC_REPO_NAME || 'bullebrowser';
-// Installers and update files are mirrored into a downloads-only repository.
-// The site reads it first and falls back to the code repository until it
-// holds a release, so the code repository can later be made private.
+// The Worker streams files from the downloads-only mirror.
 const downloadsRepoName = process.env.RELEASE_DOWNLOADS_REPO || 'bullebrowser-downloads';
-// Installers are handed out from this address, which streams them from the
-// downloads repository, so a download only shows bullebrowser.com. The build
-// uses it once it answers, and links the stored files directly until then.
-const downloadHost = process.env.RELEASE_DOWNLOAD_HOST ?? 'https://dl.bullebrowser.com';
+const downloadHost = 'https://dl.bullebrowser.com';
 const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
 // Deploys opt in to failing the build when release data is unavailable.
 const strict = process.env.RELEASE_MANIFEST_STRICT === '1';
@@ -22,8 +16,7 @@ const outDir = path.resolve('public');
 // Public: what the download page shows (versions, sizes, dates). It names no
 // host, repository or release notes, because anyone can open it.
 const outFile = path.join(outDir, 'releases-manifest.json');
-// Private to the build: where each installer is stored. Only the /get/ pages
-// read it, so a visitor's link always stays on the site's own address.
+// Build input containing the public Worker URL for each installer.
 const sourcesFile = path.resolve('.release-downloads.json');
 
 export const FILES = [
@@ -52,7 +45,7 @@ function classify(name) {
 }
 
 // Newest release first; each file comes from the newest release that has it.
-export function summarize(releases, { downloadHost: host = null } = {}) {
+export function summarize(releases) {
   const published = releases
     .filter((r) => !r.draft)
     .sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime());
@@ -74,9 +67,7 @@ export function summarize(releases, { downloadHost: host = null } = {}) {
       // Checksums only describe the release they ship with.
       if (key === 'checksums' && rel !== latest) continue;
       files[key] = { size: asset.size, tag: rel.tag_name };
-      sources[key] = host
-        ? `${host}/${encodeURIComponent(rel.tag_name)}/${encodeURIComponent(asset.name)}`
-        : asset.browser_download_url;
+      sources[key] = `${downloadHost}/${encodeURIComponent(rel.tag_name)}/${encodeURIComponent(asset.name)}`;
     }
   }
   return {
@@ -134,23 +125,12 @@ async function hostAnswers(host) {
 }
 
 async function main() {
-  let releases;
-  let useHost = false;
+  let releases = [];
   try {
-    // A failed read of the downloads repository must not block the build
-    // while the code repository still has the releases.
-    const mirrored = await fetchReleases(releasesUrl(downloadsRepoName), { missingOk: true }).catch((error) => {
-      console.warn(`[release-manifest] Downloads repository unavailable (${error?.message ?? error}); using the code repository.`);
-      return null;
-    });
-    const hasInstallers = (mirrored ?? []).some(
-      (r) => !r.draft && (r.assets ?? []).some((a) => classify(a.name) && classify(a.name) !== 'checksums'),
-    );
-    releases = hasInstallers ? mirrored : await fetchReleases(releasesUrl(repoName));
-    // The download address only serves the downloads repository.
-    useHost = hasInstallers && (await hostAnswers(downloadHost));
-    if (hasInstallers && !useHost) {
-      console.warn('[release-manifest] Download address not answering; linking stored files directly.');
+    if (await hostAnswers(downloadHost)) {
+      releases = (await fetchReleases(releasesUrl(downloadsRepoName), { missingOk: true })) ?? [];
+    } else {
+      console.warn('[release-manifest] Download address unavailable. Publishing without installer links.');
     }
   } catch (error) {
     if (strict) throw error;
@@ -161,7 +141,7 @@ async function main() {
     console.warn(`[release-manifest] ${error?.message ?? error}. Skipping manifest; the download page will say the list is unavailable.`);
     return;
   }
-  const { manifest, sources } = summarize(releases, { downloadHost: useHost ? downloadHost : null });
+  const { manifest, sources } = summarize(releases);
   await mkdir(outDir, { recursive: true });
   await writeFile(outFile, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   await writeFile(sourcesFile, `${JSON.stringify(sources, null, 2)}\n`, 'utf8');

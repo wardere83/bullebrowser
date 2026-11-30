@@ -231,6 +231,14 @@ const sourceFiles = ['app', 'components', 'lib', 'scripts', 'public']
   .filter(isText);
 const exported = existsSync(OUT) ? walk(OUT).filter(isText) : [];
 
+const storageUrl = /(?:https?:)?\/\/(?:[\w-]+\.)*(?:github\.com|github\.io|githubusercontent\.com)(?=[:/"'\s]|$)/i;
+for (const file of exported) {
+  const relative = path.relative(OUT, file);
+  if (/^(?:get|download)[/\\]/.test(relative) && storageUrl.test(readFileSync(file, 'utf8'))) {
+    fail(relative, 'download export exposes a storage-provider URL');
+  }
+}
+
 for (const file of [...sourceFiles, ...exported]) {
   const text = readFileSync(file, 'utf8');
   const where = path.relative(REPO, file);
