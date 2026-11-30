@@ -1,0 +1,74 @@
+name: deploy-downloads
+
+# Publishes the download address (services/downloads) to Cloudflare Workers on
+# the free plan, at https://dl.bullebrowser.com. It deploys only when the
+# CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets exist;
+# until then the job only runs the tests.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'services/downloads/**'
+      - '.github/workflows/deploy-downloads.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: deploy-downloads
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: 'false'
+      WRANGLER: npx --yes wrangler@4.168.0
+    defaults:
+      run:
+        working-directory: services/downloads
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Test the download address
+        run: node --test worker.test.mjs
+
+      - name: Check for Cloudflare access
+        id: access
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy
+        if: steps.access.outputs.ready == 'true'
+        run: $WRANGLER deploy
+
+      - name: Check it answers
+        if: steps.access.outputs.ready == 'true'
+        id: live
+        run: |
+          for i in $(seq 1 20); do
+            if [ "$(curl -fsS https://dl.bullebrowser.com/health || true)" = "ok" ]; then echo "up=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+            sleep 15
+          done
+          echo "::warning::Deployed, but https://dl.bullebrowser.com is not answering yet. A new domain can take a few minutes."
+
+      # The site's download buttons switch to this address on its next build.
+      - name: Refresh website downloads
+        if: steps.live.outputs.up == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy-web.yml --repo "$GITHUB_REPOSITORY" --ref main
