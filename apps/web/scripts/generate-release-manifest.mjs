@@ -7,6 +7,10 @@ const repoName = process.env.NEXT_PUBLIC_REPO_NAME || 'bullebrowser';
 // The site reads it first and falls back to the code repository until it
 // holds a release, so the code repository can later be made private.
 const downloadsRepoName = process.env.RELEASE_DOWNLOADS_REPO || 'bullebrowser-downloads';
+// Installers are handed out from this address, which streams them from the
+// downloads repository, so a download only shows bullebrowser.com. The build
+// uses it once it answers, and links the stored files directly until then.
+const downloadHost = process.env.RELEASE_DOWNLOAD_HOST ?? 'https://dl.bullebrowser.com';
 const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
 // Deploys opt in to failing the build when release data is unavailable.
 const strict = process.env.RELEASE_MANIFEST_STRICT === '1';
@@ -48,7 +52,7 @@ function classify(name) {
 }
 
 // Newest release first; each file comes from the newest release that has it.
-export function summarize(releases) {
+export function summarize(releases, { downloadHost: host = null } = {}) {
   const published = releases
     .filter((r) => !r.draft)
     .sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime());
@@ -70,7 +74,9 @@ export function summarize(releases) {
       // Checksums only describe the release they ship with.
       if (key === 'checksums' && rel !== latest) continue;
       files[key] = { size: asset.size, tag: rel.tag_name };
-      sources[key] = asset.browser_download_url;
+      sources[key] = host
+        ? `${host}/${encodeURIComponent(rel.tag_name)}/${encodeURIComponent(asset.name)}`
+        : asset.browser_download_url;
     }
   }
   return {
@@ -116,8 +122,20 @@ async function fetchReleases(url, { missingOk = false } = {}) {
   throw lastError;
 }
 
+// True when the download address is live and answering.
+async function hostAnswers(host) {
+  if (!host) return false;
+  try {
+    const res = await fetch(`${host}/health`, { signal: AbortSignal.timeout(10_000) });
+    return res.ok && (await res.text()).trim() === 'ok';
+  } catch {
+    return false;
+  }
+}
+
 async function main() {
   let releases;
+  let useHost = false;
   try {
     // A failed read of the downloads repository must not block the build
     // while the code repository still has the releases.
@@ -129,6 +147,11 @@ async function main() {
       (r) => !r.draft && (r.assets ?? []).some((a) => classify(a.name) && classify(a.name) !== 'checksums'),
     );
     releases = hasInstallers ? mirrored : await fetchReleases(releasesUrl(repoName));
+    // The download address only serves the downloads repository.
+    useHost = hasInstallers && (await hostAnswers(downloadHost));
+    if (hasInstallers && !useHost) {
+      console.warn('[release-manifest] Download address not answering; linking stored files directly.');
+    }
   } catch (error) {
     if (strict) throw error;
     // A stale file must not survive, and a missing one must not block local
@@ -138,7 +161,7 @@ async function main() {
     console.warn(`[release-manifest] ${error?.message ?? error}. Skipping manifest; the download page will say the list is unavailable.`);
     return;
   }
-  const { manifest, sources } = summarize(releases);
+  const { manifest, sources } = summarize(releases, { downloadHost: useHost ? downloadHost : null });
   await mkdir(outDir, { recursive: true });
   await writeFile(outFile, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   await writeFile(sourcesFile, `${JSON.stringify(sources, null, 2)}\n`, 'utf8');
