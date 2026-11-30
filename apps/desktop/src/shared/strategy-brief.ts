@@ -15,13 +15,11 @@ interface RunLike {
   steps: readonly { kind: string; ts?: number; playbook?: StrategyPlaybook }[];
 }
 
-const OUTLOOK_ORDER: Record<string, number> = { strong: 0, promising: 1, 'long shot': 2, 'not a fit': 3 };
-const OUTLOOK_WORDS: Record<string, string> = {
-  strong: 'Strong fit',
-  promising: 'Promising',
-  'long shot': 'Long shot',
-  'not a fit': 'Not a fit',
-};
+const RELEVANCE_ORDER = { high: 0, moderate: 1, low: 2 } as const;
+const RELEVANCE_LABEL = { high: 'High', moderate: 'Moderate', low: 'Low' } as const;
+export const QUALIFICATIONS_LABEL = 'Who the funder says can apply';
+export const QUALIFICATIONS_UNKNOWN = 'Not verified in the official sources reviewed.';
+export const QUALIFICATIONS_MORE = 'See the official notice for remaining rules and exceptions.';
 
 /** How many opportunities the brief covers in full; the rest are listed briefly. */
 export const BRIEF_FULL_LIMIT = 4;
@@ -96,19 +94,24 @@ export function deadlineTime(playbook: StrategyPlaybook): number | null {
   return null;
 }
 
-/**
- * The order to pursue them in: a deadline already passed goes last, then the
- * best fit first, then the nearest deadline, then the order they were found.
- */
+const deadlinePassed = (playbook: StrategyPlaybook, now: number): boolean => {
+  const due = deadlineTime(playbook);
+  return due !== null && due < now - 86_400_000;
+};
+
+const negativeAssessment = (playbook: StrategyPlaybook): boolean =>
+  playbook.outlook === 'not a fit' || playbook.outlook === 'long shot';
+
+/** Sort by relevance to the search, then by deadline, without equating relevance and eligibility. */
 export function rankPlaybooks(playbooks: readonly StrategyPlaybook[], now: number): StrategyPlaybook[] {
   return playbooks
     .map((playbook, index) => ({ playbook, index, due: deadlineTime(playbook) }))
     .sort((a, b) => {
-      const passedA = a.due !== null && a.due < now - 86_400_000;
-      const passedB = b.due !== null && b.due < now - 86_400_000;
-      if (passedA !== passedB) return passedA ? 1 : -1;
-      const outlook = (OUTLOOK_ORDER[a.playbook.outlook ?? ''] ?? 1.5) - (OUTLOOK_ORDER[b.playbook.outlook ?? ''] ?? 1.5);
-      if (outlook !== 0) return outlook;
+      const dateOrder = Number(deadlinePassed(a.playbook, now)) - Number(deadlinePassed(b.playbook, now));
+      if (dateOrder) return dateOrder;
+      const relevance = (p: StrategyPlaybook) => p.searchRelevance ? RELEVANCE_ORDER[p.searchRelevance] ?? 3 : 3;
+      const byRelevance = relevance(a.playbook) - relevance(b.playbook);
+      if (byRelevance) return byRelevance;
       if (a.due !== null && b.due !== null && a.due !== b.due) return a.due - b.due;
       if ((a.due === null) !== (b.due === null)) return a.due === null ? 1 : -1;
       return a.index - b.index;
@@ -116,14 +119,40 @@ export function rankPlaybooks(playbooks: readonly StrategyPlaybook[], now: numbe
     .map((entry) => entry.playbook);
 }
 
-export interface BriefOpportunity {
+export interface BriefQualification {
+  requirement: string;
+  sourceUrl: string;
+  sourceLabel: string;
+}
+
+/** Recheck old stored events at the UI/PDF boundary, without clipping a rule mid-exception. */
+export function briefQualifications(playbook: StrategyPlaybook, limit: number): { qualifications: BriefQualification[]; moreQualifications: boolean } {
+  const verified: BriefQualification[] = [];
+  for (const item of playbook.applicantQualifications ?? []) {
+    if (typeof item?.requirement !== 'string' || !item.requirement.trim() || item.requirement.length > 400 || typeof item.sourceUrl !== 'string' || item.sourceUrl.length > 2048) continue;
+    try {
+      const url = new URL(item.sourceUrl);
+      if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) continue;
+      verified.push({ requirement: item.requirement, sourceUrl: url.href, sourceLabel: url.hostname });
+    } catch { continue; }
+  }
+  return { qualifications: verified.slice(0, limit), moreQualifications: verified.length > limit };
+}
+
+type BriefListing = ReturnType<typeof briefQualifications> & { name: string; relevance: string };
+
+export const searchRelevanceLabel = (playbook: StrategyPlaybook): string =>
+  playbook.searchRelevance ? RELEVANCE_LABEL[playbook.searchRelevance] ?? 'Not assessed' : 'Not assessed';
+
+const reviewable = (playbook: StrategyPlaybook, now: number): boolean =>
+  !deadlinePassed(playbook, now) && !negativeAssessment(playbook) &&
+  (playbook.searchRelevance === 'high' || playbook.searchRelevance === 'moderate');
+
+export interface BriefOpportunity extends BriefListing {
   rank: number;
-  name: string;
   funder?: string;
   award?: string;
-  outlook?: string;
   angle: string;
-  fit?: string;
   requirements: string[];
   winThemes: string[];
   actions: string[];
@@ -143,7 +172,7 @@ export interface StrategyBrief {
   priorities: string[];
   opportunities: BriefOpportunity[];
   /** Further opportunities named in one line each, to keep the brief to two pages. */
-  alsoConsidered: { name: string; outlook?: string; angle: string }[];
+  alsoConsidered: BriefListing[];
 }
 
 const sentence = (text: string): string => {
@@ -152,9 +181,6 @@ const sentence = (text: string): string => {
   const capital = clean.charAt(0).toUpperCase() + clean.slice(1);
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 };
-
-const listInWords = (items: string[]): string =>
-  items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 
 /** The text cut to at most `max` characters, at a word, ending in an ellipsis when cut. */
 export function clipText(text: string, max: number): string {
@@ -167,41 +193,45 @@ export function clipText(text: string, max: number): string {
 
 const nameOf = (playbook: StrategyPlaybook): string => playbook.opportunity || playbook.headline;
 
-function opportunityOf(playbook: StrategyPlaybook, rank: number, level: BriefLevel): BriefOpportunity {
-  const outlook = playbook.outlook ? OUTLOOK_WORDS[playbook.outlook] : undefined;
+function opportunityOf(playbook: StrategyPlaybook, rank: number, level: BriefLevel, now: number): BriefOpportunity {
+  const mayReview = reviewable(playbook, now);
+  const mayPrepare = mayReview && (playbook.outlook === 'strong' || playbook.outlook === 'promising');
   const point = (text: string) => clipText(sentence(text), level.chars);
   return {
     rank,
     name: clipText(nameOf(playbook), 120),
     ...(playbook.funder ? { funder: clipText(playbook.funder, 80) } : {}),
     ...(playbook.award ? { award: clipText(playbook.award, 80) } : {}),
-    ...(outlook ? { outlook } : {}),
+    relevance: searchRelevanceLabel(playbook),
+    ...briefQualifications(playbook, level.points),
     angle: point(playbook.headline),
-    ...(playbook.fit ? { fit: point(playbook.fit) } : {}),
     requirements: (playbook.requirements ?? []).slice(0, level.points).map(point),
     winThemes: playbook.winThemes.slice(0, level.points).map(point),
-    actions: playbook.actions.slice(0, level.points).map((action) => {
+    actions: (mayPrepare ? playbook.actions : []).slice(0, level.points).map((action) => {
       const who = action.owner ? ` (${action.owner}${action.when ? `, ${action.when}` : ''})` : action.when ? ` (${action.when})` : '';
       return point(`${action.step.replace(/[.!?]$/, '')}${who}`);
     }),
     deadlines: (playbook.deadlines ?? []).slice(0, 3).map((line) => clipText(line, 100)),
     risks: (playbook.risks ?? []).slice(0, level.risks).map(point),
-    ...(playbook.nextMove ? { nextMove: point(playbook.nextMove) } : {}),
+    nextMove: deadlinePassed(playbook, now) ? 'Check for a new round before proceeding.'
+      : negativeAssessment(playbook) ? 'Do not proceed unless the eligibility or fit concern is resolved.'
+      : !mayReview ? 'Check the official notice and confirm relevance and eligibility before proceeding.'
+      : mayPrepare && playbook.nextMove ? point(playbook.nextMove) : 'Confirm applicant eligibility in the official notice before proceeding.',
     sources: (playbook.sources ?? []).slice(0, 2),
   };
 }
 
 const wordsIn = (text: string | undefined): number => (text ? text.split(/\s+/).filter(Boolean).length : 0);
 
-/** The words the brief prints, sources aside (they are not printed). */
+/** Estimate text volume, excluding short source link labels. */
 export function briefWords(brief: StrategyBrief): number {
   let words = wordsIn(brief.title) + brief.summary.reduce((sum, line) => sum + wordsIn(line), 0);
   words += brief.priorities.reduce((sum, line) => sum + wordsIn(line), 0);
   for (const item of brief.opportunities) {
-    words += wordsIn(item.name) + wordsIn(item.funder) + wordsIn(item.award) + wordsIn(item.deadlines[0]) + wordsIn(item.angle) + wordsIn(item.fit) + wordsIn(item.nextMove);
-    for (const list of [item.requirements, item.winThemes, item.actions, item.risks]) words += list.reduce((sum, line) => sum + wordsIn(line), 0);
+    words += wordsIn(item.name) + wordsIn(item.funder) + wordsIn(item.award) + wordsIn(item.deadlines[0]) + wordsIn(item.angle) + wordsIn(item.nextMove);
+    for (const list of [item.requirements, item.winThemes, item.actions, item.risks, item.qualifications.map((rule) => rule.requirement)]) words += list.reduce((sum, line) => sum + wordsIn(line), 0);
   }
-  for (const item of brief.alsoConsidered) words += wordsIn(item.name) + wordsIn(item.angle) + 2;
+  for (const item of brief.alsoConsidered) words += wordsIn(item.name) + item.qualifications.reduce((sum, rule) => sum + wordsIn(rule.requirement), 0) + 12;
   return words;
 }
 
@@ -226,55 +256,28 @@ export function buildBrief(playbooks: readonly StrategyPlaybook[], now: number, 
 function briefAt(playbooks: readonly StrategyPlaybook[], now: number, levelIndex: number): StrategyBrief {
   const level = BRIEF_LEVELS[levelIndex]!;
   const ranked = rankPlaybooks(playbooks, now);
-  const full = ranked.slice(0, level.full).map((playbook, index) => opportunityOf(playbook, index + 1, level));
+  const full = ranked.slice(0, level.full).map((playbook, index) => opportunityOf(playbook, index + 1, level, now));
   const rest = ranked.slice(level.full).map((playbook) => ({
     name: clipText(nameOf(playbook), 120),
-    ...(playbook.outlook ? { outlook: OUTLOOK_WORDS[playbook.outlook] } : {}),
-    angle: clipText(sentence(playbook.headline), Math.round(level.chars * 0.6)),
+    relevance: searchRelevanceLabel(playbook),
+    ...briefQualifications(playbook, 1),
   }));
 
   const summary: string[] = [];
-  const lead = full[0];
-  if (lead) {
+  const review = ranked.filter((item) => reviewable(item, now));
+  if (ranked.length) {
     const count = ranked.length;
-    summary.push(
-      count === 1
-        ? `This brief sets out what a winning proposal for ${lead.name} needs and the steps to get there.`
-        : `This brief ranks the ${count} funding opportunities reviewed in this session and sets out what a winning proposal for each one needs.`,
-    );
-    const strong = full.filter((item) => item.outlook === OUTLOOK_WORDS.strong).map((item) => item.name);
-    summary.push(
-      count === 1
-        ? `${lead.angle}${lead.nextMove ? ` The next move: ${lead.nextMove.charAt(0).toLowerCase()}${lead.nextMove.slice(1)}` : ''}`
-        : `Pursue ${lead.name} first. ${lead.angle}${strong.length > 1 ? ` ${listInWords(strong)} are the strongest fits overall.` : ''}`,
-    );
-    const firstDue = ranked
-      .map((playbook) => ({ playbook, due: deadlineTime(playbook) }))
-      .filter((entry): entry is { playbook: StrategyPlaybook; due: number } => entry.due !== null && entry.due >= now - 86_400_000)
-      .sort((a, b) => a.due - b.due)[0];
-    if (firstDue) {
-      summary.push(`The nearest deadline is for ${clipText(nameOf(firstDue.playbook), 120)}: ${clipText(firstDue.playbook.deadlines?.[0] ?? '', 100)}. Confirm every date on the funder's own page before you plan around it.`);
-    } else {
-      summary.push("Confirm every date and requirement on the funder's own page before you plan around it.");
-    }
+    summary.push(`This brief covers ${count} funding ${count === 1 ? 'opportunity' : 'opportunities'} and separates search relevance from the funder's applicant qualifications.`);
+    const first = review[0];
+    summary.push(first
+      ? `Review ${clipText(nameOf(first), 120)} first based on search relevance. This does not establish that any applicant qualifies.`
+      : 'No opportunity is recommended for pursuit. Check the official notices before deciding whether to proceed.');
   }
 
-  // What to start now, in priority order: each opportunity's next move (or its
-  // first step), then what each must have in place, without repeats.
-  const priorities: string[] = [];
-  const seen = new Set<string>();
-  const add = (text: string | undefined, name: string) => {
-    if (!text) return;
-    const key = text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    if (!key || seen.has(key)) return;
-    seen.add(key);
-    priorities.push(full.length > 1 ? `${text.replace(/[.!?]$/, '')} (${name}).` : text);
-  };
-  for (const item of full) add(item.nextMove ?? item.actions[0], item.name);
-  for (const item of full) {
-    const need = item.requirements[0];
-    if (need) add(`Have in place: ${need.charAt(0).toLowerCase()}${need.slice(1)}`, item.name);
-  }
+  // These are checks, not application recommendations. Unknown, weak and expired
+  // results never contribute an application task to the brief's starting steps.
+  const priorities = review.slice(0, level.full).map((item) =>
+    `Verify applicant qualifications and the current deadline for ${clipText(nameOf(item), 120)}.`);
 
   return {
     level: levelIndex,
@@ -293,6 +296,12 @@ const escape = (value: string): string =>
 const bullets = (items: string[]): string =>
   items.length ? `<ul>${items.map((item) => `<li>${escape(item)}</li>`).join('')}</ul>` : '';
 
+function qualificationsHtml(item: BriefListing): string {
+  const rules = item.qualifications.map((rule) =>
+    `<li>${escape(rule.requirement)} <a href="${escape(rule.sourceUrl)}">${escape(rule.sourceLabel)}</a></li>`);
+  return `<div class="part eligibility"><h4>${QUALIFICATIONS_LABEL}</h4>${rules.length ? `<ul>${rules.join('')}</ul>` : `<p>${QUALIFICATIONS_UNKNOWN}</p>`}${item.moreQualifications ? `<p>${QUALIFICATIONS_MORE}</p>` : ''}</div>`;
+}
+
 const part = (label: string, items: string[]): string =>
   items.length ? `<div class="part"><h4>${escape(label)}</h4>${bullets(items)}</div>` : '';
 
@@ -308,9 +317,10 @@ export function briefHtml(brief: StrategyBrief, product = 'BulleBrowser'): strin
         .map(escape)
         .join(' &nbsp;·&nbsp; ');
       return `<section class="opportunity">
-  <div class="head"><span class="rank">${item.rank}</span><h3>${escape(item.name)}</h3>${item.outlook ? `<span class="tag">${escape(item.outlook)}</span>` : ''}</div>
+  <div class="head"><span class="rank">${item.rank}</span><h3>${escape(item.name)}</h3><span class="tag">Search relevance: ${escape(item.relevance)}</span></div>
   ${facts ? `<p class="facts">${facts}</p>` : ''}
-  <p class="angle">${escape(item.angle)}${item.fit ? ` ${escape(item.fit)}` : ''}</p>
+  <p class="angle">${escape(item.angle)}</p>
+  ${qualificationsHtml(item)}
   <div class="grid">
     ${part('What a successful proposal needs', item.requirements)}
     ${part('How to stand out', item.winThemes)}
@@ -323,7 +333,7 @@ export function briefHtml(brief: StrategyBrief, product = 'BulleBrowser'): strin
     .join('\n');
   const rest = brief.alsoConsidered.length
     ? `<section class="rest"><h2>Also considered</h2><ul>${brief.alsoConsidered
-        .map((item) => `<li><strong>${escape(item.name)}</strong>${item.outlook ? ` (${escape(item.outlook)})` : ''}: ${escape(item.angle)}</li>`)
+        .map((item) => `<li><strong>${escape(item.name)}</strong> · Search relevance: ${escape(item.relevance)}${qualificationsHtml(item)}</li>`)
         .join('')}</ul></section>`
     : '';
   return `<!DOCTYPE html>
@@ -353,6 +363,8 @@ export function briefHtml(brief: StrategyBrief, product = 'BulleBrowser'): strin
   .part h4 { margin: 4px 0 2px; font-size: 9pt; color: #1A9BAE; }
   .part ul, .rest ul { margin: 0 0 0 16px; padding: 0; }
   .part li { margin: 1px 0; font-size: 9pt; }
+  .eligibility p { margin: 1px 0; font-size: 9pt; }
+  .eligibility a { color: #0E6473; }
   .next { margin: 6px 0 0; font-size: 9.5pt; }
   .rest li { margin: 2px 0; font-size: 9pt; }
   footer { margin-top: 12px; border-top: 1px solid #DCE9EC; padding-top: 6px; color: #818891; font-size: 8pt; }
@@ -361,9 +373,9 @@ export function briefHtml(brief: StrategyBrief, product = 'BulleBrowser'): strin
 <header><h1>${escape(brief.title)}</h1><div class="meta">${escape(product)}<br>${escape(brief.date)}</div></header>
 <section class="summary"><h2>Executive summary</h2>${brief.summary.map((line) => `<p>${escape(line)}</p>`).join('')}</section>
 ${brief.priorities.length ? `<div class="priorities"><strong>Start with</strong><ol>${brief.priorities.map((line) => `<li>${escape(line)}</li>`).join('')}</ol></div>` : ''}
-<h2>Opportunities in priority order</h2>
+<h2>Opportunities by search relevance</h2>
 ${opportunities}
 ${rest}
-<footer>Prepared with ${escape(product)} from official funding sources read during this session. Funders decide eligibility and awards; confirm every requirement and date on the funder's own page.</footer>
+<footer>Prepared with ${escape(product)}. Search relevance is not applicant eligibility. Confirm all qualifications, requirements and dates on the funder's own page.</footer>
 </body></html>`;
 }

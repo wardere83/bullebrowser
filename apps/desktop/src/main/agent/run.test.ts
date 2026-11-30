@@ -199,10 +199,17 @@ describe('agent task results for live voice', () => {
       return 'A 501(c)(3) is a tax-exempt nonprofit.';
     });
     const win = { isDestroyed: () => false, webContents: { send } } as unknown as BrowserWindow;
-    await startAgentRun(win, { ...request, userMessage: 'What is a 501(c)(3)?' });
-    await vi.waitFor(() => expect(send.mock.calls.some(([channel]) => channel === IPC.AGENT_RESULT)).toBe(true));
-    expect(asked()).toBe(false);
-    expect(mocks.runAgent.mock.calls[0]![0].planning).toBe(false);
+    // This test checks consent/routing, not the availability of a search provider.
+    const searchFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ web: { results: [] } }));
+    try {
+      await startAgentRun(win, { ...request, userMessage: 'What is a 501(c)(3)?' });
+      await vi.waitFor(() => expect(send.mock.calls.some(([channel]) => channel === IPC.AGENT_RESULT)).toBe(true));
+      expect(asked()).toBe(false);
+      expect(mocks.runAgent.mock.calls[0]![0].planning).toBe(false);
+      expect(searchFetch).toHaveBeenCalledOnce();
+    } finally {
+      searchFetch.mockRestore();
+    }
   });
 
   it('saves cancellation before any prose without claiming the task completed', async () => {

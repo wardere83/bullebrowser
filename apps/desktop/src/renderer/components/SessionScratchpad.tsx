@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { AgentStepEvent } from '../../shared/agent-events.js';
 import type { ConversationDetail } from '../../shared/ipc.js';
 import { buildBrief, collectPlaybooks, type BriefOpportunity } from '../../shared/strategy-brief.js';
+import { ApplicantQualifications } from './ApplicantQualifications.js';
 import { useAgentStore } from '../state/agent-store.js';
 
 const NO_STEPS: readonly AgentStepEvent[] = [];
@@ -26,10 +27,11 @@ function Opportunity({ item }: { item: BriefOpportunity }) {
         <summary className="flex cursor-pointer items-start gap-2">
           <span aria-hidden className="mt-px flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-white">{item.rank}</span>
           <span className="flex-1 font-medium text-ink-primary">{item.name}</span>
-          {item.outlook && <span className="shrink-0 rounded-full bg-surface-dark px-2 text-[10px] text-white">{item.outlook}</span>}
+          <span className="shrink-0 rounded-full bg-surface-dark px-2 text-[10px] text-white">Search relevance: {item.relevance}</span>
         </summary>
         {facts && <p className="mt-1 text-ink-secondary">{facts}</p>}
         <p className="mt-1 text-ink-primary">{item.angle}</p>
+        <ApplicantQualifications qualifications={item.qualifications} moreQualifications={item.moreQualifications} />
         <Points label="What a successful proposal needs" items={item.requirements} />
         <Points label="How to stand out" items={item.winThemes} />
         <Points label="Steps to take" items={item.actions} />
@@ -82,6 +84,7 @@ function Notes({ conversation }: { conversation: ConversationDetail }) {
 export function SessionScratchpad({ conversation, liveSteps = NO_STEPS }: { conversation: ConversationDetail; liveSteps?: readonly AgentStepEvent[] }) {
   const [downloading, setDownloading] = useState(false);
   const [status, setStatus] = useState('');
+  // The Scratchpad consumes authored strategy results only; browser activity and narration stay outside it.
   const saved = useMemo(() => collectPlaybooks(conversation.taskRuns ?? []), [conversation.taskRuns]);
   const brief = useMemo(() => {
     const playbooks = collectPlaybooks([
@@ -113,8 +116,8 @@ export function SessionScratchpad({ conversation, liveSteps = NO_STEPS }: { conv
       <div className="mt-2 max-h-[45vh] overflow-y-auto pr-1">
         {!brief ? (
           <p className="text-ink-secondary">
-            When BulleBrowser finds funding, the strategy for each opportunity collects here: what a successful proposal needs,
-            how to stand out and the steps to take, in the order to pursue them. You can download it as a short PDF brief.
+            When BulleBrowser finds funding, this shows how relevant it is to your search, who the funder says can apply,
+            and what a successful proposal needs. Search relevance is not applicant eligibility. Download the findings as a short PDF brief.
           </p>
         ) : (
           <>
@@ -129,7 +132,7 @@ export function SessionScratchpad({ conversation, liveSteps = NO_STEPS }: { conv
                 title={saved.length === 0 ? 'Available when the current task finishes' : undefined}
                 className="shrink-0 rounded bg-accent px-2.5 py-1 font-medium text-ink-primary hover:bg-accent-hover disabled:opacity-50"
               >
-                {downloading ? 'Saving…' : 'Download PDF'}
+                {downloading ? 'Saving…' : 'Export PDF'}
               </button>
             </div>
             {brief.priorities.length > 0 && (
@@ -147,7 +150,12 @@ export function SessionScratchpad({ conversation, liveSteps = NO_STEPS }: { conv
               <div className="mt-2">
                 <p className="font-medium text-ink-primary">Also considered</p>
                 <ul className="ml-4 list-disc text-ink-secondary">
-                  {brief.alsoConsidered.map((item) => <li key={item.name}><span className="text-ink-primary">{item.name}</span>{item.outlook ? ` (${item.outlook})` : ''}: {item.angle}</li>)}
+                  {brief.alsoConsidered.map((item) => (
+                  <li key={item.name}>
+                    <span className="text-ink-primary">{item.name}</span> · Search relevance: {item.relevance}
+                    <ApplicantQualifications qualifications={item.qualifications} moreQualifications={item.moreQualifications} />
+                  </li>
+                ))}
                 </ul>
               </div>
             )}

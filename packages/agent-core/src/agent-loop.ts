@@ -8,7 +8,7 @@ import { runLocalAgent } from './local-agent.js';
 import { anthropicAuth, hasModelAccess } from './anthropic-auth.js';
 import { assertAllowedToolDestination } from './destinations.js';
 import { dateContext } from './assistant-tools.js';
-import { STRATEGY_INSTRUCTIONS, strategyTool } from './strategy.js';
+import { STRATEGY_INSTRUCTIONS, strategySourcePage, strategyTool } from './strategy.js';
 // The BulleBrowser agent loop.
 //
 // This is a real Claude tool-use loop: the model is given the browser tool
@@ -781,6 +781,28 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
   const perceived = input.pageContext === false
     ? { memory: memory.all() }
     : (onStep({ type: 'thinking', detail: 'Reading the current page…' }), await retrieveContext(context, memory));
+  const readStrategySources = new Set<string>();
+  const rememberStrategySource = (value: unknown) => {
+    const page = strategySourcePage(value);
+    if (page) readStrategySources.add(page);
+  };
+  if (perceived.textSnippet?.trim()) rememberStrategySource(perceived.url);
+  const recordBeforeSourceTracking = input.onToolRecord;
+  input = { ...input, onToolRecord: (record) => {
+    if (record.ok && record.name === 'read_page') {
+      const page = record.output as { url?: unknown; text?: unknown } | undefined;
+      if (typeof page?.text === 'string' && page.text.trim()) rememberStrategySource(page.url);
+    }
+    if (record.ok && record.name === 'funding_get_opportunity') {
+      const detail = record.output as { listing?: { officialLink?: unknown; whoMayApplyAsWorded?: unknown }; description?: unknown; facts?: unknown } | undefined;
+      if (detail?.listing && (
+        (typeof detail.description === 'string' && detail.description.trim()) ||
+        (Array.isArray(detail.facts) && detail.facts.length) ||
+        (typeof detail.listing.whoMayApplyAsWorded === 'string' && detail.listing.whoMayApplyAsWorded.trim())
+      )) rememberStrategySource(detail.listing.officialLink);
+    }
+    recordBeforeSourceTracking?.(record);
+  } };
   progress.observeContext(perceived.url, perceived.textSnippet);
   if (perceived.url && perceived.textSnippet?.trim()) onStep({ type: 'source', data: { url: perceived.url, title: perceived.title, text: perceived.textSnippet.slice(0, 400) } });
   if (perceived.url) {
@@ -849,7 +871,7 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
   // The strategy playbook is declared from the first request, like every other
   // tool, so the tool list (part of the cached prompt) never changes mid-run.
   if (input.strategyPanel !== false) {
-    input = { ...input, extraTools: [...(input.extraTools ?? []), strategyTool(onStep)] };
+    input = { ...input, extraTools: [...(input.extraTools ?? []), strategyTool(onStep, (url) => readStrategySources.has(strategySourcePage(url) ?? ''))] };
   }
 
   // Merge host-supplied API tools in with the built-in browser tools so the

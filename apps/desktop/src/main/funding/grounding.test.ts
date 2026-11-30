@@ -264,6 +264,21 @@ describe('a fresh chat search', () => {
     expect(result.officialSitesNote).toContain('not searched automatically');
   });
 
+  it('does not invent applicant criteria in a request without a profile', async () => {
+    const parts = sources();
+    const { groundFreshChat } = await import('./grounding.js');
+    const grounding = await groundFreshChat(parts as never, { signal: new AbortController().signal, now: NOW });
+    expect(grounding.organizationId).toBeNull();
+    expect(grounding.referenceContext).toEqual([]);
+    expect(grounding.systemNote).toContain('Do not assume the applicant type');
+    const search = await freshTool(parts);
+    await search.execute({ query: 'workforce' });
+    expect(parts.opportunities.search).toHaveBeenCalledWith(expect.objectContaining({
+      filters: expect.objectContaining({ applicantTypes: [] }),
+      profileTerms: [],
+    }));
+  });
+
   it('adds no official pages when the request names no place', async () => {
     const search = await freshTool(sources());
     const result = (await search.execute({ query: 'youth' })) as Record<string, unknown>;

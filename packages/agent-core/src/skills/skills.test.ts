@@ -123,9 +123,9 @@ describe('funding workflows', () => {
     for (const [id] of WORKFLOWS) expect(prompt(id)).toMatch(/The funder decides\s+who is eligible and who is funded/);
   });
 
-  it('starts each search fresh and asks only for a missing applicant side', () => {
+  it('starts each search fresh without assuming missing applicant details', () => {
     expect(prompt('find_opportunities')).toMatch(/No saved profile is used/);
-    expect(prompt('find_opportunities')).toMatch(/make a sensible assumption, say which one,\s+and search/);
+    expect(prompt('find_opportunities')).toMatch(/Leave unknown applicant details unfiltered/);
     expect(prompt('assess_alignment')).toMatch(/If\s+the applicant side is missing, ask for a short description in one question/);
     expect(prompt('funder_priorities')).toMatch(/Do not\s+describe a funder from memory/);
   });

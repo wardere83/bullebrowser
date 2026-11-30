@@ -2,6 +2,8 @@ import type { StrategyPlaybook as Playbook } from '@bullebrowser/agent-core';
 import { sanitizeAssistantText } from '@bullebrowser/agent-core/presentation';
 import { useId, useState } from 'react';
 import { Icon } from '../workspace/ui/icons.js';
+import { briefQualifications, searchRelevanceLabel } from '../../shared/strategy-brief.js';
+import { ApplicantQualifications } from './ApplicantQualifications.js';
 import { FeedbackBar } from './FeedbackBar.js';
 
 const OUTLOOK_TONE: Record<NonNullable<Playbook['outlook']>, string> = {
@@ -25,6 +27,7 @@ function hostOf(url: string): string {
 export function StrategyPlaybook({ playbook, live = false, feedbackKey }: { playbook: Playbook; live?: boolean; feedbackKey?: string }) {
   const [open, setOpen] = useState(true);
   const bodyId = useId();
+  const qualifications = briefQualifications(playbook, 8);
   const sources = (playbook.sources ?? []).filter((url) => /^https?:\/\//i.test(url));
   return (
     <section aria-label="Strategy playbook" className="border-t border-primary/20 bg-primary/[0.04] px-3 py-2.5 text-ink-primary">
@@ -42,6 +45,12 @@ export function StrategyPlaybook({ playbook, live = false, feedbackKey }: { play
       </button>
       {open && (
         <div id={bodyId} aria-live="polite" className="mt-2 space-y-2.5 pl-[22px]">
+          {(playbook.opportunity || playbook.applicantQualifications?.length) && (
+            <>
+              <p className="text-ink-secondary">Search relevance: {searchRelevanceLabel(playbook)}. This is not an eligibility assessment.</p>
+              <ApplicantQualifications {...qualifications} />
+            </>
+          )}
           {playbook.fit && <p className="text-ink-secondary">{clean(playbook.fit)}</p>}
           {playbook.winThemes.length > 0 && (
             <div>
