@@ -76,6 +76,10 @@ export function strategySourcePage(value: unknown): string | undefined {
     const url = new URL(value);
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return undefined;
     if (/^#[a-z0-9_.:-]+$/i.test(url.hash)) url.hash = '';
+    // Match the same public page whether the tool audit redacted signing credentials or not.
+    for (const key of [...url.searchParams.keys()]) {
+      if (/token|secret|api.?key|signature|credential|authorization|access.?key/i.test(key)) url.searchParams.set(key, '[REDACTED]');
+    }
     return url.href;
   } catch { return undefined; }
 }

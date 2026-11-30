@@ -2,7 +2,7 @@ import type { StrategyPlaybook } from '@bullebrowser/agent-core';
 import type { TaskRunLog } from './ipc.js';
 import type { AgentStepEvent } from './agent-events.js';
 import { cleanUrl } from './report-url.js';
-import { briefQualifications, isFundingPlaybook, QUALIFICATIONS_LABEL, QUALIFICATIONS_MORE, QUALIFICATIONS_UNKNOWN, searchRelevanceLabel } from './strategy-brief.js';
+import { briefQualifications, fundingFollowThrough, isFundingPlaybook, QUALIFICATIONS_LABEL, QUALIFICATIONS_MORE, QUALIFICATIONS_UNKNOWN, searchRelevanceLabel } from './strategy-brief.js';
 
 export interface TaskSource { url: string; title: string; excerpt: string; read: boolean }
 
@@ -95,9 +95,11 @@ export function taskAuditJson(steps: readonly AgentStepEvent[], audit: Pick<Task
 }
 
 /** The strategy playbook as Markdown, for the exported task report. */
-export function playbookMarkdown(playbook: StrategyPlaybook): string[] {
+export function playbookMarkdown(playbook: StrategyPlaybook, now = Date.now()): string[] {
   const out = ['## Strategy playbook', '', `**${playbook.headline}**${playbook.outlook ? ` (${playbook.outlook})` : ''}`, ''];
-  if (isFundingPlaybook(playbook)) {
+  const funding = isFundingPlaybook(playbook);
+  const { actions, nextMove } = funding ? fundingFollowThrough(playbook, now) : playbook;
+  if (funding) {
     const { qualifications, moreQualifications } = briefQualifications(playbook, 8);
     out.push(`Search relevance: ${searchRelevanceLabel(playbook)} (not applicant eligibility).`, '', `### ${QUALIFICATIONS_LABEL}`, '',
       ...(qualifications.length
@@ -109,11 +111,11 @@ export function playbookMarkdown(playbook: StrategyPlaybook): string[] {
   }
   if (playbook.fit) out.push(playbook.fit, '');
   if (playbook.winThemes.length) out.push('### How to win', '', ...playbook.winThemes.map((theme) => `- ${theme}`), '');
-  if (playbook.actions.length) out.push('### Action plan', '', ...playbook.actions.map((action, index) =>
+  if (actions.length) out.push('### Action plan', '', ...actions.map((action, index) =>
     `${index + 1}. ${action.step}${action.owner || action.when ? ` (${[action.owner, action.when].filter(Boolean).join(', ')})` : ''}`), '');
   if (playbook.deadlines?.length) out.push('### Key dates', '', ...playbook.deadlines.map((date) => `- ${date}`), '');
   if (playbook.risks?.length) out.push('### Watch outs', '', ...playbook.risks.map((risk) => `- ${risk}`), '');
-  if (playbook.nextMove) out.push(`Next move: ${playbook.nextMove}`, '');
+  if (nextMove) out.push(`Next move: ${nextMove}`, '');
   if (playbook.sources?.length) out.push('Sources: ' + playbook.sources.map((url) => `<${url}>`).join(', '));
   return out;
 }

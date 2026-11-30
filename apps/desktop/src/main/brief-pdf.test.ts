@@ -52,4 +52,15 @@ describe('the strategy brief PDF', () => {
     }
   });
 
+  it('uses a two-page evidence view when unrelated notes created the overflow', async () => {
+    const sourced = [...playbooks, { ...playbooks[0]!, opportunity: 'Documented', applicantQualifications: [
+      { requirement: 'Only small businesses may apply', sourceUrl: 'https://agency.gov/nofo' },
+    ] }];
+    const render = vi.fn(async (html: string) => pdf(html.includes('<strong>Program 5</strong>') ? 3 : 2));
+    const result = await renderBriefPdf(sourced, NOW, render);
+    expect(result).toEqual(pdf(2));
+    expect(render.mock.calls.at(-1)?.[0]).toContain('https://agency.gov/nofo');
+    expect(render.mock.calls.at(-1)?.[0]).not.toContain('<strong>Program 5</strong>');
+  });
+
 });

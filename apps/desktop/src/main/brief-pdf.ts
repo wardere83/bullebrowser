@@ -21,7 +21,16 @@ export async function renderBriefPdf(
     const pdf = await render(briefHtml(brief, options.product));
     if (pdfPageCount(pdf) <= BRIEF_MAX_PAGES) return pdf;
     if (brief.level >= BRIEF_LEVELS.length - 1) {
-      if ([...brief.opportunities, ...brief.alsoConsidered].some((item) => item.qualifications.length)) return pdf;
+      const evidence = [...brief.opportunities, ...brief.alsoConsidered].filter((item) => item.qualifications.length);
+      if (evidence.length) {
+        // Remove unverified overflow and narrative before allowing extra evidence pages.
+        const compact = {
+          ...brief,
+          summary: [...brief.summary, 'The list below preserves source-backed eligibility rules. The Scratchpad has the full notes and opportunities.'],
+          opportunities: [], priorities: [], alsoConsidered: evidence,
+        };
+        return render(briefHtml(compact, options.product));
+      }
       return render(briefHtml(brief, options.product), { pageRanges: `1-${BRIEF_MAX_PAGES}` });
     }
     brief = buildBrief(playbooks, now, { level: brief.level + 1 });

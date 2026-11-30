@@ -61,6 +61,24 @@ function toolUseBlock(id: string, name: string, input: Record<string, unknown>) 
 describe('runAgent Claude tool-use loop', () => {
   beforeEach(() => createMock.mockReset());
 
+  it('keeps extracted body text in the tool response but out of published previews and audit records', async () => {
+    const sourceUrl = 'https://example.com/opportunity';
+    const body = 'PRIVATE-PAGE-BODY '.repeat(1500);
+    const records: unknown[] = [];
+    const steps: AgentStep[] = [];
+    createMock.mockResolvedValueOnce({ stop_reason: 'tool_use', content: [toolUseBlock('extract-page', 'extract', { schema: {} })] });
+    createMock.mockResolvedValueOnce({ stop_reason: 'end_turn', content: [textBlock('Done.')] });
+    const context = makeContext({ extract: vi.fn(async () => ({ data: { _sourceUrl: sourceUrl, _text: body, _document: { title: 'PRIVATE-STRUCTURED-DATA' } } })) });
+    await runAgent({ apiKey: 'test-key', model: DEFAULT_MODEL, systemPrompt: '', history: [], userMessage: 'Summarize this opportunity',
+      context, onStep: (step) => steps.push(step), onToolRecord: (record) => records.push(record) });
+    const record = records.find((r) => (r as { name?: string }).name === 'extract');
+    expect(record).toMatchObject({ output: { data: { _readable: true, _sourceUrl: sourceUrl } }, result: 'Structured extraction completed.' });
+    expect(JSON.stringify(record)).not.toMatch(/PRIVATE-PAGE-BODY|PRIVATE-STRUCTURED-DATA/);
+    const step = steps.find((entry) => entry.type === 'tool_result' && entry.toolName === 'extract');
+    expect(JSON.stringify(step)).not.toMatch(/PRIVATE-PAGE-BODY|PRIVATE-STRUCTURED-DATA/);
+    expect(JSON.stringify(createMock.mock.calls[1])).toContain('PRIVATE-PAGE-BODY');
+  });
+
   it('continues premature research answers until three actual source pages have been read', async () => {
     createMock.mockResolvedValueOnce({ stop_reason: 'end_turn', content: [textBlock('Unverified findings.')] });
     for (let index = 1; index <= 3; index++) {

@@ -74,3 +74,19 @@ it('keeps public source routes, removes private fragments, and flags additional 
   expect(markdown).not.toContain('PRIVATESECRET');
   expect(markdown).toContain('remaining rules and exceptions');
 });
+
+it('keeps Markdown action advice consistent with the funding brief', async () => {
+  const { playbookMarkdown } = await import('./task-report.js');
+  const listing = {
+    headline: 'Notice', scope: 'funding' as const, searchRelevance: 'high' as const,
+    winThemes: [], actions: [{ step: 'Register now' }], nextMove: 'Apply now',
+  };
+  const now = Date.UTC(2026, 10, 30);
+  const unknown = playbookMarkdown(listing, now).join(' ');
+  expect(unknown).toContain('Confirm applicant eligibility');
+  expect(unknown).not.toMatch(/Apply now|Register now/);
+  for (const overrides of [{ outlook: 'not a fit' as const }, { searchRelevance: 'low' as const }, { deadlines: ['Applications close 2026-11-20'] }]) {
+    const result = playbookMarkdown({ ...listing, ...overrides }, now).join(' ');
+    expect(result).not.toMatch(/Apply now|Register now/);
+  }
+});

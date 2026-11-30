@@ -195,6 +195,10 @@ function previewOutput(output: unknown): unknown {
     if (typeof rec.pngBase64 === 'string') {
       return { pngBase64: `<png ${rec.pngBase64.length} bytes>` };
     }
+    const extracted = rec.data as { _text?: unknown; _sourceUrl?: unknown } | undefined;
+    if (typeof extracted?._text === 'string') {
+      return { data: { _readable: !!extracted._text.trim(), _sourceUrl: extracted._sourceUrl } };
+    }
     if (typeof rec.text === 'string') {
       return { ...rec, text: truncate(rec.text, 400) };
     }
@@ -408,7 +412,8 @@ export async function executeToolCall(
       ...(inspectedFacts ? { targetFacts: inspectedFacts } : {}),
       ...(!outcome.isError && verifiedOutput !== undefined ? { output: policy.redact(previewOutput(verifiedOutput)) } : {}),
       ...(outcome.errorCode ? { errorCode: outcome.errorCode } : {}),
-      result: policy.redact(truncate(outcome.imagePngBase64 ? '[screenshot]' : outcome.text, 4000)) as string,
+      result: policy.redact(truncate(outcome.imagePngBase64 ? '[screenshot]'
+        : name === 'extract' && !outcome.isError ? 'Structured extraction completed.' : outcome.text, 4000)) as string,
       attempts,
       startedAt,
       durationMs: Date.now() - startedAt,
@@ -794,8 +799,8 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
       if (typeof page?.text === 'string' && page.text.trim()) rememberStrategySource(page.url);
     }
     if (record.ok && record.name === 'extract') {
-      const page = record.output as { data?: { _sourceUrl?: unknown; _text?: unknown } } | undefined;
-      if (typeof page?.data?._text === 'string' && page.data._text.trim()) rememberStrategySource(page.data._sourceUrl);
+      const page = record.output as { data?: { _sourceUrl?: unknown; _readable?: unknown } } | undefined;
+      if (page?.data?._readable === true) rememberStrategySource(page.data._sourceUrl);
     }
     if (record.ok && record.name === 'funding_get_opportunity') {
       const detail = record.output as { listing?: { officialLink?: unknown; whoMayApply?: unknown; whoMayApplyAsWorded?: unknown }; description?: unknown; facts?: unknown } | undefined;

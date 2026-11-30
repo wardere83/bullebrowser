@@ -188,6 +188,14 @@ describe('strategy brief', () => {
     expect(deadlineTime(playbook({ deadlines: ['Webinar 2026-10-01'] }))).toBeNull();
   });
 
+  it('keeps the first reviewable opportunity in the detailed list even when stronger search matches are blocked', () => {
+    const blocked = Array.from({ length: 6 }, (_, i) => playbook({ opportunity: `Blocked ${i}`, searchRelevance: 'high', outlook: 'not a fit' }));
+    const good = playbook({ opportunity: 'Review this', searchRelevance: 'moderate' });
+    const brief = buildBrief([...blocked, good], NOW, { level: BRIEF_LEVELS.length - 1 });
+    expect(brief.opportunities.map((item) => item.name)).toEqual(['Review this']);
+    expect(brief.summary.join(' ')).toContain('Review Review this first');
+  });
+
   it('leaves explicitly general strategy playbooks outside the funding Scratchpad', () => {
     const generic = playbook({ headline: 'Partner strategy', scope: 'general' });
     const funding = playbook({ headline: 'Grant with missing rules', scope: 'funding' });

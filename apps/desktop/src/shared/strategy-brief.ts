@@ -203,15 +203,26 @@ export function clipText(text: string, max: number): string {
 
 const nameOf = (playbook: StrategyPlaybook): string => playbook.opportunity || playbook.headline;
 
+/** Consistent guardrails in the Scratchpad and shareable funding reports. */
+export function fundingFollowThrough(playbook: StrategyPlaybook, now: number): { actions: StrategyPlaybook['actions']; nextMove: string } {
+  if (deadlinePassed(playbook, now)) return { actions: [], nextMove: 'Check for a new round before proceeding.' };
+  if (negativeAssessment(playbook)) return { actions: [], nextMove: 'Do not proceed unless the eligibility or fit concern is resolved.' };
+  if (!reviewable(playbook, now)) return { actions: [], nextMove: 'Check the official notice and confirm relevance and eligibility before proceeding.' };
+  if (playbook.outlook === 'strong' || playbook.outlook === 'promising') {
+    return { actions: playbook.actions, nextMove: playbook.nextMove || 'Confirm applicant eligibility in the official notice before proceeding.' };
+  }
+  return {
+    actions: [
+      { step: 'Check the official notice for eligible entities and any exceptions.' },
+      { step: 'Verify the submission deadline and any required preliminary steps.' },
+    ],
+    nextMove: 'Confirm applicant eligibility in the official notice before proceeding.',
+  };
+}
+
 function opportunityOf(playbook: StrategyPlaybook, rank: number, level: BriefLevel, now: number): BriefOpportunity {
-  const mayReview = reviewable(playbook, now);
-  const mayPrepare = mayReview && (playbook.outlook === 'strong' || playbook.outlook === 'promising');
+  const { actions, nextMove } = fundingFollowThrough(playbook, now);
   const point = (text: string) => clipText(sentence(text), level.chars);
-  // Keep verification useful without echoing advice that assumes an eligible applicant.
-  const followUp = mayReview && !mayPrepare ? [
-    'Check the official notice for eligible entities and any exceptions.',
-    'Verify the submission deadline and any required preliminary steps.',
-  ] : [];
   return {
     rank,
     name: clipText(nameOf(playbook), 120),
@@ -222,16 +233,13 @@ function opportunityOf(playbook: StrategyPlaybook, rank: number, level: BriefLev
     angle: point(playbook.headline),
     requirements: (playbook.requirements ?? []).slice(0, level.points).map(point),
     winThemes: playbook.winThemes.slice(0, level.points).map(point),
-    actions: (mayPrepare ? playbook.actions : []).slice(0, level.points).map((action) => {
+    actions: actions.slice(0, level.points).map((action) => {
       const who = action.owner ? ` (${action.owner}${action.when ? `, ${action.when}` : ''})` : action.when ? ` (${action.when})` : '';
       return point(`${action.step.replace(/[.!?]$/, '')}${who}`);
-    }).concat(followUp.slice(0, level.points).map(point)),
+    }),
     deadlines: (playbook.deadlines ?? []).slice(0, 3).map((line) => clipText(line, 100)),
     risks: (playbook.risks ?? []).slice(0, level.risks).map(point),
-    nextMove: deadlinePassed(playbook, now) ? 'Check for a new round before proceeding.'
-      : negativeAssessment(playbook) ? 'Do not proceed unless the eligibility or fit concern is resolved.'
-      : !mayReview ? 'Check the official notice and confirm relevance and eligibility before proceeding.'
-      : mayPrepare && playbook.nextMove ? point(playbook.nextMove) : 'Confirm applicant eligibility in the official notice before proceeding.',
+    nextMove: point(nextMove),
     sources: (playbook.sources ?? []).slice(0, 2),
   };
 }
@@ -271,15 +279,17 @@ export function buildBrief(playbooks: readonly StrategyPlaybook[], now: number, 
 function briefAt(playbooks: readonly StrategyPlaybook[], now: number, levelIndex: number): StrategyBrief {
   const level = BRIEF_LEVELS[levelIndex]!;
   const ranked = rankPlaybooks(playbooks, now);
-  const full = ranked.slice(0, level.full).map((playbook, index) => opportunityOf(playbook, index + 1, level, now));
-  const rest = ranked.slice(level.full).map((playbook) => ({
+  const review = ranked.filter((item) => reviewable(item, now));
+  const eligibleForReview = new Set(review);
+  const detailedFirst = [...review, ...ranked.filter((item) => !eligibleForReview.has(item))];
+  const full = detailedFirst.slice(0, level.full).map((playbook, index) => opportunityOf(playbook, index + 1, level, now));
+  const rest = detailedFirst.slice(level.full).map((playbook) => ({
     name: clipText(nameOf(playbook), 120),
     relevance: searchRelevanceLabel(playbook),
     ...briefQualifications(playbook, BRIEF_QUALIFICATION_LIMIT),
   }));
 
   const summary: string[] = [];
-  const review = ranked.filter((item) => reviewable(item, now));
   if (ranked.length) {
     const count = ranked.length;
     summary.push(`This brief covers ${count} funding ${count === 1 ? 'opportunity' : 'opportunities'} and separates search relevance from the funder's applicant qualifications.`);
