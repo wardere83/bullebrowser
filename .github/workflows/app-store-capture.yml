@@ -1,0 +1,130 @@
+name: App Store native screen capture
+
+on:
+  push:
+    branches: [codex/app-store-assets-20261203]
+    paths:
+      - '.github/workflows/app-store-capture.yml'
+      - 'scripts/app-store-capture/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-store-capture-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-capture:
+    runs-on: macos-15
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iphone, ipad]
+    env:
+      CAPTURE_OUT: ${{ github.workspace }}/capture-output/${{ matrix.device }}
+      CAPTURE_DEVICE: ${{ matrix.device }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - name: Select an installed Xcode 26 or later
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, os, re, subprocess
+          candidates = []
+          for path in glob.glob('/Applications/Xcode*.app/Contents/Developer'):
+              env = dict(os.environ, DEVELOPER_DIR=path)
+              result = subprocess.run(['xcodebuild', '-version'], env=env, text=True, capture_output=True)
+              match = re.search(r'Xcode (\d+(?:\.\d+)*)', result.stdout)
+              if result.returncode == 0 and match:
+                  version = tuple(map(int, match.group(1).split('.')))
+                  if version[0] >= 26:
+                      candidates.append((version, path))
+          if not candidates:
+              raise SystemExit('Xcode 26+ is required for genuine current iOS captures.')
+          version, path = max(candidates)
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write(f'DEVELOPER_DIR={path}\n')
+          print('Selected Xcode', '.'.join(map(str, version)))
+          PY
+      - name: Install only mobile workspace dependencies
+        run: pnpm install --filter @bullebrowser/mobile... --frozen-lockfile
+      - name: Build the actual application and generate native project
+        run: |
+          pnpm --filter @bullebrowser/mobile build
+          pnpm --filter @bullebrowser/mobile native:init ios
+      - name: Add isolated native UI capture target
+        run: |
+          gem install --user-install xcodeproj --version 1.27.0 --no-document
+          ruby scripts/app-store-capture/add-ui-test-target.rb
+      - name: Create and boot exact capture simulator
+        run: |
+          mkdir -p "$CAPTURE_OUT"
+          python3 scripts/app-store-capture/select-simulator.py '${{ matrix.device }}'
+      - name: Wait for simulator startup
+        run: |
+          xcrun simctl boot "$SIMULATOR_UDID"
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+          xcrun simctl status_bar "$SIMULATOR_UDID" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState charged --batteryLevel 100
+      - name: Build native app and UI test runner
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project apps/mobile/ios/App/App.xcodeproj \
+            -scheme AppStoreCapture -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/bulle-capture-derived" \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "$CAPTURE_OUT/build.log"
+      - name: Capture the real native app and screen recording
+        run: |
+          set -o pipefail
+          xcrun simctl io "$SIMULATOR_UDID" recordVideo --codec=h264 "$CAPTURE_OUT/raw-simulator-recording.mov" >"$CAPTURE_OUT/recording.log" 2>&1 &
+          record_pid=$!
+          stop_recording() {
+            kill -INT "$record_pid" 2>/dev/null || true
+            wait "$record_pid" || true
+          }
+          trap stop_recording EXIT
+          python3 -c 'import time; print(time.time())' > "$CAPTURE_OUT/recording-start-epoch.txt"
+          xcodebuild test-without-building \
+            -project apps/mobile/ios/App/App.xcodeproj \
+            -scheme AppStoreCapture -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/bulle-capture-derived" \
+            -resultBundlePath "$CAPTURE_OUT/Capture.xcresult" \
+            -parallel-testing-enabled NO \
+            -only-testing:CaptureUITests/CaptureUITests/testCaptureAuthenticAppScreens \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "$CAPTURE_OUT/test.log"
+      - name: Export genuine XCTest attachments
+        if: always()
+        run: |
+          if [ -d "$CAPTURE_OUT/Capture.xcresult" ]; then
+            mkdir -p "$CAPTURE_OUT/attachments"
+            xcrun xcresulttool export attachments --path "$CAPTURE_OUT/Capture.xcresult" --output-path "$CAPTURE_OUT/attachments"
+          fi
+      - name: Validate dimensions and write provenance
+        if: always()
+        run: python3 scripts/app-store-capture/collect-captures.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bullebrowser-native-app-store-${{ matrix.device }}
+          path: capture-output/${{ matrix.device }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Shut down isolated simulator
+        if: always()
+        run: |
+          if [ -n "${SIMULATOR_UDID:-}" ]; then
+            xcrun simctl shutdown "$SIMULATOR_UDID" || true
+            xcrun simctl delete "$SIMULATOR_UDID" || true
+          fi
