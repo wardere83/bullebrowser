@@ -93,7 +93,7 @@ export default function PrivacyPage() {
           provider is managed separately.
         </p>
         <p>
-          Your own OpenAI or Anthropic API key is stored in the iOS Keychain with access restricted
+          Your connected AI provider’s API key is stored in the iOS Keychain with access restricted
           to an unlocked device and without Keychain synchronization to other devices. The key is
           sent to its corresponding provider to authorize API requests. It is not sent to Bulle
           Consulting or placed in the websites you visit. Ordinary settings and website data have
@@ -105,8 +105,8 @@ export default function PrivacyPage() {
           Opening a page, whether you or the assistant opens it, sends a request to that website.
           The site and its service providers can receive your IP address and request information,
           set cookies, display ads, and process information you enter or submit. Search terms go to
-          the selected search service; the mobile address bar currently uses Google for text
-          searches. Assistant source discovery may also contact public search services or official
+          the selected search service. Text entered as a search in the mobile address bar is sent
+          to its configured search service. Assistant source discovery may also contact public search services or official
           funding sources. Avoid placing confidential information in public search queries.
         </p>
         <p>
@@ -121,7 +121,7 @@ export default function PrivacyPage() {
         <h2>Your connected AI provider</h2>
         <p>
           Basic browsing and supported local browsing commands work without an AI provider key.
-          Connecting your own OpenAI or Anthropic key enables model-powered assistance. Requests
+          Connecting your own provider key enables model-powered assistance. Requests
           go directly from your device to that provider under your account and its applicable
           terms. Bulle Consulting does not receive a copy of these requests through the app.
         </p>
@@ -130,17 +130,20 @@ export default function PrivacyPage() {
           addresses and titles, relevant page or form content, selected file text, and results of
           browser actions. On desktop, it can also include attached files or excerpts from local
           documents and records. Page content can include personal information from services where
-          you are signed in. Send only material that you are authorized and comfortable to share.
+          you are signed in. Depending on the service and task you authorize, this can include
+          email messages, contact records, accounting information, and purchase or order records.
+          Send only material that you are authorized and comfortable to share.
           The provider receives your API credential and network information and may associate
           requests with your provider account.
         </p>
         <p>
           Providers maintain account-linked API usage records, such as request and token counts,
           to operate the service and account for usage. Their safety systems can retain abuse
-          classifications and related security records. Anthropic also documents using IP-based
-          country or region information for security and regional availability. These provider
-          records are separate from the messages kept on your device. See{' '}
-          <a href="https://privacy.claude.com/en/articles/11186730-does-claude-use-my-team-members-location">Anthropic’s commercial location-data explanation</a>.
+          classifications and related security records. Your connected AI service may use your
+          IP address to infer an approximate country or region for security checks and regional
+          availability. This is network-based location information; BulleBrowser does not request
+          device GPS permission for this purpose. These service-side records are separate from
+          the messages kept on your device.
         </p>
         <p>
           On iPhone and iPad, the app asks for permission naming the selected provider before an
@@ -151,23 +154,18 @@ export default function PrivacyPage() {
           Basic browsing remains available without agreeing to AI sharing.
         </p>
         <p>
-          Provider retention is separate from storage on your device. OpenAI documents default API
-          abuse-monitoring retention of up to 30 days, with exceptions. Anthropic documents default
-          API input/output deletion within 30 days, also with exceptions. Legal or safety
-          obligations, selected features or models, and your organization’s agreement can change
-          retention. BulleBrowser does not verify or promise zero data retention for your account.
-          Review the applicable{' '}
-          <a href="https://developers.openai.com/api/docs/guides/your-data">OpenAI API data controls</a>
-          {' '}and{' '}
-          <a href="https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data">Anthropic API retention information</a>.
+          Provider retention is separate from storage on your device. Under standard API settings,
+          request and response content may be retained for up to 30 days for service operation or
+          abuse monitoring. Legal or safety obligations, selected features or models, and your
+          organization’s agreement can change or extend that period. Account, usage and security
+          records can have separate retention periods. BulleBrowser does not verify or promise
+          zero data retention for your account. Review the data controls and retention terms for
+          the provider account you connect.
         </p>
         <p>
           API content is governed by your provider’s commercial terms and data-processing
           arrangements, which can differ from consumer chatbot settings. Account and other personal
-          information is also addressed in the{' '}
-          <a href="https://openai.com/policies/privacy-policy/">OpenAI Privacy Policy</a>
-          {' '}and{' '}
-          <a href="https://www.anthropic.com/legal/privacy">Anthropic Privacy Policy</a>.
+          information is also subject to that provider’s privacy practices.
         </p>
 
         <h2>Desktop feedback and information you send us</h2>
