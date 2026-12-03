@@ -1,0 +1,68 @@
+name: iOS Release readiness
+
+on:
+  push:
+    branches: ['codex/ios-release-readiness-*']
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: 'Optional validation build number; defaults to the workflow run number.'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-release-readiness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unsigned-release-archive:
+    name: Compile unsigned iPhone and iPad Release archive
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check shell syntax
+        run: bash -n apps/mobile/scripts/ios-app-store.sh
+      - name: Archive Release for a generic iOS device without signing
+        id: archive
+        env:
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          BB_IOS_RELEASE_ROOT: ${{ runner.temp }}/bullebrowser-ios-release
+        run: |
+          BUILD_NUMBER="${INPUT_BUILD_NUMBER:-$GITHUB_RUN_NUMBER}"
+          bash apps/mobile/scripts/ios-app-store.sh "$BUILD_NUMBER" --unsigned
+          printf 'build-dir=%s/1.0-%s\n' "$BB_IOS_RELEASE_ROOT" "$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+      - name: Package the unsigned archive while preserving file permissions
+        env:
+          BUILD_DIR: ${{ steps.archive.outputs.build-dir }}
+        run: |
+          tar -czf "$RUNNER_TEMP/BulleBrowser-unsigned-release.xcarchive.tgz" -C "$BUILD_DIR" BulleBrowser.xcarchive
+          cp "$BUILD_DIR/archive-info.json" "$RUNNER_TEMP/BulleBrowser-unsigned-release-info.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-release-readiness-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/BulleBrowser-unsigned-release.xcarchive.tgz
+            ${{ runner.temp }}/BulleBrowser-unsigned-release-info.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve compilation logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-release-readiness-logs-${{ github.run_number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bullebrowser-ios-release/*/archive.log
+          if-no-files-found: ignore
+          retention-days: 14

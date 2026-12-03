@@ -3,12 +3,15 @@ import UIKit
 import WebKit
 import Security
 import Capacitor
+#if canImport(DeclaredAgeRange)
+import DeclaredAgeRange
+#endif
 
 @objc(MobileAgentPlugin)
 public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate {
     public let identifier = "MobileAgentPlugin"
     public let jsName = "MobileAgent"
-    public let pluginMethods: [CAPPluginMethod] = ["getState", "setAccess", "setConnectors", "setKey", "requestModel", "cancelModel", "browser", "viewport", "clearBrowserData", "openExternal"].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
+    public let pluginMethods: [CAPPluginMethod] = ["getState", "getAgeEligibility", "requestAgeEligibility", "declareAdult", "invalidateAgeEligibility", "setAccess", "setConnectors", "setKey", "requestModel", "cancelModel", "browser", "viewport", "clearBrowserData", "openExternal"].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
     private let prefs = UserDefaults.standard
     private let prefix = "bullebrowser.mobile."
     private var tabs: [String: WKWebView] = [:]
@@ -18,6 +21,93 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
     private var visible = false
     private var pending: [String: CAPPluginCall] = [:]
     private var requests: [String: URLSessionDataTask] = [:]
+    // Age information stays in memory. Raw age bounds never cross the JS bridge.
+    private var ageEligible = false
+    private var ageStatus = "required"
+    private var ageRevision = 0
+    private var ageRequestInFlight = false
+    private var ageMethod: String {
+        if #available(iOS 26.0, *) { return "apple" }
+        return "selfDeclaration"
+    }
+    private func ageSnapshot() -> JSObject {
+        ["status": ageEligible ? "eligible" : (ageStatus == "required" && ageMethod == "selfDeclaration" ? "selfDeclarationRequired" : ageStatus), "method": ageMethod]
+    }
+    private func ageAuthorization() -> (revision: Int, eligible: Bool) {
+        if !Thread.isMainThread { return DispatchQueue.main.sync { self.ageAuthorization() } }
+        return (ageRevision, ageEligible && UIApplication.shared.applicationState == .active)
+    }
+    public override func load() {
+        super.load()
+        NotificationCenter.default.addObserver(self, selector: #selector(ageSessionDidEnd(_:)), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(ageSessionDidEnd(_:)), name: .NSUbiquityIdentityDidChange, object: nil)
+    }
+    deinit { NotificationCenter.default.removeObserver(self) }
+    @objc private func ageSessionDidEnd(_ notification: Notification) {
+        if Thread.isMainThread { expireAgeEligibility() }
+        else { DispatchQueue.main.async { self.expireAgeEligibility() } }
+    }
+    private func expireAgeEligibility() {
+        ageEligible = false; ageStatus = "required"; ageRevision &+= 1
+        requests.values.forEach { $0.cancel() }; requests.removeAll()
+        pending.values.forEach { $0.reject("Confirm adult eligibility again before browsing.") }; pending.removeAll()
+        tabs.values.forEach { $0.stopLoading(); $0.isHidden = true }
+        visible = false
+        notifyListeners("ageEligibilityChanged", data: ageSnapshot())
+    }
+    @objc func getAgeEligibility(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { call.resolve(self.ageSnapshot()) }
+    }
+    @objc func invalidateAgeEligibility(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { self.expireAgeEligibility(); call.resolve(self.ageSnapshot()) }
+    }
+    @objc func requestAgeEligibility(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard !self.ageRequestInFlight else { call.reject("An age-range request is already open."); return }
+            self.ageEligible = false; self.ageStatus = "required"
+            if #available(iOS 26.0, *) {
+                #if canImport(DeclaredAgeRange)
+                guard let presenter = self.bridge?.viewController, UIApplication.shared.applicationState == .active else { call.resolve(["status": "unavailable", "method": "apple"]); return }
+                self.ageRequestInFlight = true
+                let revision = self.ageRevision
+                Task { @MainActor in
+                    defer { self.ageRequestInFlight = false }
+                    do {
+                        let response = try await AgeRangeService.shared.requestAgeRange(ageGates: 18, in: presenter)
+                        guard revision == self.ageRevision, UIApplication.shared.applicationState == .active else { call.resolve(self.ageSnapshot()); return }
+                        switch response {
+                        case .sharing(let range):
+                            self.ageEligible = (range.lowerBound ?? 0) >= 18
+                            self.ageStatus = self.ageEligible ? "eligible" : "notEligible"
+                        case .declinedSharing:
+                            self.ageStatus = "declined"
+                        @unknown default:
+                            self.ageStatus = "unavailable"
+                        }
+                    } catch {
+                        // Missing account, entitlement, network, or declined onboarding is not adulthood.
+                        guard revision == self.ageRevision else { call.resolve(self.ageSnapshot()); return }
+                        self.ageStatus = "unavailable"
+                    }
+                    call.resolve(self.ageSnapshot())
+                }
+                #else
+                // Never weaken the iOS 26 gate when built with an incompatible SDK.
+                call.resolve(["status": "unavailable", "method": "apple"])
+                #endif
+            } else {
+                call.resolve(["status": "selfDeclarationRequired", "method": "selfDeclaration"])
+            }
+        }
+    }
+    @objc func declareAdult(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if #available(iOS 26.0, *) { call.reject("Use Apple’s age-range check on this device."); return }
+            guard let isAdult = call.getBool("isAdult"), UIApplication.shared.applicationState == .active else { call.reject("Confirm your age while the app is open."); return }
+            self.ageEligible = isAdult; self.ageStatus = isAdult ? "eligible" : "notEligible"
+            call.resolve(self.ageSnapshot())
+        }
+    }
     private let redirectGuard = NoModelRedirect()
     private lazy var modelSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -57,7 +147,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
     @objc func setKey(_ call: CAPPluginCall) {
         guard let provider = call.getString("provider"), ["anthropic", "openai"].contains(provider), let value = call.getString("key"), value.count <= 512 else { call.reject("Invalid assistant credential."); return }
         let query = credentials(provider)
-        if value.isEmpty { SecItemDelete(query as CFDictionary); call.resolve(); return }
+        if value.isEmpty { SecItemDelete(query as CFDictionary); DispatchQueue.main.async { self.expireAgeEligibility(); call.resolve() }; return }
         let update: [String: Any] = [kSecValueData as String: Data(value.utf8)]
         var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound {
@@ -65,11 +155,15 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
             entry[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
             status = SecItemAdd(entry as CFDictionary, nil)
         }
-        if status == errSecSuccess { call.resolve() } else { call.reject("The device could not protect this key.") }
+        if status == errSecSuccess { DispatchQueue.main.async { self.expireAgeEligibility(); call.resolve() } } else { call.reject("The device could not protect this key.") }
     }
     @objc func requestModel(_ call: CAPPluginCall) {
-        guard let provider = call.getString("provider"), ["anthropic", "openai"].contains(provider), let body = call.getString("body"), body.utf8.count <= 2_000_000, let id = call.getString("requestId"), let secret = key(provider), let data = body.data(using: .utf8), (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { call.reject("Connect an assistant key and send a valid request."); return }
+        guard let provider = call.getString("provider"), ["anthropic", "openai"].contains(provider), let body = call.getString("body"), body.utf8.count <= 2_000_000, let id = call.getString("requestId"), let data = body.data(using: .utf8), (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { call.reject("Connect an assistant key and send a valid request."); return }
+        let authorization = ageAuthorization()
+        guard authorization.eligible else { call.reject("Confirm adult eligibility before using AI."); return }
         DispatchQueue.main.async {
+            guard self.ageEligible, self.ageRevision == authorization.revision, UIApplication.shared.applicationState == .active else { call.reject("Confirm adult eligibility before using AI."); return }
+            guard let secret = self.key(provider) else { call.reject("Connect an assistant key before starting this task."); return }
             guard self.requests.isEmpty else { call.reject("An assistant request is already running."); return }
             let endpoint = provider == "anthropic" ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/chat/completions"
             var request = URLRequest(url: URL(string: endpoint)!); request.httpMethod = "POST"; request.httpBody = data
@@ -79,6 +173,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
             let task = self.modelSession.dataTask(with: request) { data, response, error in
                 DispatchQueue.main.async {
                     self.requests.removeValue(forKey: id)
+                    guard self.ageEligible, self.ageRevision == authorization.revision, UIApplication.shared.applicationState == .active else { call.reject("Adult eligibility changed. Start the task again after confirming it."); return }
                     guard error == nil, let response = response as? HTTPURLResponse, let data = data, data.count <= 4_000_000, let text = String(data: data, encoding: .utf8) else { call.reject("Assistant request failed or was stopped. Please try again."); return }
                     call.resolve(["status": response.statusCode, "body": text])
                 }
@@ -125,7 +220,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
     }
     private func select(_ id: String) {
         active = id
-        for (key, view) in tabs { view.frame = frame; view.isHidden = key != id || !visible || !allowed("browsing") }
+        for (key, view) in tabs { view.frame = frame; view.isHidden = key != id || !visible || !ageEligible || !allowed("browsing") }
     }
     private func load(_ view: WKWebView, id: String, url: URL, call: CAPPluginCall) {
         if let previous = pending.removeValue(forKey: id) { previous.reject("Navigation replaced.") }
@@ -135,7 +230,10 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         }
     }
     @objc func browser(_ call: CAPPluginCall) {
+        let authorization = ageAuthorization()
+        guard authorization.eligible else { call.reject("Confirm adult eligibility before browsing."); return }
         DispatchQueue.main.async {
+            guard self.ageEligible, self.ageRevision == authorization.revision, UIApplication.shared.applicationState == .active else { call.reject("Confirm adult eligibility before browsing."); return }
             let action = call.getString("action") ?? ""
             if action == "list" { call.resolve(["tabs": self.order.map { self.info($0) }]); return }
             guard self.allowed("browsing") else { call.reject("Enable browsing in Settings first."); return }
@@ -143,7 +241,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
             if action == "new" {
                 guard self.tabs.count < 12, let url = self.webURL(call.getString("url") ?? "https://www.google.com/") else { call.reject("Use an HTTPS website; at most 12 mobile tabs can be open."); return }
                 self.contentRules { rules in
-                    guard let rules = rules, self.allowed("browsing"), self.tabs.count < 12 else { call.reject("The browser request policy is unavailable or browsing permission changed."); return }
+                    guard let rules = rules, self.ageEligible, self.ageRevision == authorization.revision, UIApplication.shared.applicationState == .active, self.allowed("browsing"), self.tabs.count < 12 else { call.reject("The browser request policy is unavailable or access changed."); return }
                     let newId = UUID().uuidString
                     let config = WKWebViewConfiguration(); config.websiteDataStore = .default()
                     config.userContentController.add(rules)
@@ -174,6 +272,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
             case "evaluate":
                 guard let script = call.getString("script"), script.utf8.count <= 300_000, view.url?.scheme == "https" else { call.reject("The page is not ready for an action."); return }
                 view.callAsyncJavaScript("return JSON.stringify(await (async () => {\(script)})());", arguments: [:], in: nil, in: .page) { result in
+                    guard self.ageEligible, self.ageRevision == authorization.revision, UIApplication.shared.applicationState == .active else { call.reject("Adult eligibility changed. Inspect the page after confirming it again."); return }
                     switch result {
                     case .success(let raw):
                         guard let text = raw as? String, text.utf8.count <= 1_000_000, let data = text.data(using: .utf8), let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { call.reject("The page returned an unsupported result."); return }
@@ -202,19 +301,22 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         }
     }
     @objc func openExternal(_ call: CAPPluginCall) {
+        let authorization = ageAuthorization()
+        guard authorization.eligible else { call.reject("Confirm adult eligibility before opening a website."); return }
         guard allowed("externalApps"), let url = webURL(call.getString("url") ?? "") else { call.reject("Enable external links in Settings and choose an HTTPS page."); return }
         DispatchQueue.main.async {
+            guard self.ageEligible, self.ageRevision == authorization.revision, UIApplication.shared.applicationState == .active else { call.reject("Confirm adult eligibility before opening a website."); return }
             let alert = UIAlertController(title: "Open in another app?", message: url.absoluteString, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in call.reject("Opening cancelled.") })
             alert.addAction(UIAlertAction(title: "Open", style: .default) { _ in
-                guard self.allowed("externalApps") else { call.reject("Permission was revoked."); return }
+                guard self.ageEligible, self.ageRevision == authorization.revision, UIApplication.shared.applicationState == .active, self.allowed("externalApps") else { call.reject("Permission was revoked."); return }
                 UIApplication.shared.open(url, options: [:]) { success in if success { call.resolve() } else { call.reject("No app can open this link.") } }
             })
             self.bridge?.viewController?.present(alert, animated: true)
         }
     }
     public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let permitted = allowed("browsing") && navigationAction.request.url.flatMap({ webURL($0.absoluteString) }) != nil
+        let permitted = ageEligible && UIApplication.shared.applicationState == .active && allowed("browsing") && navigationAction.request.url.flatMap({ webURL($0.absoluteString) }) != nil
         if !permitted, navigationAction.targetFrame?.isMainFrame == true, let id = order.first(where: { tabs[$0] === webView }) {
             pending.removeValue(forKey: id)?.reject("This navigation is blocked by browser policy or browsing permission.")
         }
