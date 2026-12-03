@@ -7,7 +7,8 @@
 //    or in the exported site.
 // 3. Names, figures and sentence endings survive translation, and the fixed
 //    wording is word for word.
-// 4. No retired, client or vendor wording appears anywhere.
+// 4. No retired, client or vendor marketing wording appears. The privacy
+//    policy names actual data recipients and platform credential storage.
 // 5. If the site has been built (out/ exists), every exported page has one h1,
 //    headings that never skip a level, its landmarks and its metadata.
 //
@@ -231,6 +232,18 @@ const sourceFiles = ['app', 'components', 'lib', 'scripts', 'public']
   .filter(isText);
 const exported = existsSync(OUT) ? walk(OUT).filter(isText) : [];
 
+// Legal disclosures must identify the actual recipients of personal data.
+// Keep this exception scoped to the privacy route and its own export files;
+// the marketing pages and all other retired-language checks remain covered.
+const isPrivacyDisclosure = (file) => {
+  const relative = path.relative(WEB, file).split(path.sep).join('/');
+  return (
+    relative === 'app/privacy/page.tsx' ||
+    relative.startsWith('out/privacy/') ||
+    /^out\/_next\/static\/chunks\/app\/privacy\/page-[^/]+\.js$/.test(relative)
+  );
+};
+
 const storageUrl = /(?:https?:)?\/\/(?:[\w-]+\.)*(?:github\.com|github\.io|githubusercontent\.com)(?=[:/"'\s]|$)/i;
 for (const file of exported) {
   const relative = path.relative(OUT, file);
@@ -247,6 +260,10 @@ for (const file of [...sourceFiles, ...exported]) {
     if (hit) fail(where, `the acronym is spelled out: “${hit[0]}”`);
   }
   for (const [what, pattern] of RETIRED) {
+    if (
+      isPrivacyDisclosure(file) &&
+      (what === 'vendor or model name' || what === 'inaccurate key-storage claim')
+    ) continue;
     const hit = text.match(pattern);
     if (hit) fail(where, `${what}: “${hit[0]}”`);
   }
