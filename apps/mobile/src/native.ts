@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type { ConnectorDefinition, TabSummary } from '@bullebrowser/agent-core';
 
 export interface MobileState {
@@ -10,8 +10,26 @@ export interface MobileState {
   hasKeyAnthropic: boolean;
   hasKeyOpenai: boolean;
 }
+export interface AgeEligibility {
+  status:
+    | 'required'
+    | 'selfDeclarationRequired'
+    | 'eligible'
+    | 'notEligible'
+    | 'declined'
+    | 'unavailable';
+  method: 'apple' | 'selfDeclaration' | 'unknown';
+}
 export interface NativeMobile {
   getState(): Promise<MobileState>;
+  getAgeEligibility(): Promise<AgeEligibility>;
+  requestAgeEligibility(): Promise<AgeEligibility>;
+  declareAdult(input: { isAdult: boolean }): Promise<AgeEligibility>;
+  invalidateAgeEligibility(): Promise<AgeEligibility>;
+  addListener(
+    event: 'ageEligibilityChanged',
+    listener: (state: AgeEligibility) => void,
+  ): Promise<PluginListenerHandle>;
   setAccess(input: {
     capability: 'browsing' | 'files' | 'externalApps';
     enabled: boolean;

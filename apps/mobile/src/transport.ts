@@ -1,7 +1,12 @@
 import type { NativeMobile } from './native';
+import type { ProviderId } from '@bullebrowser/agent-core';
+import { AI_PROVIDERS } from './ai-sharing';
 
 /** The key never enters the browser page or JS model request. Native owns endpoint and auth. */
-export function nativeModelFetch(native: NativeMobile): typeof fetch {
+export function nativeModelFetch(
+  native: NativeMobile,
+  hasConsent: (provider: ProviderId) => boolean,
+): typeof fetch {
   return async (input, init) => {
     const url = new URL(
       typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
@@ -21,6 +26,10 @@ export function nativeModelFetch(native: NativeMobile): typeof fetch {
       typeof init.body !== 'string'
     )
       throw new Error('Unsupported native model request.');
+    if (!hasConsent(provider))
+      throw new Error(
+        `Allow AI data sharing with ${AI_PROVIDERS[provider].name} before starting this task.`,
+      );
     const requestId = crypto.randomUUID();
     const signal = init.signal;
     signal?.throwIfAborted();

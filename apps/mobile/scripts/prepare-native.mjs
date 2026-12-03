@@ -28,7 +28,19 @@ for (const platform of platforms.length ? platforms : ['ios', 'android']) {
       resolve('native/assets/icon-1024.png'),
       resolve('ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png'),
     );
+    copyFileSync(resolve('native/ios/App.entitlements'), resolve('ios/App/App/App.entitlements'));
     const project = resolve('ios/App/App.xcodeproj/project.pbxproj');
+    let signingProject = readFileSync(project, 'utf8');
+    if (!signingProject.includes('CODE_SIGN_ENTITLEMENTS = App/App.entitlements;')) {
+      const signingAnchor = 'CODE_SIGN_STYLE = Automatic;';
+      if (!signingProject.includes(signingAnchor))
+        throw new Error('Native signing configuration changed.');
+      signingProject = signingProject.replaceAll(
+        signingAnchor,
+        `${signingAnchor}\n\t\t\t\tCODE_SIGN_ENTITLEMENTS = App/App.entitlements;`,
+      );
+      writeFileSync(project, signingProject);
+    }
     for (const name of [
       'MobileAgentPlugin.swift',
       'BrowserViewController.swift',
@@ -66,6 +78,13 @@ for (const platform of platforms.length ? platforms : ['ios', 'android']) {
       'ios/App/App/Base.lproj/Main.storyboard',
       'customClass="CAPBridgeViewController" customModule="Capacitor"',
       'customClass="BrowserViewController" customModule="App"',
+    );
+    // Capacitor 8.5 creates the root programmatically; the storyboard alone
+    // does not register our native MobileAgent plugin at launch.
+    replace(
+      'ios/App/App/SceneDelegate.swift',
+      'window?.rootViewController = CAPBridgeViewController()',
+      'window?.rootViewController = BrowserViewController()',
     );
     invoke('sync', 'ios');
   } else {

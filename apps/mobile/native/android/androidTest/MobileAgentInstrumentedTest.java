@@ -50,6 +50,9 @@ public class MobileAgentInstrumentedTest {
             assertFalse(state.getBoolean("browsing")); assertFalse(state.getBoolean("files")); assertFalse(state.getBoolean("externalApps"));
             assertTrue(invoke(view,api+".browser({action:'new',url:'https://example.com/'})").has("error"));
             success(view,api+".setAccess({capability:'browsing',enabled:true})");
+            assertEquals("notEligible",success(view,api+".declareAdult({isAdult:false})").getString("status"));
+            assertTrue(invoke(view,api+".browser({action:'new',url:'https://example.com/'})").has("error"));
+            assertEquals("eligible",success(view,api+".declareAdult({isAdult:true})").getString("status"));
             success(view,api+".viewport({x:0,y:160,width:320,height:240,visible:true})");
             JSONObject opened=success(view,api+".browser({action:'new',url:'https://example.com/'})");
             String tab=JSONObject.quote(opened.getJSONObject("tab").getString("id"));
@@ -58,11 +61,14 @@ public class MobileAgentInstrumentedTest {
             assertEquals("Example Domain",page.getString("title")); assertFalse(page.getBoolean("hasBridge"));
             success(view,api+".setKey({provider:'anthropic',key:'qa-placeholder-not-a-real-provider-key'})");
             assertTrue(success(view,api+".getState()").getBoolean("hasKeyAnthropic"));
+            assertEquals("selfDeclarationRequired",success(view,api+".getAgeEligibility()").getString("status"));
+            assertTrue(invoke(view,api+".browser({action:'list'})").has("error"));
             success(view,api+".setKey({provider:'anthropic',key:''})");
             assertFalse(success(view,api+".getState()").getBoolean("hasKeyAnthropic"));
             success(view,api+".setAccess({capability:'browsing',enabled:false})");
             assertTrue(invoke(view,api+".browser({action:'evaluate',tabId:"+tab+",script:'return document.title;'})").has("error"));
             success(view,api+".clearBrowserData()");
+            success(view,api+".declareAdult({isAdult:true})");
             assertEquals(0,success(view,api+".browser({action:'list'})").getJSONArray("tabs").length());
         }
     }

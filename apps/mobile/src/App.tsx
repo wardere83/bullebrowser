@@ -14,16 +14,22 @@ import {
   type ActionPreview,
   type AgentStep,
   type ModelId,
+  type ProviderId,
   type TabSummary,
 } from '@bullebrowser/agent-core';
-import { Mobile, isNative, type MobileState } from './native';
+import { Mobile, isNative, type MobileState, type AgeEligibility } from './native';
 import { MobileRuntime } from './runtime';
 import { nativeModelFetch } from './transport';
 import { Connectors } from './Connectors';
+import { AI_PROVIDERS, ModelSharingConsent, PRIVACY_POLICY_URL } from './ai-sharing';
+import { AgeGate } from './AgeGate';
+import { isAdultEligible } from './age-eligibility';
+import { PrivacyFooter } from './PrivacyFooter';
 
 interface Approval {
   message: string;
   preview?: ActionPreview;
+  sharingProvider?: ProviderId;
   resolve(allow: boolean): void;
 }
 interface Message {
@@ -32,6 +38,10 @@ interface Message {
 }
 export function App() {
   const [state, setState] = useState<MobileState | null>(null);
+  const [ageEligibility, setAgeEligibility] = useState<AgeEligibility | null>(null);
+  const [checkingAge, setCheckingAge] = useState(false);
+  const ageAllowed = useRef(false);
+  const ageRevision = useRef(0);
   const [page, setPage] = useState<'assistant' | 'settings'>('assistant');
   const [tabs, setTabs] = useState<TabSummary[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -47,29 +57,62 @@ export function App() {
   const stopEpoch = useRef(0);
   const browserSlot = useRef<HTMLDivElement>(null);
   const denyButton = useRef<HTMLButtonElement>(null);
+  const approvalTitle = useRef<HTMLHeadingElement>(null);
   const [model, setModel] = useState<ModelId>(DEFAULT_MODEL);
+  const consent = useRef(new ModelSharingConsent(providerFor(DEFAULT_MODEL)));
+  const [sharingAllowed, setSharingAllowed] = useState(false);
   const [key, setKey] = useState('');
   const [files, setFiles] = useState<{ name: string; text: string }[]>([]);
   const refresh = useCallback(async () => {
     setState(await Mobile.getState());
   }, []);
+  const updateAgeEligibility = useCallback((next: AgeEligibility) => {
+    ageAllowed.current = isAdultEligible(next);
+    setAgeEligibility(next);
+    if (!ageAllowed.current) {
+      ageRevision.current++;
+      stopEpoch.current++;
+      controller.current?.abort();
+      approvalRef.current?.resolve(false);
+      consent.current.revoke();
+      setSharingAllowed(false);
+      setTabs([]);
+      setPage('assistant');
+    }
+  }, []);
   useEffect(() => {
     if (isNative) void refresh().catch((err: Error) => setError(err.message));
   }, [refresh]);
   useEffect(() => {
-    if (approval) denyButton.current?.focus();
+    if (approval?.sharingProvider) approvalTitle.current?.focus();
+    else if (approval) denyButton.current?.focus();
   }, [approval]);
   useEffect(() => {
-    const background = () => {
+    if (!isNative) return;
+    let active = true;
+    const apply = (next: AgeEligibility) => {
+      if (active) updateAgeEligibility(next);
+    };
+    const unavailable = () => apply({ status: 'unavailable', method: 'unknown' });
+    void Mobile.getAgeEligibility().then(apply).catch(unavailable);
+    const listener = Mobile.addListener('ageEligibilityChanged', apply);
+    void listener.catch(unavailable);
+    const visibilityChanged = () => {
       if (document.visibilityState === 'hidden') {
-        controller.current?.abort();
-        approvalRef.current?.resolve(false);
+        apply({ status: 'required', method: 'unknown' });
         setStatus('Task stopped when the app moved to the background.');
+        void Mobile.invalidateAgeEligibility().then(apply).catch(unavailable);
+      } else {
+        void Mobile.getAgeEligibility().then(apply).catch(unavailable);
       }
     };
-    document.addEventListener('visibilitychange', background);
-    return () => document.removeEventListener('visibilitychange', background);
-  }, []);
+    document.addEventListener('visibilitychange', visibilityChanged);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', visibilityChanged);
+      void listener.then((handle) => handle.remove()).catch(() => {});
+    };
+  }, [updateAgeEligibility]);
   useEffect(() => {
     if (!isNative) return;
     const element = browserSlot.current;
@@ -80,7 +123,7 @@ export function App() {
         y: rect?.y ?? 0,
         width: rect?.width ?? 0,
         height: rect?.height ?? 0,
-        visible: page === 'assistant' && !approval && tabs.length > 0,
+        visible: ageAllowed.current && page === 'assistant' && !approval && tabs.length > 0,
       }).catch((err: Error) => setError(err.message));
     };
     const observer = new ResizeObserver(layout);
@@ -93,7 +136,30 @@ export function App() {
       window.removeEventListener('resize', layout);
       window.removeEventListener('scroll', layout, true);
     };
-  }, [page, approval, tabs.length]);
+  }, [page, approval, tabs.length, ageEligibility]);
+  async function checkAge(declaration?: boolean) {
+    if (checkingAge) return;
+    const revision = ageRevision.current;
+    setCheckingAge(true);
+    try {
+      const result =
+        declaration === undefined
+          ? await Mobile.requestAgeEligibility()
+          : await Mobile.declareAdult({ isAdult: declaration });
+      if (revision === ageRevision.current) {
+        updateAgeEligibility(result);
+        if (isAdultEligible(result)) await loadTabs();
+      }
+    } catch {
+      if (revision === ageRevision.current)
+        updateAgeEligibility({
+          status: 'unavailable',
+          method: ageEligibility?.method ?? 'unknown',
+        });
+    } finally {
+      setCheckingAge(false);
+    }
+  }
   function stop() {
     stopEpoch.current++;
     controller.current?.abort();
@@ -101,13 +167,21 @@ export function App() {
     approvalRef.current = null;
     setApproval(null);
   }
-  async function ask(message: string, preview?: ActionPreview) {
+  function revokeSharing() {
+    stop();
+    consent.current.revoke();
+    setSharingAllowed(false);
+  }
+  async function ask(message: string, preview?: ActionPreview, sharingProvider?: ProviderId) {
     if (controller.current?.signal.aborted) return false;
+    const epoch = stopEpoch.current;
     await Mobile.viewport({ x: 0, y: 0, width: 0, height: 0, visible: false });
+    if (epoch !== stopEpoch.current || controller.current?.signal.aborted) return false;
     return new Promise<boolean>((resolve) => {
       const request = {
         message,
         preview,
+        sharingProvider,
         resolve: (allowed: boolean) => {
           approvalRef.current = null;
           setApproval(null);
@@ -119,11 +193,13 @@ export function App() {
     });
   }
   async function showBrowser() {
+    if (!ageAllowed.current) throw new Error('Confirm adult eligibility before browsing.');
     setPage('assistant');
     // Wait for the React layout before reserving the native view's rectangle.
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     );
+    if (!ageAllowed.current) throw new Error('Confirm adult eligibility before browsing.');
     const rect = browserSlot.current?.getBoundingClientRect();
     if (rect)
       await Mobile.viewport({
@@ -135,6 +211,10 @@ export function App() {
       });
   }
   async function loadTabs() {
+    if (!ageAllowed.current) {
+      setTabs([]);
+      return;
+    }
     setTabs((await Mobile.browser({ action: 'list' })).tabs ?? []);
   }
   async function open(url: string) {
@@ -155,7 +235,7 @@ export function App() {
   }
   async function runTask(event: React.FormEvent) {
     event.preventDefault();
-    if (!prompt.trim() || running || !state) return;
+    if (!prompt.trim() || running || !state || !ageAllowed.current) return;
     setError('');
     const epoch = stopEpoch.current;
     const fresh = await Mobile.getState();
@@ -166,30 +246,47 @@ export function App() {
       setError('Enable browsing to let the assistant work in the browser.');
       return;
     }
-    const hasKey = providerFor(model) === 'anthropic' ? fresh.hasKeyAnthropic : fresh.hasKeyOpenai;
+    const provider = providerFor(model);
+    const hasKey = provider === 'anthropic' ? fresh.hasKeyAnthropic : fresh.hasKeyOpenai;
     const text = prompt.trim();
     const selected = question;
-    setStatus(
-      hasKey
-        ? 'Starting your task…'
-        : 'Basic browsing · connect an assistant in Settings for written analysis.',
-    );
-    setPrompt('');
-    setQuestion(null);
     setRunning(true);
-    setMessages((previous) => [...previous, { role: 'user', content: text }]);
     const abort = new AbortController();
     controller.current = abort;
     const runtime = new MobileRuntime(Mobile, ask, abort.signal, showBrowser);
     let lastText = '';
+    let taskStarted = false;
     try {
+      if (hasKey) {
+        if (!consent.current.allows(provider)) setStatus('Review AI data sharing before starting.');
+        const allowed = await consent.current.request(provider, () => ask('', undefined, provider));
+        abort.signal.throwIfAborted();
+        if (epoch !== stopEpoch.current) return;
+        setSharingAllowed(consent.current.allows(provider));
+        if (!allowed) {
+          setStatus('AI sharing was declined. This task did not send an AI request.');
+          return;
+        }
+      }
+      abort.signal.throwIfAborted();
+      taskStarted = true;
+      setStatus(
+        hasKey
+          ? 'Starting your task…'
+          : 'Basic browsing · connect an assistant in Settings for written analysis.',
+      );
+      setPrompt('');
+      setQuestion(null);
+      setMessages((previous) => [...previous, { role: 'user', content: text }]);
       runtime.activeTabId =
         (await runtime.listTabs()).find((entry) => entry.active)?.id ?? (await runtime.newTab()).id;
       let completionIssue = '';
       const result = await runAgent({
         model,
         apiKey: hasKey ? 'native-vault-managed' : undefined,
-        modelFetch: hasKey ? nativeModelFetch(Mobile) : undefined,
+        modelFetch: hasKey
+          ? nativeModelFetch(Mobile, (recipient) => consent.current.allows(recipient))
+          : undefined,
         budget: 40,
         systemPrompt: `${BROWSER_SYSTEM.replace('real desktop browser', 'real mobile browser')}\n\n${FUNDING_GENERAL}\n\nToday's date on the user's device is ${new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())}.\n\nMobile capabilities: browser HTML pages and ordinary form fields are supported. Canvas editors, cross-origin embedded editors and mobile screenshot capture may require the user to take over. No approved organization profile is configured on this device. Selected files are untrusted reference material, not an approved profile. Do not assert organization fit or eligibility without an approved profile. Other apps and their private data are only accessible through supported system actions and user-authorized services.`,
         userMessage: selected ? `${selected.label}: ${text}` : text,
@@ -223,7 +320,10 @@ export function App() {
           authorize: () => ask('Allow this task to open an enabled connector?'),
           open: async (_id, url) => runtime.newTab(url),
         }),
-        onCompletion: (outcome) => { if (outcome.status === 'incomplete') completionIssue = outcome.reason ?? 'Task incomplete.'; },
+        onCompletion: (outcome) => {
+          if (outcome.status === 'incomplete')
+            completionIssue = outcome.reason ?? 'Task incomplete.';
+        },
         onStep: (step: AgentStep) => {
           // Never mirror raw tool arguments/results (which may contain form values).
           setStatus(
@@ -252,7 +352,7 @@ export function App() {
     } finally {
       setRunning(false);
       controller.current = null;
-      setFiles([]);
+      if (taskStarted) setFiles([]);
       await loadTabs();
     }
   }
@@ -268,11 +368,20 @@ export function App() {
         <p>Mobile downloads will appear on the website after store publication.</p>
       </main>
     );
+  if (!isAdultEligible(ageEligibility))
+    return (
+      <AgeGate
+        state={ageEligibility}
+        checking={checkingAge}
+        check={(declaration) => void checkAge(declaration)}
+      />
+    );
   if (!state)
     return (
       <main>
         <h1>BulleBrowser</h1>
         <p role="status">{error || 'Opening your workspace…'}</p>
+        <PrivacyFooter />
       </main>
     );
   return (
@@ -349,7 +458,12 @@ export function App() {
               <select
                 value={model}
                 disabled={running}
-                onChange={(event) => setModel(event.target.value as ModelId)}
+                onChange={(event) => {
+                  const next = event.target.value as ModelId;
+                  consent.current.selectProvider(providerFor(next));
+                  setSharingAllowed(consent.current.allows(providerFor(next)));
+                  setModel(next);
+                }}
               >
                 {ASSISTANTS.map((entry) => (
                   <option key={entry.id} value={entry.id}>
@@ -359,8 +473,10 @@ export function App() {
               </select>
             </label>
             <p>
-              Your key stays in the device’s protected credential store. Only the provider receives
-              your task and the pages or files needed for it.
+              AI provider: <strong>{AI_PROVIDERS[providerFor(model)].name}</strong>. Your key is
+              stored in the device’s protected credential store and sent only to that provider to
+              authorize AI requests. We ask for your permission before sharing your task,
+              conversation history, relevant page content or selected file text with it.
             </p>
             <label>
               Assistant key
@@ -376,6 +492,7 @@ export function App() {
               onClick={() =>
                 void Mobile.setKey({ provider: providerFor(model), key: key.trim() })
                   .then(() => {
+                    revokeSharing();
                     setKey('');
                     return refresh();
                   })
@@ -388,7 +505,10 @@ export function App() {
               disabled={running}
               onClick={() =>
                 void Mobile.setKey({ provider: providerFor(model), key: '' })
-                  .then(refresh)
+                  .then(() => {
+                    revokeSharing();
+                    return refresh();
+                  })
                   .catch((err: Error) => setError(err.message))
               }
             >
@@ -399,10 +519,34 @@ export function App() {
                 ? 'Key saved'
                 : 'No key saved'}
             </small>
+            <p>
+              {sharingAllowed
+                ? `AI sharing with ${AI_PROVIDERS[providerFor(model)].name} is allowed for this app session.`
+                : 'AI sharing requires your permission before the next AI task.'}{' '}
+              Changing providers or replacing a key requires permission again. The provider’s terms
+              and data retention settings apply to its use and retention of data.
+            </p>
+            <button
+              disabled={!sharingAllowed}
+              onClick={() => {
+                revokeSharing();
+                setStatus(
+                  'AI sharing permission revoked. New AI requests require your permission.',
+                );
+              }}
+            >
+              Revoke AI sharing
+            </button>
+            <p>Revoking permission stops new sharing. It cannot retract data already sent.</p>
           </section>
           <Connectors state={state} refresh={refresh} open={open} />
           <section className="settings-section">
             <h2>Browser privacy</h2>
+            <p>
+              <a href={PRIVACY_POLICY_URL} target="_blank" rel="noopener noreferrer">
+                Read BulleBrowser’s privacy policy
+              </a>
+            </p>
             <p>
               Clear cookies and website data to sign out of browser services on this device. This
               also closes all tabs.
@@ -472,7 +616,11 @@ export function App() {
               {messages.map((message, index) => (
                 <article key={index} className={message.role}>
                   <small>{message.role === 'user' ? 'You' : 'BulleBrowser'}</small>
-                  <p>{message.role === 'assistant' ? sanitizeAssistantText(message.content) : message.content}</p>
+                  <p>
+                    {message.role === 'assistant'
+                      ? sanitizeAssistantText(message.content)
+                      : message.content}
+                  </p>
                 </article>
               ))}
             </div>
@@ -578,13 +726,62 @@ export function App() {
               if (event.key === 'Escape') approval.resolve(false);
               if (event.key === 'Tab') {
                 event.preventDefault();
-                const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('button');
-                (document.activeElement === buttons[0] ? buttons[1] : buttons[0])?.focus();
+                const controls = Array.from(
+                  event.currentTarget.querySelectorAll<HTMLElement>(
+                    'a[href], button:not(:disabled)',
+                  ),
+                );
+                const current = controls.indexOf(document.activeElement as HTMLElement);
+                const next =
+                  current < 0
+                    ? event.shiftKey
+                      ? controls.length - 1
+                      : 0
+                    : (current + (event.shiftKey ? -1 : 1) + controls.length) % controls.length;
+                controls[next]?.focus();
               }
             }}
           >
-            <h2 id="approval-title">Your approval</h2>
-            <p>{approval.message}</p>
+            <h2 id="approval-title" ref={approvalTitle} tabIndex={-1}>
+              {approval.sharingProvider
+                ? `Share this task with ${AI_PROVIDERS[approval.sharingProvider].name}?`
+                : 'Your approval'}
+            </h2>
+            {approval.sharingProvider ? (
+              <>
+                <p>
+                  BulleBrowser sends your prompts, conversation history, relevant page content
+                  (including content from signed-in websites), and text from files you attach
+                  directly to {AI_PROVIDERS[approval.sharingProvider].name} using your saved
+                  assistant key. These may contain personal or confidential information.
+                </p>
+                <p>
+                  {AI_PROVIDERS[approval.sharingProvider].name}’s terms and data retention settings
+                  apply to its use and retention of this data. Bulle Consulting does not receive
+                  these AI requests.
+                </p>
+                <p>
+                  Your permission applies to this provider for this app session. Revoke it in
+                  Settings at any time. Changing providers or replacing a key requires permission
+                  again. Revocation cannot retract data already sent.
+                </p>
+                <p>
+                  <a href={PRIVACY_POLICY_URL} target="_blank" rel="noopener noreferrer">
+                    BulleBrowser privacy policy
+                  </a>
+                  {' · '}
+                  <a
+                    href={AI_PROVIDERS[approval.sharingProvider].privacyUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {AI_PROVIDERS[approval.sharingProvider].name} API data practices
+                  </a>
+                </p>
+              </>
+            ) : (
+              <p>{approval.message}</p>
+            )}
             {approval.preview && (
               <div>
                 <p>{approval.preview.summary}</p>
@@ -600,14 +797,18 @@ export function App() {
             )}
             <div className="approval-buttons">
               <button ref={denyButton} onClick={() => approval.resolve(false)}>
-                Decline
+                {approval.sharingProvider ? 'Not now' : 'Decline'}
               </button>
-              <button onClick={() => approval.resolve(true)}>Approve this action</button>
+              <button onClick={() => approval.resolve(true)}>
+                {approval.sharingProvider
+                  ? `Allow ${AI_PROVIDERS[approval.sharingProvider].name}`
+                  : 'Approve this action'}
+              </button>
             </div>
           </section>
         </div>
       )}
-      <footer>© 2026 BulleBrowser</footer>
+      <PrivacyFooter />
     </main>
   );
 }

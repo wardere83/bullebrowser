@@ -52,9 +52,34 @@ public class MobileAgentPlugin extends Plugin {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private String active = "";
     private boolean visible = false;
+    private volatile boolean ageEligible = false;
+    private volatile boolean foreground = true;
+    private volatile int ageRevision = 0;
+    private String ageStatus = "selfDeclarationRequired";
     private CoordinatorLayout.LayoutParams bounds = new CoordinatorLayout.LayoutParams(0, 0);
     private SharedPreferences prefs;
     @Override public void load() { prefs = getContext().getSharedPreferences("bullebrowser-mobile", 0); }
+    private JSObject ageSnapshot() { return new JSObject().put("status", ageEligible ? "eligible" : ageStatus).put("method", "selfDeclaration"); }
+    private void expireAgeEligibility() {
+        ageEligible = false; ageStatus = "selfDeclarationRequired"; ageRevision++;
+        for (Map.Entry<String, HttpURLConnection> entry : requests.entrySet()) { cancelled.add(entry.getKey()); network.execute(entry.getValue()::disconnect); }
+        for (PluginCall waiting : pending.values()) waiting.reject("Confirm adult eligibility again before browsing."); pending.clear();
+        for (WebView view : tabs.values()) { view.stopLoading(); view.setVisibility(View.GONE); }
+        visible = false;
+        notifyListeners("ageEligibilityChanged", ageSnapshot());
+    }
+    @PluginMethod public void getAgeEligibility(PluginCall call) { getActivity().runOnUiThread(() -> call.resolve(ageSnapshot())); }
+    @PluginMethod public void requestAgeEligibility(PluginCall call) { getActivity().runOnUiThread(() -> call.resolve(ageSnapshot())); }
+    @PluginMethod public void invalidateAgeEligibility(PluginCall call) { getActivity().runOnUiThread(() -> { expireAgeEligibility(); call.resolve(ageSnapshot()); }); }
+    @PluginMethod public void declareAdult(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            Boolean adult = call.getBoolean("isAdult");
+            if (adult == null || !foreground) { call.reject("Confirm your age while the app is open."); return; }
+            ageEligible = adult; ageStatus = adult ? "eligible" : "notEligible"; call.resolve(ageSnapshot());
+        });
+    }
+    @Override protected void handleOnPause() { foreground = false; expireAgeEligibility(); }
+    @Override protected void handleOnResume() { foreground = true; }
     private boolean allowed(String capability) { return prefs.getBoolean(capability, false); }
     private SecretKey vaultKey() throws Exception {
         KeyStore vault = KeyStore.getInstance("AndroidKeyStore"); vault.load(null);
@@ -107,15 +132,18 @@ public class MobileAgentPlugin extends Plugin {
                 String encrypted = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":" + Base64.encodeToString(cipher.doFinal(value.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
                 prefs.edit().putString("key-" + provider, encrypted).apply();
             }
-            call.resolve();
+            getActivity().runOnUiThread(() -> { expireAgeEligibility(); call.resolve(); });
         } catch (Exception error) { call.reject("The device could not protect this key."); }
     }
     @PluginMethod public void requestModel(PluginCall call) {
+        if (!ageEligible || !foreground) { call.reject("Confirm adult eligibility before using AI."); return; }
+        final int requestAgeRevision = ageRevision;
         String provider = call.getString("provider", ""), body = call.getString("body", ""), id = call.getString("requestId", "");
         if (!(provider.equals("anthropic") || provider.equals("openai")) || body.length() > 2_000_000 || id.isEmpty()) { call.reject("Invalid assistant request."); return; }
         network.execute(() -> {
             HttpURLConnection connection = null;
             try {
+                if (!ageEligible || !foreground || requestAgeRevision != ageRevision) throw new Exception();
                 new JSONObject(body);
                 String secret = key(provider); if (secret == null) throw new Exception();
                 String endpoint = provider.equals("anthropic") ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/chat/completions";
@@ -124,14 +152,15 @@ public class MobileAgentPlugin extends Plugin {
                 connection.setRequestProperty("Content-Type", "application/json");
                 if (provider.equals("anthropic")) { connection.setRequestProperty("x-api-key", secret); connection.setRequestProperty("anthropic-version", "2023-06-01"); }
                 else connection.setRequestProperty("Authorization", "Bearer " + secret);
-                if (cancelled.contains(id)) throw new Exception();
+                if (cancelled.contains(id) || !ageEligible || !foreground || requestAgeRevision != ageRevision) throw new Exception();
                 requests.put(id, connection);
-                if (cancelled.contains(id)) throw new Exception();
+                if (cancelled.contains(id) || !ageEligible || !foreground || requestAgeRevision != ageRevision) throw new Exception();
                 try (java.io.OutputStream output = connection.getOutputStream()) { output.write(body.getBytes(StandardCharsets.UTF_8)); }
                 int status = connection.getResponseCode();
                 InputStream raw = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
                 ByteArrayOutputStream output = new ByteArrayOutputStream();
                 if (raw != null) try (InputStream stream = raw) { byte[] buffer = new byte[8192]; int count; while ((count = stream.read(buffer)) != -1) { if (output.size() + count > 4_000_000) throw new Exception(); output.write(buffer, 0, count); } }
+                if (!ageEligible || !foreground || requestAgeRevision != ageRevision) throw new Exception();
                 call.resolve(new JSObject().put("status", status).put("body", output.toString("UTF-8")));
             } catch (Exception error) { call.reject("Assistant request failed or was stopped. Check the key and try again."); }
             finally { requests.remove(id); cancelled.remove(id); if (connection != null) connection.disconnect(); }
@@ -165,7 +194,7 @@ public class MobileAgentPlugin extends Plugin {
     }
     private void select(String id) {
         active = id;
-        for (Map.Entry<String, WebView> entry : tabs.entrySet()) { entry.getValue().setLayoutParams(new CoordinatorLayout.LayoutParams(bounds)); entry.getValue().setVisibility(entry.getKey().equals(id) && visible && allowed("browsing") ? View.VISIBLE : View.GONE); }
+        for (Map.Entry<String, WebView> entry : tabs.entrySet()) { entry.getValue().setLayoutParams(new CoordinatorLayout.LayoutParams(bounds)); entry.getValue().setVisibility(entry.getKey().equals(id) && visible && ageEligible && allowed("browsing") ? View.VISIBLE : View.GONE); }
     }
     private void waitNavigation(String id, PluginCall call) {
         PluginCall previous = pending.put(id, call); if (previous != null) previous.reject("Navigation replaced.");
@@ -173,6 +202,7 @@ public class MobileAgentPlugin extends Plugin {
     }
     @PluginMethod public void browser(PluginCall call) {
         getActivity().runOnUiThread(() -> {
+            if (!ageEligible || !foreground) { call.reject("Confirm adult eligibility before browsing."); return; }
             String action = call.getString("action", "");
             if (action.equals("list")) { JSArray list = new JSArray(); for (String id : tabs.keySet()) list.put(info(id)); call.resolve(new JSObject().put("tabs", list)); return; }
             if (!allowed("browsing")) { call.reject("Enable browsing in Settings first."); return; }
@@ -189,12 +219,12 @@ public class MobileAgentPlugin extends Plugin {
                 view.setWebViewClient(new WebViewClient() {
                     @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView page, WebResourceRequest request) {
                         try {
-                            if (restrictedHost(request.getUrl().getHost())) return new android.webkit.WebResourceResponse("text/plain", "UTF-8", new java.io.ByteArrayInputStream(new byte[0]));
+                            if (!ageEligible || restrictedHost(request.getUrl().getHost())) return new android.webkit.WebResourceResponse("text/plain", "UTF-8", new java.io.ByteArrayInputStream(new byte[0]));
                         } catch (Exception error) { return new android.webkit.WebResourceResponse("text/plain", "UTF-8", new java.io.ByteArrayInputStream(new byte[0])); }
                         return super.shouldInterceptRequest(page, request);
                     }
                     @Override public boolean shouldOverrideUrlLoading(WebView page, WebResourceRequest request) {
-                        if (allowed("browsing") && webUrl(request.getUrl().toString())) return false;
+                        if (ageEligible && allowed("browsing") && webUrl(request.getUrl().toString())) return false;
                         if (request.isForMainFrame()) {
                             PluginCall waiting = pending.remove(tabId);
                             if (waiting != null) waiting.reject("This navigation is blocked by browser policy or browsing permission.");
@@ -233,7 +263,7 @@ public class MobileAgentPlugin extends Plugin {
         });
     }
     private void pollResult(WebView view, String id, String token, String originalUrl, long started, PluginCall call) {
-        if (!tabs.containsKey(id) || !allowed("browsing") || SystemClock.elapsedRealtime() - started > 20000) { call.reject("The page action stopped or timed out. Inspect the source tab before retrying."); return; }
+        if (!ageEligible || !tabs.containsKey(id) || !allowed("browsing") || SystemClock.elapsedRealtime() - started > 20000) { call.reject("The page action stopped or timed out. Inspect the source tab before retrying."); return; }
         view.evaluateJavascript("window[" + JSONObject.quote(token) + "] || null", raw -> {
             if (raw == null || raw.equals("null")) {
                 if (!originalUrl.equals(view.getUrl())) { call.reject("The page navigated. Read the new page before continuing."); return; }
@@ -266,10 +296,11 @@ public class MobileAgentPlugin extends Plugin {
         });
     }
     @PluginMethod public void openExternal(PluginCall call) {
+        if (!ageEligible || !foreground) { call.reject("Confirm adult eligibility before opening a website."); return; }
         String address = call.getString("url", "");
         if (!allowed("externalApps") || !webUrl(address)) { call.reject("Enable external links in Settings and choose an HTTPS page."); return; }
         getActivity().runOnUiThread(() -> new AlertDialog.Builder(getActivity()).setTitle("Open in another app?").setMessage(address).setNegativeButton("Cancel", (dialog, which) -> call.reject("Opening cancelled.")).setPositiveButton("Open", (dialog, which) -> {
-            if (!allowed("externalApps")) { call.reject("Permission was revoked."); return; }
+            if (!ageEligible || !foreground || !allowed("externalApps")) { call.reject("Permission was revoked."); return; }
             try { getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address))); call.resolve(); } catch (Exception error) { call.reject("No app can open this link."); }
         }).setOnCancelListener(dialog -> call.reject("Opening cancelled.")).show());
     }
