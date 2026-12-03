@@ -22,8 +22,6 @@ jobs:
     name: Compile unsigned iPhone and iPad Release archive
     runs-on: macos-26
     timeout-minutes: 35
-    env:
-      BB_IOS_RELEASE_ROOT: ${{ runner.temp }}/bullebrowser-ios-release
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,6 +39,7 @@ jobs:
         id: archive
         env:
           INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          BB_IOS_RELEASE_ROOT: ${{ runner.temp }}/bullebrowser-ios-release
         run: |
           BUILD_NUMBER="${INPUT_BUILD_NUMBER:-$GITHUB_RUN_NUMBER}"
           bash apps/mobile/scripts/ios-app-store.sh "$BUILD_NUMBER" --unsigned
