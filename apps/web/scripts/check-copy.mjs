@@ -8,7 +8,7 @@
 // 3. Names, figures and sentence endings survive translation, and the fixed
 //    wording is word for word.
 // 4. No retired, client or vendor marketing wording appears. The privacy
-//    policy names actual data recipients and platform credential storage.
+//    policy may describe the platform credential storage used by the app.
 // 5. If the site has been built (out/ exists), every exported page has one h1,
 //    headings that never skip a level, its landmarks and its metadata.
 //
@@ -232,7 +232,7 @@ const sourceFiles = ['app', 'components', 'lib', 'scripts', 'public']
   .filter(isText);
 const exported = existsSync(OUT) ? walk(OUT).filter(isText) : [];
 
-// Legal disclosures must identify the actual recipients of personal data.
+// Privacy disclosures must accurately describe platform credential storage.
 // Keep this exception scoped to the privacy route and its own export files;
 // the marketing pages and all other retired-language checks remain covered.
 const isPrivacyDisclosure = (file) => {
@@ -262,7 +262,7 @@ for (const file of [...sourceFiles, ...exported]) {
   for (const [what, pattern] of RETIRED) {
     if (
       isPrivacyDisclosure(file) &&
-      (what === 'vendor or model name' || what === 'inaccurate key-storage claim')
+      what === 'inaccurate key-storage claim'
     ) continue;
     const hit = text.match(pattern);
     if (hit) fail(where, `${what}: “${hit[0]}”`);
