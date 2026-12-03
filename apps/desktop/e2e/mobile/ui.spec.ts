@@ -272,7 +272,7 @@ test('opening Settings stops an in-flight assistant and keeps the native browser
   ).toBe(1);
   await page.getByRole('button', { name: 'Open Settings', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Revoke AI sharing', exact: true })).toBeEnabled();
-  await page.getByLabel('Assistant', { exact: true }).selectOption('gpt-4o');
+  await page.getByRole('combobox', { name: 'Assistant', exact: true }).selectOption('gpt-4o');
   await expect(page.getByRole('button', { name: 'Revoke AI sharing', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Back to assistant', exact: true }).click();
   await page.getByRole('button', { name: 'Start', exact: true }).click();
