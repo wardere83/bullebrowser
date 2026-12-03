@@ -67,6 +67,14 @@ for (const platform of platforms.length ? platforms : ['ios', 'android']) {
       'customClass="CAPBridgeViewController" customModule="Capacitor"',
       'customClass="BrowserViewController" customModule="App"',
     );
+    // Capacitor 8.5 creates its scene root programmatically, so the storyboard
+    // substitution alone is not used at launch. The scene must instantiate our
+    // subclass so capacitorDidLoad registers the real MobileAgent plugin.
+    replace(
+      'ios/App/App/SceneDelegate.swift',
+      'window?.rootViewController = CAPBridgeViewController()',
+      'window?.rootViewController = BrowserViewController()',
+    );
     invoke('sync', 'ios');
   } else {
     const java = resolve('android/app/src/main/java/com/bullebrowser/mobile');

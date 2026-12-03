@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/app-store-capture.yml'
       - 'scripts/app-store-capture/**'
+      - 'apps/mobile/**'
+      - 'packages/agent-core/**'
   workflow_dispatch:
 
 permissions:

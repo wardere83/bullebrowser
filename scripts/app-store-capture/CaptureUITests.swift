@@ -12,7 +12,15 @@ final class CaptureUITests: XCTestCase {
         app = XCUIApplication(bundleIdentifier: "com.bullebrowser.mobile")
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
-        XCTAssertTrue(button(["Open Settings", "Settings"]).waitForExistence(timeout: 30))
+        let ready = button(["Open Settings", "Settings"]).waitForExistence(timeout: 30)
+        if !ready {
+            print("BULLE_STARTUP_HIERARCHY\n\(app.debugDescription)\nBULLE_STARTUP_HIERARCHY_END")
+            let diagnostic = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            diagnostic.name = "Diagnostic_LaunchFailure"
+            diagnostic.lifetime = .keepAlways
+            add(diagnostic)
+        }
+        XCTAssertTrue(ready, "The genuine app did not expose its Settings control after launch.")
     }
 
     private func button(_ labels: [String]) -> XCUIElement {

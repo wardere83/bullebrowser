@@ -1,9 +1,15 @@
 # Authentic App Store capture
 
-This isolated workflow builds the unchanged mobile app, creates a fresh native
+This isolated workflow builds the mobile app at the recorded source commit, creates a fresh native
 iOS Simulator, and navigates its actual UI with XCTest. It does not replace the
 Capacitor bridge, generate assistant responses, modify web pages, or use the
 repository's browser-based fixture screenshots.
+
+The capture branch includes a functional startup correction: Capacitor 8.5's
+programmatic scene must instantiate `BrowserViewController` so it registers the
+real `MobileAgent` plugin. Captures therefore describe that corrected source
+commit, not the original failing main-branch build. No capture-only app behavior
+or UI is substituted.
 
 The workflow runs only on `codex/app-store-assets-20261203` or manual dispatch.
 It has read-only repository permissions, uses no signing credentials, and does
