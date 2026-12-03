@@ -114,7 +114,7 @@ See [`CONTRIBUTING.md`](./CONTRIBUTING.md). All changes use Conventional Commit 
 
 ## Contact
 
-Press, partnerships, or product feedback: [hello@bulleconsulting.com](mailto:hello@bulleconsulting.com)
+Support, partnerships, or product feedback: [support@bullebrowser.com](mailto:support@bullebrowser.com)
 
 ## License
 

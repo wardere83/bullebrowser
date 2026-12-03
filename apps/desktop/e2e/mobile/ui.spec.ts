@@ -218,7 +218,18 @@ test('opening Settings stops an in-flight assistant and keeps the native browser
       Number((window as unknown as { requestCount?: number }).requestCount ?? 0),
     ),
   ).toBe(0);
+  await expect(sharing).toHaveCount(0);
+  // Use a real pointer click after the dialog releases focus: focusing Start
+  // must not move the composer and swallow the click before consent can reopen.
   await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(
+    sharing.getByRole('heading', { name: 'Share this task with Anthropic?' }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      Number((window as unknown as { requestCount?: number }).requestCount ?? 0),
+    ),
+  ).toBe(0);
   await sharing.getByRole('button', { name: 'Allow Anthropic', exact: true }).click();
   await expect
     .poll(() =>

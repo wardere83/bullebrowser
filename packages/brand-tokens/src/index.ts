@@ -13,7 +13,7 @@ export const product = {
   appId: 'com.bulleconsulting.bullebrowser',
   windowTitle: 'BulleBrowser',
   splashText: 'BulleBrowser',
-  contactEmail: 'hello@bulleconsulting.com',
+  contactEmail: 'support@bullebrowser.com',
 } as const;
 
 // BulleBrowser brand palette. These seven are the brand's own values; the

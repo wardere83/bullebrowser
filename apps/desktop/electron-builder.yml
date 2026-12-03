@@ -91,7 +91,7 @@ linux:
   category: Network;WebBrowser;
   description: The agentic AI web browser
   artifactName: "${productName}-${version}-${arch}.${ext}"
-  maintainer: Bulle Consulting <hello@bulleconsulting.com>
+  maintainer: Bulle Consulting <support@bullebrowser.com>
   target:
     - target: AppImage
       arch:

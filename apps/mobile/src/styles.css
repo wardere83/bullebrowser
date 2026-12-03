@@ -430,12 +430,9 @@ footer {
   max-height: none;
   overflow: visible;
 }
-.mobile-shell:has(.composer:focus-within) .browser-slot {
-  height: 0;
-  min-height: 0;
-  padding: 0;
-  overflow: hidden;
-}
+/* Keep the browser slot stable when composer controls gain focus. Collapsing it
+   on pointer-down moves Start before pointer-up and loses the submission. The
+   independently scrolling chat keeps the composer reachable. */
 @media (max-height: 700px) {
   .browser-slot {
     height: 18dvh;
