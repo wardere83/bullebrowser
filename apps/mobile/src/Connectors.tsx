@@ -33,12 +33,12 @@ export function Connectors({
     <section className="settings-section">
       <h2>Connectors</h2>
       <p>
-        Use your signed-in websites to finish tasks. Each service keeps its own account permissions.
-        BulleBrowser only finds and reads there: it never sends, submits or pays.
+        Open connected services in BulleBrowser and sign in as needed. The assistant can find and
+        read information there. It does not send messages, submit forms, or make payments.
       </p>
       <p>
-        Browser access · not a direct API connection. Disabling removes the assistant shortcut; sign
-        out on the website to end its session.
+        Turning off a connector removes its shortcut. To end a website session, sign out on that
+        website.
       </p>
       <label>
         Find a connector

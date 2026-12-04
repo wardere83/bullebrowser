@@ -47,7 +47,9 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState('');
   const [question, setQuestion] = useState<(typeof BROWSER_TASKS)[number] | null>(null);
-  const [status, setStatus] = useState('Ready when you are.');
+  const [status, setStatus] = useState(
+    'A funding research browser for nonprofits and businesses.',
+  );
   const [error, setError] = useState('');
   const [running, setRunning] = useState(false);
   const [approval, setApproval] = useState<Approval | null>(null);
@@ -412,8 +414,8 @@ export function App() {
           <section className="settings-section">
             <h2>Task access</h2>
             <p>
-              Allow only what you need. System permission prompts still apply. You can turn access
-              off at any time.
+              Choose what BulleBrowser can access during a task. You can turn access off at any
+              time.
             </p>
             {(['browsing', 'files', 'externalApps'] as const).map((capability) => (
               <label className="permission" key={capability}>
@@ -425,10 +427,10 @@ export function App() {
                       : 'Open links in other apps'}
                   <small>
                     {capability === 'browsing'
-                      ? 'Read and operate tabs inside BulleBrowser.'
+                      ? 'Open and read pages in BulleBrowser.'
                       : capability === 'files'
-                        ? 'Attach selected text files to a task; no full-device file access.'
-                        : 'Use system-supported links after reviewing the destination.'}
+                        ? 'Attach a TXT, Markdown, or CSV file you select.'
+                        : 'Review the destination before opening a link in another app.'}
                   </small>
                 </span>
                 <input
@@ -446,10 +448,6 @@ export function App() {
                 />
               </label>
             ))}
-            <p>
-              Mobile operating systems protect other apps and their private data. These controls
-              grant specific capabilities, not unrestricted phone control.
-            </p>
           </section>
           <section className="settings-section">
             <h2>Your assistant</h2>
@@ -473,13 +471,13 @@ export function App() {
               </select>
             </label>
             <p>
-              AI provider: <strong>{AI_PROVIDERS[providerFor(model)].name}</strong>. Your key is
-              stored in the device’s protected credential store and sent only to that provider to
-              authorize AI requests. We ask for your permission before sharing your task,
-              conversation history, relevant page content or selected file text with it.
+              BulleBrowser stores your API key in your device’s protected credential store and
+              sends it only to <strong>{AI_PROVIDERS[providerFor(model)].name}</strong> to authorize
+              requests. We ask permission before sharing your task, conversation history, relevant
+              page content, or selected file text.
             </p>
             <label>
-              Assistant key
+              Provider API key
               <input
                 type="password"
                 autoComplete="off"
@@ -548,8 +546,8 @@ export function App() {
               </a>
             </p>
             <p>
-              Clear cookies and website data to sign out of browser services on this device. This
-              also closes all tabs.
+              Clear cookies and website data, close open tabs, and sign out of websites on this
+              device.
             </p>
             <button
               disabled={running}
@@ -603,8 +601,8 @@ export function App() {
           >
             <p>
               {tabs.length
-                ? 'Your live browser appears here.'
-                : 'The browser opens here when you start a task.'}
+                ? 'The active tab appears here.'
+                : 'Open a website or choose a research task.'}
             </p>
           </div>
           <section className="chat">
@@ -645,7 +643,7 @@ export function App() {
                     const file = event.target.files?.[0];
                     if (!file) return;
                     if (file.size > 100_000) {
-                      setError('Choose a text file smaller than 100 KB.');
+                      setError('Choose a text file of 100 KB or less.');
                       return;
                     }
                     if (!/\.(txt|md|csv)$/i.test(file.name)) {
@@ -675,7 +673,7 @@ export function App() {
               </label>
               <textarea
                 id="goal"
-                placeholder="What can I help you with?"
+                placeholder="What grant or funder would you like to research?"
                 value={prompt}
                 disabled={running}
                 onChange={(event) => setPrompt(event.target.value)}
