@@ -43,6 +43,7 @@ for (const platform of platforms.length ? platforms : ['ios', 'android']) {
     }
     for (const name of [
       'MobileAgentPlugin.swift',
+      'DestinationContentRules.swift',
       'BrowserViewController.swift',
       'PrivacyInfo.xcprivacy',
     ]) {

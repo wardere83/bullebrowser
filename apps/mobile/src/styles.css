@@ -462,6 +462,45 @@ footer {
   }
 }
 
+/* Keep compact iOS windows stacked and use the desktop pane order on roomy iPads. */
+@media (min-width: 760px) and (min-height: 560px) {
+  .mobile-shell[data-layout='ios-assistant'] {
+    max-width: 1440px;
+    display: grid;
+    grid-template:
+      'header header' auto
+      'toolbar toolbar' auto
+      'tabs tabs' auto
+      'browser assistant' minmax(0, 1fr)
+      'footer footer' auto
+      / minmax(0, 1fr) clamp(320px, 38%, 440px);
+  }
+  [data-layout='ios-assistant'] > header {
+    grid-area: header;
+  }
+  [data-layout='ios-assistant'] > .browser-toolbar {
+    grid-area: toolbar;
+  }
+  [data-layout='ios-assistant'] > .tab-strip {
+    grid-area: tabs;
+  }
+  [data-layout='ios-assistant'] > .browser-slot {
+    grid-area: browser;
+    height: auto;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+  [data-layout='ios-assistant'] > .chat {
+    grid-area: assistant;
+    min-width: 0;
+    border-inline-start: 1px solid #2a313b;
+  }
+  [data-layout='ios-assistant'] > footer {
+    grid-area: footer;
+  }
+}
+
 /* Header: brand on the left, actions grouped on the right. */
 header {
   gap: 8px;
