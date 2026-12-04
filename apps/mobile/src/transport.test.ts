@@ -178,7 +178,7 @@ describe('native assistant transport', () => {
         ),
         () => {},
       );
-    expect((await send({ 'content-type': 'text/event-stream' })).choices[0].finish_reason).toBe(
+    expect((await send({ 'content-type': 'text/event-stream' })).choices[0]?.finish_reason).toBe(
       'tool_calls',
     );
     await expect(send()).rejects.toThrow();
