@@ -108,12 +108,27 @@ jobs:
           import binascii
           import os
 
+          begin_marker = b'-----BEGIN PRIVATE KEY-----'
+          end_marker = b'-----END PRIVATE KEY-----'
+          secret = os.environ['APPLE_API_KEY'].strip()
+          if secret.startswith(begin_marker.decode('ascii')):
+              key = secret.encode('utf-8')
+          else:
+              try:
+                  key = base64.b64decode(''.join(secret.split()), validate=True)
+              except (ValueError, binascii.Error):
+                  raise SystemExit(
+                      '::error::Signing was not started: APPLE_API_KEY must contain the downloaded .p8 file contents or their Base64 encoding.'
+                  ) from None
+
+          lines = key.strip().splitlines()
+          if len(lines) < 3 or lines[0] != begin_marker or lines[-1] != end_marker:
+              raise SystemExit('::error::Signing was not started: APPLE_API_KEY is not a PKCS#8 .p8 private key.')
           try:
-              key = base64.b64decode(''.join(os.environ['APPLE_API_KEY'].split()), validate=True)
-          except (ValueError, binascii.Error):
-              raise SystemExit('::error::Signing was not started: APPLE_API_KEY is not valid base64.') from None
-          if not key.startswith(b'-----BEGIN PRIVATE KEY-----') or b'-----END PRIVATE KEY-----' not in key:
-              raise SystemExit('::error::Signing was not started: APPLE_API_KEY must encode an App Store Connect .p8 private key.')
+              base64.b64decode(b''.join(lines[1:-1]), validate=True)
+          except binascii.Error:
+              raise SystemExit('::error::Signing was not started: the .p8 key body is invalid.') from None
+          key = b'\n'.join(lines) + b'\n'
           descriptor = os.open(os.environ['ASC_KEY_PATH'], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
           with os.fdopen(descriptor, 'wb') as stream:
               stream.write(key)
