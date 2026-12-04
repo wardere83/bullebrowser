@@ -13,7 +13,7 @@ export default function PrivacyPage() {
     <div className="bg-surface-light">
       <div className="prose-lite mx-auto max-w-3xl px-6 py-16">
         <h1 className="text-4xl font-bold tracking-tight">BulleBrowser Privacy Policy</h1>
-        <p className="mt-4 text-sm text-ink-secondary">Updated December 3, 2026</p>
+        <p className="mt-4 text-sm text-ink-secondary">Updated December 4, 2026</p>
         <p>
           BulleBrowser is provided by Bulle Consulting, LLC. This policy covers our desktop app, our
           iPhone and iPad app, and this website. Platform differences are explained below. Questions
@@ -261,8 +261,8 @@ export default function PrivacyPage() {
         <p>
           We update this policy when our data handling changes. The date above identifies this
           version. Bulle Consulting, LLC can be contacted at{' '}
-          <a href={'mailto:' + product.contactEmail}>{product.contactEmail}</a> or 3815 S Othello St
-          Ste 100-179, Seattle, Washington 98118-3510, United States.
+          <a href={'mailto:' + product.contactEmail}>{product.contactEmail}</a> or 600 1st Ave,
+          Suite 330 PMB 750753, Seattle, Washington 98104-2246, US.
         </p>
       </div>
     </div>
