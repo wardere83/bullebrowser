@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { nativeModelFetch } from './transport';
 import type { NativeMobile } from './native';
 import { ModelSharingConsent } from './ai-sharing';
+import { createOpenAiCompletion, DEFAULT_MODEL, runAgent } from '@bullebrowser/agent-core';
+import { MobileRuntime } from './runtime';
 
 describe('native assistant transport', () => {
   it('forwards model body only; never passes JS authorization headers to a page', async () => {
@@ -162,5 +164,88 @@ describe('native assistant transport', () => {
       body: '{}',
     });
     expect(requestModel.mock.lastCall?.[0]).not.toHaveProperty('beta');
+  });
+  it('delivers a streamed OpenAI tool call to the real client (failed when labelled JSON)', async () => {
+    const body = [
+      '{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read_page","arguments":"{}"}}]}}]}',
+      '{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}',
+      '[DONE]',
+    ]
+      .map((line) => `data: ${line}\n\n`)
+      .join('');
+    const send = (headers?: Record<string, string>) =>
+      createOpenAiCompletion(
+        'native-vault-managed',
+        { model: 'test', messages: [] },
+        new AbortController().signal,
+        undefined,
+        nativeModelFetch(
+          { requestModel: async () => ({ status: 200, body, headers }) } as unknown as NativeMobile,
+          () => true,
+        ),
+        () => {},
+      );
+    expect((await send({ 'content-type': 'text/event-stream' })).choices[0]?.finish_reason).toBe(
+      'tool_calls',
+    );
+    await expect(send()).rejects.toThrow();
+  });
+  it('delivers a streamed Claude turn through the SDK with its beta features intact', async () => {
+    const text = 'Thank you for reviewing the application.';
+    const events = [
+      {
+        type: 'message_start',
+        message: {
+          id: 'msg_test',
+          type: 'message',
+          role: 'assistant',
+          model: DEFAULT_MODEL,
+          content: [],
+          stop_reason: null,
+          stop_sequence: null,
+          usage: { input_tokens: 5, output_tokens: 1 },
+        },
+      },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 6 } },
+      { type: 'message_stop' },
+    ];
+    const body = events
+      .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+      .join('');
+    const requestModel = vi.fn(async () => ({
+      status: 200,
+      body,
+      headers: { 'content-type': 'text/event-stream' },
+    }));
+    const native = { requestModel } as unknown as NativeMobile;
+    const signal = new AbortController().signal;
+    const result = await runAgent({
+      model: DEFAULT_MODEL,
+      apiKey: 'native-vault-managed',
+      modelFetch: nativeModelFetch(native, () => true),
+      history: [],
+      systemPrompt: '',
+      userMessage: 'Write a short thank-you note.',
+      pageContext: false,
+      strategyPanel: false,
+      context: {
+        activeTabId: '',
+        signal,
+        runtime: new MobileRuntime(native, async () => false, signal, async () => {}),
+      },
+      onStep: () => {},
+    });
+    expect(result).toBe(text);
+    expect(requestModel).toHaveBeenCalledOnce();
+    expect(requestModel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'anthropic',
+        beta: expect.stringContaining('thinking-binding-controls-'),
+      }),
+    );
+    expect(JSON.stringify(requestModel.mock.calls)).not.toContain('native-vault-managed');
   });
 });

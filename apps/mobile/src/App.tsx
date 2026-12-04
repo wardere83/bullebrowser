@@ -17,7 +17,7 @@ import {
   type ProviderId,
   type TabSummary,
 } from '@bullebrowser/agent-core';
-import { Mobile, isNative, type MobileState, type AgeEligibility } from './native';
+import { Mobile, isNative, isAndroid, type MobileState, type AgeEligibility } from './native';
 import { MobileRuntime } from './runtime';
 import { nativeModelFetch } from './transport';
 import { Connectors } from './Connectors';
@@ -181,7 +181,10 @@ export function App() {
           : await Mobile.declareAdult({ isAdult: declaration });
       if (revision === ageRevision.current) {
         updateAgeEligibility(result);
-        if (isAdultEligible(result)) await loadTabs();
+        if (isAdultEligible(result)) {
+          await loadTabs();
+          await claimPickedFile();
+        }
       }
     } catch {
       if (revision === ageRevision.current)
@@ -191,6 +194,24 @@ export function App() {
         });
     } finally {
       setCheckingAge(false);
+    }
+  }
+  /**
+   * Android: opening the system picker pauses the app, which resets age eligibility. Native
+   * keeps the chosen file and hands it over only once eligibility is confirmed again.
+   */
+  async function claimPickedFile() {
+    if (!isAndroid || !ageAllowed.current) return;
+    const revision = ageRevision.current;
+    try {
+      const file = await Mobile.takePickedFile();
+      if (
+        revision === ageRevision.current && ageAllowed.current &&
+        file.name !== undefined && file.text !== undefined
+      )
+        setFiles([{ name: file.name, text: file.text }]);
+    } catch {
+      // Not eligible yet: native keeps the file for the next confirmed age check.
     }
   }
   function stop() {
@@ -670,6 +691,14 @@ export function App() {
                   type="file"
                   accept=".txt,.md,.csv,text/plain,text/markdown,text/csv"
                   disabled={running}
+                  onClick={(event) => {
+                    if (!isAndroid) return;
+                    // Android picks natively so the file survives the age recheck.
+                    event.preventDefault();
+                    void Mobile.pickTextFile()
+                      .then((result) => (result.picked ? claimPickedFile() : undefined))
+                      .catch((err: Error) => setError(err.message));
+                  }}
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     if (!file) return;

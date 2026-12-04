@@ -197,7 +197,8 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         }
     }
     @objc func cancelModel(_ call: CAPPluginCall) {
-        DispatchQueue.main.async { if let id = call.getString("requestId") { self.requests[id]?.cancel() }; call.resolve() }
+        // Free the slot now, so a task started right after Stop is not refused as "already running".
+        DispatchQueue.main.async { if let id = call.getString("requestId") { self.requests.removeValue(forKey: id)?.cancel() }; call.resolve() }
     }
     private func restrictedHost(_ input: String) -> Bool {
         let normalized = input.folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX")).replacingOccurrences(of: "\u{3002}", with: ".").replacingOccurrences(of: "\u{ff61}", with: ".")
@@ -353,9 +354,9 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         }
         // A tapped mailto:, tel: or Maps link is offered to the system after review, as the
         // "Open links in other apps" setting describes; it never opens silently.
-        if !permitted,
+        if !permitted, isMainFrame,
            navigationAction.navigationType == .linkActivated,
-           ageEligible, inForeground, !webView.isHidden,
+           tabId(webView) == active, visible, !webView.isHidden, ageEligible, inForeground,
            allowed("browsing"), allowed("externalApps"),
            let url = url, Self.externalSchemes.contains(scheme) {
             confirmExternal(url, revision: ageRevision) { _ in }
@@ -370,18 +371,25 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         return nil
     }
     public func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
-        guard frame.isMainFrame else { completionHandler(); return }
-        presentPanel(webView, message: message, cancellable: false) { _ in completionHandler() }
+        presentPanel(webView, frame: frame, message: message, cancellable: false) { _ in completionHandler() }
     }
     public func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-        guard frame.isMainFrame else { completionHandler(false); return }
-        presentPanel(webView, message: message, cancellable: true, completion: completionHandler)
+        presentPanel(webView, frame: frame, message: message, cancellable: true, completion: completionHandler)
     }
-    private func presentPanel(_ webView: WKWebView, message: String, cancellable: Bool, completion: @escaping (Bool) -> Void) {
-        guard let presenter = bridge?.viewController, presenter.presentedViewController == nil, ageEligible, inForeground, !webView.isHidden else { completion(false); return }
+    // Only the visible, active tab's top-level page may show a dialog; hidden tabs and
+    // embedded frames are answered "Cancel" without any UI.
+    private func presentPanel(_ webView: WKWebView, frame: WKFrameInfo, message: String, cancellable: Bool, completion: @escaping (Bool) -> Void) {
+        guard frame.isMainFrame, let id = tabId(webView), id == active, visible, !webView.isHidden,
+              let presenter = bridge?.viewController, presenter.presentedViewController == nil,
+              ageEligible, inForeground, allowed("browsing") else { completion(false); return }
+        let revision = ageRevision
         let alert = UIAlertController(title: webView.url?.host, message: String(message.prefix(1000)), preferredStyle: .alert)
         if cancellable { alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completion(false) }) }
-        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completion(true) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self, weak webView] _ in
+            guard let self, let webView else { completion(false); return }
+            completion(self.ageRevision == revision && self.ageEligible && self.inForeground &&
+                       self.visible && !webView.isHidden && self.active == id && self.tabs[id] === webView)
+        })
         presenter.present(alert, animated: true)
     }
     // iOS reclaims a page's web content process under memory pressure, leaving a blank tab.
