@@ -206,8 +206,10 @@ export function App() {
     try {
       const file = await Mobile.takePickedFile();
       if (
-        revision === ageRevision.current && ageAllowed.current &&
-        file.name !== undefined && file.text !== undefined
+        revision === ageRevision.current &&
+        ageAllowed.current &&
+        file.name !== undefined &&
+        file.text !== undefined
       )
         setFiles([{ name: file.name, text: file.text }]);
     } catch {
@@ -292,13 +294,25 @@ export function App() {
     if (!prompt.trim() || running || !state || !ageAllowed.current) return;
     setError('');
     const epoch = stopEpoch.current;
-    const fresh = await Mobile.getState();
+    let fresh = await Mobile.getState();
     if (epoch !== stopEpoch.current) return;
     setState(fresh);
     if (!fresh.browsing) {
-      setPage('settings');
-      setError('Enable browsing to let the assistant work in the browser.');
-      return;
+      // Browsing is on after install. If the user turned it off, ask here, at the moment it is
+      // needed, rather than sending them to Settings with an error.
+      const allow = await ask(
+        'Allow BulleBrowser to open and read websites for your tasks? You can turn this off in Settings under Task access.',
+      );
+      if (epoch !== stopEpoch.current || !ageAllowed.current) return;
+      if (!allow) {
+        setStatus('Browsing is off. Turn on Browse websites in Settings to run research tasks.');
+        return;
+      }
+      await Mobile.setAccess({ capability: 'browsing', enabled: true });
+      fresh = await Mobile.getState();
+      if (epoch !== stopEpoch.current || !ageAllowed.current) return;
+      setState(fresh);
+      if (!fresh.browsing) return;
     }
     const provider = providerFor(model);
     const hasKey = provider === 'anthropic' ? fresh.hasKeyAnthropic : fresh.hasKeyOpenai;

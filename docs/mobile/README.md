@@ -12,7 +12,7 @@ Desktop permissions are device-local. They do not create organization authorizat
 
 ```
 React mobile UI (trusted packaged assets; restrictive CSP)
-  ├─ Settings: browsing / selected files / external app links (all OFF initially)
+  ├─ Settings: browsing ON initially; selected files / external app links OFF initially
   ├─ Searchable connectors + custom HTTPS services
   ├─ Shared runAgent + native model transport
   └─ Typed MobileAgent bridge

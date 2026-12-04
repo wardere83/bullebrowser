@@ -120,7 +120,9 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         config.timeoutIntervalForRequest = 120; config.timeoutIntervalForResource = 600
         return URLSession(configuration: config, delegate: redirectGuard, delegateQueue: nil)
     }()
-    private func allowed(_ capability: String) -> Bool { prefs.bool(forKey: prefix + capability) }
+    // Browsing is on from first launch (the age gate and per-task AI-sharing consent still apply);
+    // files and external app links stay off until the user turns them on. An explicit choice is kept.
+    private func allowed(_ capability: String) -> Bool { prefs.object(forKey: prefix + capability) as? Bool ?? (capability == "browsing") }
     private func credentials(_ provider: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.bullebrowser.mobile.assistant", kSecAttrAccount as String: provider]
     }

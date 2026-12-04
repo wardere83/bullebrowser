@@ -158,7 +158,9 @@ public class MobileAgentPlugin extends Plugin {
             discardPickedFile(); call.resolve(file);
         });
     }
-    private boolean allowed(String capability) { return prefs.getBoolean(capability, false); }
+    // Browsing is on from first launch (the age gate and per-task AI-sharing consent still apply);
+    // files and external app links stay off until the user turns them on. An explicit choice is kept.
+    private boolean allowed(String capability) { return prefs.getBoolean(capability, capability.equals("browsing")); }
     private void notifyTabs() { notifyListeners("tabsChanged", new JSObject()); }
     private boolean canShowPageDialog(WebView page, String tabId, String url) {
         return url != null && url.equals(page.getUrl()) && ageEligible && foreground &&
