@@ -15,8 +15,14 @@ describe('address bar destinations', () => {
       'https://www.google.com/search?q=grants%20for%20youth%20programs',
     );
   });
+  it('upgrades typed http:// addresses and searches text that only looks like a scheme', () => {
+    expect(addressDestination('http://example.com/a')).toBe('https://example.com/a');
+    expect(addressDestination('Deadline: March 1 grants')).toBe(
+      'https://www.google.com/search?q=Deadline%3A%20March%201%20grants',
+    );
+  });
   it('refuses other schemes and embedded credentials', () => {
-    for (const value of ['http://example.com', 'javascript:alert(1)', 'file:///etc/hosts', 'https://user:pw@example.com'])
+    for (const value of ['javascript:alert(1)', 'file:///etc/hosts', 'https://user:pw@example.com'])
       expect(() => addressDestination(value)).toThrow('Enter an HTTPS website or a search.');
   });
 });

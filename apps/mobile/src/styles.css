@@ -55,6 +55,13 @@ select {
   border-radius: 10px;
   min-height: 44px;
 }
+/* iOS zooms the whole app into any focused field under 16px, which also misplaces the
+   native browser view drawn over the page. */
+input:not([type='checkbox']),
+textarea,
+select {
+  font-size: 16px;
+}
 input::placeholder,
 textarea::placeholder {
   color: #aeb6c2;
@@ -81,6 +88,9 @@ input[type='checkbox'] {
   min-height: 100dvh;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
+  /* Landscape iPhones put the sensor housing and corners on the left and right. */
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }
 header {
   display: flex;

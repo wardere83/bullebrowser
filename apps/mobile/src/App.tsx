@@ -17,7 +17,7 @@ import {
   type ProviderId,
   type TabSummary,
 } from '@bullebrowser/agent-core';
-import { Mobile, isNative, type MobileState, type AgeEligibility } from './native';
+import { Mobile, isNative, isAndroid, type MobileState, type AgeEligibility } from './native';
 import { MobileRuntime } from './runtime';
 import { nativeModelFetch } from './transport';
 import { Connectors } from './Connectors';
@@ -31,6 +31,22 @@ interface Approval {
   preview?: ActionPreview;
   sharingProvider?: ProviderId;
   resolve(allow: boolean): void;
+}
+/**
+ * The slot's rectangle in the web view's own coordinates. getBoundingClientRect is relative
+ * to the layout viewport; while the keyboard is up iOS shifts the visual viewport instead,
+ * which would otherwise leave the native browser drawn over the wrong part of the screen.
+ */
+function nativeRect(element: HTMLElement) {
+  const rect = element.getBoundingClientRect();
+  const viewport = window.visualViewport;
+  const scale = viewport?.scale ?? 1;
+  return {
+    x: (rect.x - (viewport?.offsetLeft ?? 0)) * scale,
+    y: (rect.y - (viewport?.offsetTop ?? 0)) * scale,
+    width: rect.width * scale,
+    height: rect.height * scale,
+  };
 }
 interface Message {
   role: 'user' | 'assistant';
@@ -47,7 +63,7 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState('');
   const [question, setQuestion] = useState<(typeof BROWSER_TASKS)[number] | null>(null);
-  const [status, setStatus] = useState('Ready when you are.');
+  const [status, setStatus] = useState('A funding research browser for nonprofits and businesses.');
   const [error, setError] = useState('');
   const [running, setRunning] = useState(false);
   const [approval, setApproval] = useState<Approval | null>(null);
@@ -63,6 +79,7 @@ export function App() {
   const [sharingAllowed, setSharingAllowed] = useState(false);
   const [key, setKey] = useState('');
   const [files, setFiles] = useState<{ name: string; text: string }[]>([]);
+  const hasState = state !== null;
   const refresh = useCallback(async () => {
     setState(await Mobile.getState());
   }, []);
@@ -97,6 +114,15 @@ export function App() {
     void Mobile.getAgeEligibility().then(apply).catch(unavailable);
     const listener = Mobile.addListener('ageEligibilityChanged', apply);
     void listener.catch(unavailable);
+    // Links tapped inside a page change its URL and title without any toolbar action.
+    const tabsListener = Mobile.addListener('tabsChanged', () => {
+      if (!active || !ageAllowed.current) return;
+      void Mobile.browser({ action: 'list' })
+        .then((result) => {
+          if (active && ageAllowed.current) setTabs(result.tabs ?? []);
+        })
+        .catch(() => {});
+    });
     const visibilityChanged = () => {
       if (document.visibilityState === 'hidden') {
         apply({ status: 'required', method: 'unknown' });
@@ -111,13 +137,14 @@ export function App() {
       active = false;
       document.removeEventListener('visibilitychange', visibilityChanged);
       void listener.then((handle) => handle.remove()).catch(() => {});
+      void tabsListener.then((handle) => handle.remove()).catch(() => {});
     };
   }, [updateAgeEligibility]);
   useEffect(() => {
     if (!isNative) return;
     const element = browserSlot.current;
     const layout = () => {
-      const rect = element?.getBoundingClientRect();
+      const rect = element ? nativeRect(element) : undefined;
       void Mobile.viewport({
         x: rect?.x ?? 0,
         y: rect?.y ?? 0,
@@ -130,13 +157,19 @@ export function App() {
     if (element) observer.observe(element);
     window.addEventListener('resize', layout);
     window.addEventListener('scroll', layout, true);
+    // The on-screen keyboard moves the visual viewport without a window resize.
+    window.visualViewport?.addEventListener('resize', layout);
+    window.visualViewport?.addEventListener('scroll', layout);
     layout();
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', layout);
       window.removeEventListener('scroll', layout, true);
+      window.visualViewport?.removeEventListener('resize', layout);
+      window.visualViewport?.removeEventListener('scroll', layout);
     };
-  }, [page, approval, tabs.length, ageEligibility]);
+    // `hasState`: the browser slot only exists once the workspace has loaded.
+  }, [page, approval, tabs.length, ageEligibility, hasState]);
   async function checkAge(declaration?: boolean) {
     if (checkingAge) return;
     const revision = ageRevision.current;
@@ -148,7 +181,10 @@ export function App() {
           : await Mobile.declareAdult({ isAdult: declaration });
       if (revision === ageRevision.current) {
         updateAgeEligibility(result);
-        if (isAdultEligible(result)) await loadTabs();
+        if (isAdultEligible(result)) {
+          await loadTabs();
+          await claimPickedFile();
+        }
       }
     } catch {
       if (revision === ageRevision.current)
@@ -158,6 +194,24 @@ export function App() {
         });
     } finally {
       setCheckingAge(false);
+    }
+  }
+  /**
+   * Android: opening the system picker pauses the app, which resets age eligibility. Native
+   * keeps the chosen file and hands it over only once eligibility is confirmed again.
+   */
+  async function claimPickedFile() {
+    if (!isAndroid || !ageAllowed.current) return;
+    const revision = ageRevision.current;
+    try {
+      const file = await Mobile.takePickedFile();
+      if (
+        revision === ageRevision.current && ageAllowed.current &&
+        file.name !== undefined && file.text !== undefined
+      )
+        setFiles([{ name: file.name, text: file.text }]);
+    } catch {
+      // Not eligible yet: native keeps the file for the next confirmed age check.
     }
   }
   function stop() {
@@ -200,7 +254,7 @@ export function App() {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     );
     if (!ageAllowed.current) throw new Error('Confirm adult eligibility before browsing.');
-    const rect = browserSlot.current?.getBoundingClientRect();
+    const rect = browserSlot.current ? nativeRect(browserSlot.current) : undefined;
     if (rect)
       await Mobile.viewport({
         x: rect.x,
@@ -336,7 +390,7 @@ export function App() {
                   : 'Working…',
           );
           if (step.type === 'text' && step.detail) lastText = step.detail;
-          void loadTabs();
+          void loadTabs().catch(() => {});
         },
       });
       setMessages((previous) => [...previous, { role: 'assistant', content: result }]);
@@ -412,8 +466,8 @@ export function App() {
           <section className="settings-section">
             <h2>Task access</h2>
             <p>
-              Allow only what you need. System permission prompts still apply. You can turn access
-              off at any time.
+              Choose what BulleBrowser can access during a task. You can turn access off at any
+              time.
             </p>
             {(['browsing', 'files', 'externalApps'] as const).map((capability) => (
               <label className="permission" key={capability}>
@@ -425,10 +479,10 @@ export function App() {
                       : 'Open links in other apps'}
                   <small>
                     {capability === 'browsing'
-                      ? 'Read and operate tabs inside BulleBrowser.'
+                      ? 'Open and read pages in BulleBrowser.'
                       : capability === 'files'
-                        ? 'Attach selected text files to a task; no full-device file access.'
-                        : 'Use system-supported links after reviewing the destination.'}
+                        ? 'Attach a TXT, Markdown, or CSV file you select.'
+                        : 'Review the destination before opening a link in another app.'}
                   </small>
                 </span>
                 <input
@@ -446,10 +500,6 @@ export function App() {
                 />
               </label>
             ))}
-            <p>
-              Mobile operating systems protect other apps and their private data. These controls
-              grant specific capabilities, not unrestricted phone control.
-            </p>
           </section>
           <section className="settings-section">
             <h2>Your assistant</h2>
@@ -473,13 +523,13 @@ export function App() {
               </select>
             </label>
             <p>
-              AI provider: <strong>{AI_PROVIDERS[providerFor(model)].name}</strong>. Your key is
-              stored in the device’s protected credential store and sent only to that provider to
-              authorize AI requests. We ask for your permission before sharing your task,
-              conversation history, relevant page content or selected file text with it.
+              BulleBrowser stores your API key in your device’s protected credential store and sends
+              it only to <strong>{AI_PROVIDERS[providerFor(model)].name}</strong> to authorize
+              requests. We ask permission before sharing your task, conversation history, relevant
+              page content, or selected file text.
             </p>
             <label>
-              Assistant key
+              Provider API key
               <input
                 type="password"
                 autoComplete="off"
@@ -548,8 +598,8 @@ export function App() {
               </a>
             </p>
             <p>
-              Clear cookies and website data to sign out of browser services on this device. This
-              also closes all tabs.
+              Clear cookies and website data, close open tabs, and sign out of websites on this
+              device.
             </p>
             <button
               disabled={running}
@@ -603,8 +653,8 @@ export function App() {
           >
             <p>
               {tabs.length
-                ? 'Your live browser appears here.'
-                : 'The browser opens here when you start a task.'}
+                ? 'The active tab appears here.'
+                : 'Open a website or choose a research task.'}
             </p>
           </div>
           <section className="chat">
@@ -641,11 +691,19 @@ export function App() {
                   type="file"
                   accept=".txt,.md,.csv,text/plain,text/markdown,text/csv"
                   disabled={running}
+                  onClick={(event) => {
+                    if (!isAndroid) return;
+                    // Android picks natively so the file survives the age recheck.
+                    event.preventDefault();
+                    void Mobile.pickTextFile()
+                      .then((result) => (result.picked ? claimPickedFile() : undefined))
+                      .catch((err: Error) => setError(err.message));
+                  }}
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     if (!file) return;
                     if (file.size > 100_000) {
-                      setError('Choose a text file smaller than 100 KB.');
+                      setError('Choose a text file of 100 KB or less.');
                       return;
                     }
                     if (!/\.(txt|md|csv)$/i.test(file.name)) {
@@ -675,7 +733,7 @@ export function App() {
               </label>
               <textarea
                 id="goal"
-                placeholder="What can I help you with?"
+                placeholder="What grant or funder would you like to research?"
                 value={prompt}
                 disabled={running}
                 onChange={(event) => setPrompt(event.target.value)}

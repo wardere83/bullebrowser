@@ -30,6 +30,8 @@ export function nativeModelFetch(
       throw new Error(
         `Allow AI data sharing with ${AI_PROVIDERS[provider].name} before starting this task.`,
       );
+    // Only Anthropic's beta feature list crosses the bridge; native ignores auth headers.
+    const beta = provider === 'anthropic' ? betaHeader(init.headers) : null;
     const requestId = crypto.randomUUID();
     const signal = init.signal;
     signal?.throwIfAborted();
@@ -41,18 +43,36 @@ export function nativeModelFetch(
     signal?.addEventListener('abort', abort, { once: true });
     try {
       const result = await Promise.race([
-        native.requestModel({ provider, body: init.body, requestId }),
+        native.requestModel({
+          provider,
+          body: init.body,
+          requestId,
+          ...(beta ? { beta } : {}),
+        }),
         new Promise<never>((_resolve, reject) => {
           abortReject = reject;
         }),
       ]);
       signal?.throwIfAborted();
-      return new Response(result.body, {
-        status: result.status,
-        headers: { 'content-type': 'application/json' },
-      });
+      // Streamed replies arrive as text/event-stream. Labelling them JSON made the OpenAI
+      // client parse an event stream as JSON and fail every mobile task.
+      const headers = new Headers(result.headers ?? {});
+      if (!headers.has('content-type')) headers.set('content-type', 'application/json');
+      return new Response(result.body, { status: result.status, headers });
     } finally {
       signal?.removeEventListener('abort', abort);
     }
   };
+}
+
+function betaHeader(headers: HeadersInit | undefined): string | null {
+  try {
+    const value = new Headers(headers).get('anthropic-beta');
+    if (!value || value.length > 512) return null;
+    const tokens = value.split(',').map((token) => token.trim());
+    return tokens.every((token) => /^[a-z0-9-]+$/.test(token)) ? tokens.join(',') : null;
+  } catch {
+    // A malformed header is never forwarded; the request still goes without it.
+    return null;
+  }
 }

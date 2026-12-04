@@ -55,6 +55,16 @@ public class MobileAgentPlugin extends Plugin {
     private volatile boolean ageEligible = false;
     private volatile boolean foreground = true;
     private volatile int ageRevision = 0;
+    // A file chosen in the system picker. Opening the picker pauses the app, which resets
+    // age eligibility like any other pause; the file waits here (UI thread only) and is
+    // handed to the page once, only after eligibility is confirmed again with file access on.
+    private static final long PICKED_FILE_TTL_MS = 600000;
+    private static final int PICKED_FILE_MAX_BYTES = 100000;
+    private String filePickCallId;
+    private String pickedName = null, pickedText = null;
+    private long pickedAt = 0;
+    private void discardPickedFile() { pickedName = null; pickedText = null; pickedAt = 0; }
+    private boolean dialogOpen = false;
     private String ageStatus = "selfDeclarationRequired";
     private CoordinatorLayout.LayoutParams bounds = new CoordinatorLayout.LayoutParams(0, 0);
     private SharedPreferences prefs;
@@ -75,12 +85,104 @@ public class MobileAgentPlugin extends Plugin {
         getActivity().runOnUiThread(() -> {
             Boolean adult = call.getBoolean("isAdult");
             if (adult == null || !foreground) { call.reject("Confirm your age while the app is open."); return; }
+            if (!adult) { filePickCallId = null; discardPickedFile(); }
             ageEligible = adult; ageStatus = adult ? "eligible" : "notEligible"; call.resolve(ageSnapshot());
         });
     }
     @Override protected void handleOnPause() { foreground = false; expireAgeEligibility(); }
     @Override protected void handleOnResume() { foreground = true; }
+    /** Opens the system picker. Resolves {picked}; the file itself is only given out by takePickedFile. */
+    @PluginMethod public void pickTextFile(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (!ageEligible || !foreground || !allowed("files")) { call.reject("Allow files in Settings and confirm your age first."); return; }
+            if (filePickCallId != null) { call.reject("A file selection is already in progress."); return; }
+            discardPickedFile();
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"text/plain", "text/markdown", "text/x-markdown", "text/csv", "text/comma-separated-values"});
+            filePickCallId = call.getCallbackId();
+            try { startActivityForResult(call, intent, "filePicked"); }
+            catch (android.content.ActivityNotFoundException error) {
+                filePickCallId = null;
+                call.reject("No file picker is available on this device.");
+                getBridge().releaseCall(call);
+            }
+        });
+    }
+    @com.getcapacitor.annotation.ActivityCallback private void filePicked(PluginCall call, androidx.activity.result.ActivityResult result) {
+        if (call == null) return;
+        if (!call.getCallbackId().equals(filePickCallId)) {
+            call.resolve(new JSObject().put("picked", false)); getBridge().releaseCall(call); return;
+        }
+        Uri uri = result.getResultCode() == android.app.Activity.RESULT_OK && result.getData() != null ? result.getData().getData() : null;
+        if (uri == null) { filePickCallId = null; call.resolve(new JSObject().put("picked", false)); getBridge().releaseCall(call); return; }
+        final android.content.ContentResolver resolver = getContext().getContentResolver();
+        network.execute(() -> {
+            String name = null, text = null, problem = null;
+            try {
+                try (android.database.Cursor cursor = resolver.query(uri, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
+                }
+                if (name == null || !name.toLowerCase(java.util.Locale.ROOT).matches(".+\\.(txt|md|csv)")) problem = "Choose a TXT, Markdown or CSV file.";
+                else try (InputStream stream = resolver.openInputStream(uri)) {
+                    if (stream == null) throw new Exception();
+                    ByteArrayOutputStream output = new ByteArrayOutputStream(); byte[] buffer = new byte[8192]; int count;
+                    while ((count = stream.read(buffer)) != -1) { if (output.size() + count > PICKED_FILE_MAX_BYTES) { problem = "Choose a text file of 100 KB or less."; break; } output.write(buffer, 0, count); }
+                    if (problem == null) text = output.toString("UTF-8");
+                }
+            } catch (Exception error) { problem = "The selected file could not be read."; }
+            final String fileName = name, fileText = text, fileProblem = problem;
+            handler.post(() -> {
+                if (!call.getCallbackId().equals(filePickCallId)) {
+                    call.resolve(new JSObject().put("picked", false)); getBridge().releaseCall(call); return;
+                }
+                filePickCallId = null;
+                if (!allowed("files")) call.resolve(new JSObject().put("picked", false));
+                else if (fileProblem != null) call.reject(fileProblem);
+                else {
+                    long chosenAt = SystemClock.elapsedRealtime();
+                    pickedName = fileName; pickedText = fileText; pickedAt = chosenAt;
+                    handler.postDelayed(() -> { if (pickedAt == chosenAt) discardPickedFile(); }, PICKED_FILE_TTL_MS);
+                    call.resolve(new JSObject().put("picked", true));
+                }
+                getBridge().releaseCall(call);
+            });
+        });
+    }
+    /** The picked file, once, only while eligible and in the foreground with file access on. */
+    @PluginMethod public void takePickedFile(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (pickedText != null && SystemClock.elapsedRealtime() - pickedAt > PICKED_FILE_TTL_MS) discardPickedFile();
+            if (!ageEligible || !foreground || !allowed("files")) { call.reject("Confirm your age and allow files to attach the chosen file."); return; }
+            if (pickedText == null) { call.resolve(new JSObject()); return; }
+            JSObject file = new JSObject().put("name", pickedName).put("text", pickedText);
+            discardPickedFile(); call.resolve(file);
+        });
+    }
     private boolean allowed(String capability) { return prefs.getBoolean(capability, false); }
+    private void notifyTabs() { notifyListeners("tabsChanged", new JSObject()); }
+    private boolean canShowPageDialog(WebView page, String tabId, String url) {
+        return url != null && url.equals(page.getUrl()) && ageEligible && foreground &&
+            allowed("browsing") && visible && tabId.equals(active) && tabs.get(tabId) == page &&
+            page.getVisibility() == View.VISIBLE && getActivity() != null;
+    }
+    // WebChromeClient reports a URL, not a frame identity. Decline requests reported for
+    // a different URL, and only present dialogs for the visible, active tab.
+    private boolean pageDialog(WebView page, String tabId, String frameUrl, String message, boolean cancellable, android.webkit.JsResult result) {
+        if (dialogOpen || !canShowPageDialog(page, tabId, frameUrl)) { result.cancel(); return true; }
+        dialogOpen = true;
+        int revision = ageRevision;
+        String host = Uri.parse(frameUrl).getHost();
+        String text = message == null ? "" : message.length() > 1000 ? message.substring(0, 1000) : message;
+        AlertDialog.Builder builder = new AlertDialog.Builder(getActivity()).setTitle(host == null ? "This page says" : host).setMessage(text)
+            .setPositiveButton("OK", (dialog, which) -> {
+                if (ageRevision == revision && canShowPageDialog(page, tabId, frameUrl)) result.confirm();
+                else result.cancel();
+            })
+            .setOnCancelListener(dialog -> result.cancel())
+            .setOnDismissListener(dialog -> dialogOpen = false);
+        if (cancellable) builder.setNegativeButton("Cancel", (dialog, which) -> result.cancel());
+        builder.show(); return true;
+    }
     private SecretKey vaultKey() throws Exception {
         KeyStore vault = KeyStore.getInstance("AndroidKeyStore"); vault.load(null);
         String alias = "bullebrowser.assistant";
@@ -111,7 +213,16 @@ public class MobileAgentPlugin extends Plugin {
         String capability = call.getString("capability", ""); Boolean enabled = call.getBoolean("enabled");
         if (!(capability.equals("browsing") || capability.equals("files") || capability.equals("externalApps")) || enabled == null) { call.reject("Invalid access setting."); return; }
         prefs.edit().putBoolean(capability, enabled).apply();
-        getActivity().runOnUiThread(() -> { if (capability.equals("browsing") && !enabled) { visible = false; for (WebView view : tabs.values()) { view.stopLoading(); view.setVisibility(View.GONE); } } call.resolve(); });
+        getActivity().runOnUiThread(() -> {
+            if (capability.equals("files") && !enabled) { filePickCallId = null; discardPickedFile(); }
+            if (capability.equals("browsing") && !enabled) {
+                visible = false;
+                for (PluginCall waiting : pending.values()) waiting.reject("Browsing was turned off.");
+                pending.clear();
+                for (WebView view : tabs.values()) { view.stopLoading(); view.setVisibility(View.GONE); }
+            }
+            call.resolve();
+        });
     }
     @PluginMethod public void setConnectors(PluginCall call) {
         JSArray enabled = call.getArray("enabled"), custom = call.getArray("custom");
@@ -138,7 +249,7 @@ public class MobileAgentPlugin extends Plugin {
     @PluginMethod public void requestModel(PluginCall call) {
         if (!ageEligible || !foreground) { call.reject("Confirm adult eligibility before using AI."); return; }
         final int requestAgeRevision = ageRevision;
-        String provider = call.getString("provider", ""), body = call.getString("body", ""), id = call.getString("requestId", "");
+        String provider = call.getString("provider", ""), body = call.getString("body", ""), id = call.getString("requestId", ""), beta = call.getString("beta", "");
         if (!(provider.equals("anthropic") || provider.equals("openai")) || body.length() > 2_000_000 || id.isEmpty()) { call.reject("Invalid assistant request."); return; }
         network.execute(() -> {
             HttpURLConnection connection = null;
@@ -150,7 +261,11 @@ public class MobileAgentPlugin extends Plugin {
                 connection = (HttpURLConnection) new URL(endpoint).openConnection();
                 connection.setInstanceFollowRedirects(false); connection.setRequestMethod("POST"); connection.setConnectTimeout(15000); connection.setReadTimeout(90000); connection.setDoOutput(true);
                 connection.setRequestProperty("Content-Type", "application/json");
-                if (provider.equals("anthropic")) { connection.setRequestProperty("x-api-key", secret); connection.setRequestProperty("anthropic-version", "2023-06-01"); }
+                if (provider.equals("anthropic")) {
+                    connection.setRequestProperty("x-api-key", secret); connection.setRequestProperty("anthropic-version", "2023-06-01");
+                    // Only the validated beta feature list is forwarded from JS.
+                    if (beta != null && beta.length() <= 512 && beta.matches("[a-z0-9-]+(,[a-z0-9-]+)*")) connection.setRequestProperty("anthropic-beta", beta);
+                }
                 else connection.setRequestProperty("Authorization", "Bearer " + secret);
                 if (cancelled.contains(id) || !ageEligible || !foreground || requestAgeRevision != ageRevision) throw new Exception();
                 requests.put(id, connection);
@@ -159,9 +274,15 @@ public class MobileAgentPlugin extends Plugin {
                 int status = connection.getResponseCode();
                 InputStream raw = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
                 ByteArrayOutputStream output = new ByteArrayOutputStream();
-                if (raw != null) try (InputStream stream = raw) { byte[] buffer = new byte[8192]; int count; while ((count = stream.read(buffer)) != -1) { if (output.size() + count > 4_000_000) throw new Exception(); output.write(buffer, 0, count); } }
+                if (raw != null) try (InputStream stream = raw) { byte[] buffer = new byte[8192]; int count; while ((count = stream.read(buffer)) != -1) { if (output.size() + count > 16_000_000) throw new Exception(); output.write(buffer, 0, count); } }
                 if (!ageEligible || !foreground || requestAgeRevision != ageRevision) throw new Exception();
-                call.resolve(new JSObject().put("status", status).put("body", output.toString("UTF-8")));
+                // Streamed replies are text/event-stream; JS needs the real type and the retry headers.
+                JSObject headers = new JSObject();
+                for (String name : new String[] {"content-type", "request-id", "retry-after", "retry-after-ms", "x-should-retry"}) {
+                    String value = connection.getHeaderField(name);
+                    if (value != null) headers.put(name, value);
+                }
+                call.resolve(new JSObject().put("status", status).put("body", output.toString("UTF-8")).put("headers", headers));
             } catch (Exception error) { call.reject("Assistant request failed or was stopped. Check the key and try again."); }
             finally { requests.remove(id); cancelled.remove(id); if (connection != null) connection.disconnect(); }
         });
@@ -231,8 +352,25 @@ public class MobileAgentPlugin extends Plugin {
                         }
                         return true;
                     }
-                    @Override public void onPageFinished(WebView page, String url) { PluginCall waiting = pending.remove(tabId); if (waiting != null) waiting.resolve(new JSObject().put("tab", info(tabId))); }
+                    @Override public void onPageFinished(WebView page, String url) { PluginCall waiting = pending.remove(tabId); if (waiting != null) waiting.resolve(new JSObject().put("tab", info(tabId))); notifyTabs(); }
+                    // A page renderer killed for memory (or crashed) takes the whole app down unless
+                    // this returns true. Drop only that tab and tell the JS side.
+                    @Override public boolean onRenderProcessGone(WebView page, android.webkit.RenderProcessGoneDetail detail) {
+                        PluginCall waiting = pending.remove(tabId); if (waiting != null) waiting.reject("The page stopped responding and was closed. Open it again to continue.");
+                        if (tabs.get(tabId) == page) {
+                            tabs.remove(tabId); ViewGroup parent = (ViewGroup) page.getParent(); if (parent != null) parent.removeView(page); page.destroy();
+                            if (active.equals(tabId)) select(tabs.isEmpty() ? "" : tabs.keySet().iterator().next());
+                        }
+                        notifyTabs(); return true;
+                    }
                     @Override public void onReceivedError(WebView page, WebResourceRequest request, WebResourceError error) { if (request.isForMainFrame()) { PluginCall waiting = pending.remove(tabId); if (waiting != null) waiting.reject("The website could not load. Inspect the source tab."); } }
+                });
+                view.setWebChromeClient(new android.webkit.WebChromeClient() {
+                    @Override public boolean onJsAlert(WebView page, String url, String message, android.webkit.JsResult result) { return pageDialog(page, tabId, url, message, false, result); }
+                    @Override public boolean onJsConfirm(WebView page, String url, String message, android.webkit.JsResult result) { return pageDialog(page, tabId, url, message, true, result); }
+                    // As on iOS: no text prompts, and leaving a page is never blocked by a dialog.
+                    @Override public boolean onJsPrompt(WebView page, String url, String message, String defaultValue, android.webkit.JsPromptResult result) { result.cancel(); return true; }
+                    @Override public boolean onJsBeforeUnload(WebView page, String url, String message, android.webkit.JsResult result) { result.confirm(); return true; }
                 });
                 tabs.put(id, view); ((ViewGroup) getBridge().getWebView().getParent()).addView(view, bounds); select(id); waitNavigation(id, call); view.loadUrl(address); return;
             }
@@ -243,7 +381,7 @@ public class MobileAgentPlugin extends Plugin {
                 case "close":
                     PluginCall waiting = pending.remove(id); if (waiting != null) waiting.reject("Tab closed.");
                     view.stopLoading(); ((ViewGroup) view.getParent()).removeView(view); view.destroy(); tabs.remove(id);
-                    if (active.equals(id)) select(tabs.isEmpty() ? "" : tabs.keySet().iterator().next()); call.resolve(); break;
+                    if (active.equals(id)) select(tabs.isEmpty() ? "" : tabs.keySet().iterator().next()); notifyTabs(); call.resolve(); break;
                 case "navigate":
                     String address = call.getString("url", ""); if (!webUrl(address)) { call.reject("Only HTTPS websites are supported."); return; }
                     select(id); waitNavigation(id, call); view.loadUrl(address); break;
@@ -305,6 +443,8 @@ public class MobileAgentPlugin extends Plugin {
         }).setOnCancelListener(dialog -> call.reject("Opening cancelled.")).show());
     }
     @Override protected void handleOnDestroy() {
+        filePickCallId = null;
+        discardPickedFile();
         for (HttpURLConnection connection : requests.values()) connection.disconnect(); requests.clear(); network.shutdownNow();
         for (WebView view : tabs.values()) { view.stopLoading(); ((ViewGroup)view.getParent()).removeView(view); view.destroy(); } tabs.clear();
     }

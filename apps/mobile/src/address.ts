@@ -4,11 +4,13 @@
  * Throws for anything that is not an HTTPS website.
  */
 export function addressDestination(input: string): string {
-  const value = input.trim();
+  // A typed http:// address is opened over HTTPS rather than refused.
+  const value = input.trim().replace(/^http:\/\//i, 'https://');
   // "example.com:8443" is a host and port, not a URL scheme named "example.com".
   const host = /^[^\s/:]+\.[a-z]{2,}(?::\d{1,5})?(?:[/?#]|$)/i.test(value);
   const destination =
-    !host && /^[a-z][a-z\d+.-]*:/i.test(value)
+    // "Deadline: March 1" is a search, not a URL scheme; a scheme has no spaces.
+    !host && /^[a-z][a-z\d+.-]*:\S*$/i.test(value)
       ? value
       : host
         ? `https://${value}`
