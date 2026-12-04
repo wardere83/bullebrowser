@@ -353,7 +353,11 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         }
         // A tapped mailto:, tel: or Maps link is offered to the system after review, as the
         // "Open links in other apps" setting describes; it never opens silently.
-        if !permitted, navigationAction.navigationType == .linkActivated, ageEligible, allowed("externalApps"), let url = url, MobileAgentPlugin.externalSchemes.contains(scheme) {
+        if !permitted,
+           navigationAction.navigationType == .linkActivated,
+           ageEligible, inForeground, !webView.isHidden,
+           allowed("browsing"), allowed("externalApps"),
+           let url = url, Self.externalSchemes.contains(scheme) {
             confirmExternal(url, revision: ageRevision) { _ in }
         }
         decisionHandler(permitted ? .allow : .cancel)
@@ -366,9 +370,11 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         return nil
     }
     public func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        guard frame.isMainFrame else { completionHandler(); return }
         presentPanel(webView, message: message, cancellable: false) { _ in completionHandler() }
     }
     public func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        guard frame.isMainFrame else { completionHandler(false); return }
         presentPanel(webView, message: message, cancellable: true, completion: completionHandler)
     }
     private func presentPanel(_ webView: WKWebView, message: String, cancellable: Bool, completion: @escaping (Bool) -> Void) {

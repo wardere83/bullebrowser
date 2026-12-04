@@ -135,7 +135,7 @@ describe('native assistant transport', () => {
     const fetch = nativeModelFetch({ requestModel } as unknown as NativeMobile, () => true);
     await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
-      headers: new Headers({ 'anthropic-beta': 'feature-a,feature-b', 'x-api-key': 'secret' }),
+      headers: new Headers({ 'anthropic-beta': 'feature-a, feature-b', 'x-api-key': 'secret' }),
       body: '{}',
     });
     expect(requestModel).toHaveBeenLastCalledWith({
@@ -147,6 +147,12 @@ describe('native assistant transport', () => {
     await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'anthropic-beta': 'bad value\r\nx-evil: 1' },
+      body: '{}',
+    });
+    expect(requestModel.mock.lastCall?.[0]).not.toHaveProperty('beta');
+    await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'anthropic-beta': 'a'.repeat(513) },
       body: '{}',
     });
     expect(requestModel.mock.lastCall?.[0]).not.toHaveProperty('beta');
