@@ -55,6 +55,13 @@ public class MobileAgentPlugin extends Plugin {
     private volatile boolean ageEligible = false;
     private volatile boolean foreground = true;
     private volatile int ageRevision = 0;
+    // The system file picker is a separate activity, so opening it pauses this one. A pause
+    // that starts within a few seconds of the user tapping "Attach" and ends within two
+    // minutes keeps eligibility; any other pause, or a longer one, still resets it.
+    private static final long FILE_PICK_START_MS = 3000, FILE_PICK_MAX_MS = 120000;
+    private volatile long filePickRequested = 0;
+    private long filePickPausedAt = 0;
+    private boolean dialogOpen = false;
     private String ageStatus = "selfDeclarationRequired";
     private CoordinatorLayout.LayoutParams bounds = new CoordinatorLayout.LayoutParams(0, 0);
     private SharedPreferences prefs;
@@ -78,10 +85,41 @@ public class MobileAgentPlugin extends Plugin {
             ageEligible = adult; ageStatus = adult ? "eligible" : "notEligible"; call.resolve(ageSnapshot());
         });
     }
-    @Override protected void handleOnPause() { foreground = false; expireAgeEligibility(); }
-    @Override protected void handleOnResume() { foreground = true; }
+    @Override protected void handleOnPause() {
+        foreground = false;
+        long now = SystemClock.elapsedRealtime();
+        if (filePickRequested != 0 && now - filePickRequested <= FILE_PICK_START_MS) { filePickRequested = 0; filePickPausedAt = now; return; }
+        filePickRequested = 0; filePickPausedAt = 0;
+        expireAgeEligibility();
+    }
+    @Override protected void handleOnResume() {
+        boolean picked = filePickPausedAt != 0 && SystemClock.elapsedRealtime() - filePickPausedAt <= FILE_PICK_MAX_MS;
+        boolean wasPicking = filePickPausedAt != 0;
+        filePickPausedAt = 0; foreground = true;
+        if (wasPicking && !picked) expireAgeEligibility();
+    }
+    /** Called by the UI just before it opens the system file picker for "Attach a text file". */
+    @PluginMethod public void beginFilePick(PluginCall call) {
+        if (!ageEligible || !foreground || !allowed("files")) { call.reject("Confirm adult eligibility and allow files first."); return; }
+        filePickRequested = SystemClock.elapsedRealtime(); call.resolve();
+    }
     private boolean allowed(String capability) { return prefs.getBoolean(capability, false); }
     private void notifyTabs() { notifyListeners("tabsChanged", new JSObject()); }
+    // Page alert()/confirm(): only the visible, active tab's top-level page may show one, one at
+    // a time, while the user is eligible. Hidden tabs and embedded frames are answered "Cancel".
+    private boolean pageDialog(WebView page, String tabId, String frameUrl, String message, boolean cancellable, android.webkit.JsResult result) {
+        boolean topLevel = frameUrl != null && frameUrl.equals(page.getUrl());
+        if (dialogOpen || !topLevel || !ageEligible || !foreground || !visible || !tabId.equals(active) || tabs.get(tabId) != page || page.getVisibility() != View.VISIBLE || getActivity() == null) { result.cancel(); return true; }
+        dialogOpen = true;
+        String host = Uri.parse(frameUrl).getHost();
+        String text = message == null ? "" : message.length() > 1000 ? message.substring(0, 1000) : message;
+        AlertDialog.Builder builder = new AlertDialog.Builder(getActivity()).setTitle(host == null ? "This page says" : host).setMessage(text)
+            .setPositiveButton("OK", (dialog, which) -> result.confirm())
+            .setOnCancelListener(dialog -> result.cancel())
+            .setOnDismissListener(dialog -> dialogOpen = false);
+        if (cancellable) builder.setNegativeButton("Cancel", (dialog, which) -> result.cancel());
+        builder.show(); return true;
+    }
     private SecretKey vaultKey() throws Exception {
         KeyStore vault = KeyStore.getInstance("AndroidKeyStore"); vault.load(null);
         String alias = "bullebrowser.assistant";
@@ -254,6 +292,13 @@ public class MobileAgentPlugin extends Plugin {
                         notifyTabs(); return true;
                     }
                     @Override public void onReceivedError(WebView page, WebResourceRequest request, WebResourceError error) { if (request.isForMainFrame()) { PluginCall waiting = pending.remove(tabId); if (waiting != null) waiting.reject("The website could not load. Inspect the source tab."); } }
+                });
+                view.setWebChromeClient(new android.webkit.WebChromeClient() {
+                    @Override public boolean onJsAlert(WebView page, String url, String message, android.webkit.JsResult result) { return pageDialog(page, tabId, url, message, false, result); }
+                    @Override public boolean onJsConfirm(WebView page, String url, String message, android.webkit.JsResult result) { return pageDialog(page, tabId, url, message, true, result); }
+                    // As on iOS: no text prompts, and leaving a page is never blocked by a dialog.
+                    @Override public boolean onJsPrompt(WebView page, String url, String message, String defaultValue, android.webkit.JsPromptResult result) { result.cancel(); return true; }
+                    @Override public boolean onJsBeforeUnload(WebView page, String url, String message, android.webkit.JsResult result) { result.confirm(); return true; }
                 });
                 tabs.put(id, view); ((ViewGroup) getBridge().getWebView().getParent()).addView(view, bounds); select(id); waitNavigation(id, call); view.loadUrl(address); return;
             }

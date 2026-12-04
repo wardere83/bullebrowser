@@ -60,7 +60,10 @@ export interface NativeMobile {
     visible: boolean;
   }): Promise<void>;
   clearBrowserData(): Promise<void>;
+  /** Android only: the next activity pause is the system file picker, not leaving the app. */
+  beginFilePick(): Promise<void>;
   openExternal(input: { url: string }): Promise<void>;
 }
 export const Mobile = registerPlugin<NativeMobile>('MobileAgent');
 export const isNative = Capacitor.isNativePlatform();
+export const isAndroid = Capacitor.getPlatform() === 'android';

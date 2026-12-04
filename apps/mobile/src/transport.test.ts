@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { nativeModelFetch } from './transport';
 import type { NativeMobile } from './native';
 import { ModelSharingConsent } from './ai-sharing';
+import { createOpenAiCompletion } from '@bullebrowser/agent-core';
 
 describe('native assistant transport', () => {
   it('forwards model body only; never passes JS authorization headers to a page', async () => {
@@ -156,5 +157,30 @@ describe('native assistant transport', () => {
       body: '{}',
     });
     expect(requestModel.mock.lastCall?.[0]).not.toHaveProperty('beta');
+  });
+  it('delivers a streamed OpenAI tool call to the real client (failed when labelled JSON)', async () => {
+    const body = [
+      '{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read_page","arguments":"{}"}}]}}]}',
+      '{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}',
+      '[DONE]',
+    ]
+      .map((line) => `data: ${line}\n\n`)
+      .join('');
+    const send = (headers?: Record<string, string>) =>
+      createOpenAiCompletion(
+        'native-vault-managed',
+        { model: 'test', messages: [] },
+        new AbortController().signal,
+        undefined,
+        nativeModelFetch(
+          { requestModel: async () => ({ status: 200, body, headers }) } as unknown as NativeMobile,
+          () => true,
+        ),
+        () => {},
+      );
+    expect((await send({ 'content-type': 'text/event-stream' })).choices[0].finish_reason).toBe(
+      'tool_calls',
+    );
+    await expect(send()).rejects.toThrow();
   });
 });
