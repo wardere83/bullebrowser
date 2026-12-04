@@ -31,14 +31,10 @@ import { isAdultEligible } from './age-eligibility';
 import { PrivacyFooter } from './PrivacyFooter';
 import { GrantResults } from './GrantResults';
 import { ProviderKeys } from './ProviderKeys';
+import { WelcomeVideo } from './WelcomeVideo';
 import { addGrant, loadGrants, storeGrants } from './grants-store';
 
 const MODEL_KEY = 'bullebrowser.mobile.model';
-const QUICK_SITES = [
-  { label: 'Grants.gov', url: 'https://www.grants.gov/search-grants' },
-  { label: 'Candid', url: 'https://candid.org/' },
-  { label: 'SBA grants', url: 'https://www.sba.gov/funding-programs/grants' },
-];
 function savedModel(): ModelId {
   try {
     return normalizeModelId(localStorage.getItem(MODEL_KEY), DEFAULT_MODEL);
@@ -767,27 +763,13 @@ export function App() {
           )}
           <div
             ref={browserSlot}
-            className={`browser-slot ${tabs.length ? 'has-tabs' : ''}`}
+            className={`browser-slot ${tabs.length ? 'has-tabs' : 'has-welcome-video'}`}
             aria-label="Live browser"
           >
             {tabs.length ? (
               <p>The active tab appears here.</p>
             ) : (
-              <div className="browser-empty">
-                <strong>Your research browser</strong>
-                <p>Pages your assistant opens appear here, live. You can also open one yourself.</p>
-                <div className="quick-sites">
-                  {QUICK_SITES.map(({ label, url }) => (
-                    <button
-                      key={url}
-                      disabled={running || !state.browsing}
-                      onClick={() => void open(url).catch((err: Error) => setError(err.message))}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <WelcomeVideo />
             )}
           </div>
           <section className="chat">

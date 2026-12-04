@@ -429,6 +429,22 @@ footer {
 .browser-slot.has-tabs {
   height: 38dvh;
 }
+.browser-slot.has-welcome-video {
+  position: relative;
+  height: min(56.25vw, 32dvh);
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #101720;
+}
+.welcome-video {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
 .chat,
 .settings {
   flex: 1;
@@ -618,31 +634,6 @@ button.danger {
 .grants-banner span {
   font-size: 13px;
   color: #aeb6c2;
-}
-
-/* Empty browser: a starting point instead of a blank panel. */
-.browser-empty {
-  max-width: 340px;
-}
-.browser-empty strong {
-  color: #1b2430;
-  font-size: 16px;
-}
-.browser-empty p {
-  margin: 6px 0 12px;
-  font-size: 13px;
-}
-.quick-sites {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: center;
-}
-.quick-sites button {
-  color: #1b2430;
-  border-color: #c4ccd6;
-  font-size: 13px;
-  padding: 8px 12px;
 }
 
 /* Grants list and detail. */
