@@ -60,8 +60,10 @@ export interface NativeMobile {
     visible: boolean;
   }): Promise<void>;
   clearBrowserData(): Promise<void>;
-  /** Android only: the next activity pause is the system file picker, not leaving the app. */
-  beginFilePick(): Promise<void>;
+  /** Android: opens the system picker; native keeps the chosen file until takePickedFile. */
+  pickTextFile(): Promise<{ picked: boolean }>;
+  /** Android: the chosen file, once, only while eligible with file access on. */
+  takePickedFile(): Promise<{ name?: string; text?: string }>;
   openExternal(input: { url: string }): Promise<void>;
 }
 export const Mobile = registerPlugin<NativeMobile>('MobileAgent');

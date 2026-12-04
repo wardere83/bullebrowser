@@ -55,12 +55,14 @@ public class MobileAgentPlugin extends Plugin {
     private volatile boolean ageEligible = false;
     private volatile boolean foreground = true;
     private volatile int ageRevision = 0;
-    // The system file picker is a separate activity, so opening it pauses this one. A pause
-    // that starts within a few seconds of the user tapping "Attach" and ends within two
-    // minutes keeps eligibility; any other pause, or a longer one, still resets it.
-    private static final long FILE_PICK_START_MS = 3000, FILE_PICK_MAX_MS = 120000;
-    private volatile long filePickRequested = 0;
-    private long filePickPausedAt = 0;
+    // A file chosen in the system picker. Opening the picker pauses the app, which resets
+    // age eligibility like any other pause; the file waits here (UI thread only) and is
+    // handed to the page once, only after eligibility is confirmed again with file access on.
+    private static final long PICKED_FILE_TTL_MS = 600000;
+    private static final int PICKED_FILE_MAX_BYTES = 100000;
+    private String pickedName = null, pickedText = null;
+    private long pickedAt = 0;
+    private void discardPickedFile() { pickedName = null; pickedText = null; pickedAt = 0; }
     private boolean dialogOpen = false;
     private String ageStatus = "selfDeclarationRequired";
     private CoordinatorLayout.LayoutParams bounds = new CoordinatorLayout.LayoutParams(0, 0);
@@ -85,23 +87,54 @@ public class MobileAgentPlugin extends Plugin {
             ageEligible = adult; ageStatus = adult ? "eligible" : "notEligible"; call.resolve(ageSnapshot());
         });
     }
-    @Override protected void handleOnPause() {
-        foreground = false;
-        long now = SystemClock.elapsedRealtime();
-        if (filePickRequested != 0 && now - filePickRequested <= FILE_PICK_START_MS) { filePickRequested = 0; filePickPausedAt = now; return; }
-        filePickRequested = 0; filePickPausedAt = 0;
-        expireAgeEligibility();
+    @Override protected void handleOnPause() { foreground = false; expireAgeEligibility(); }
+    @Override protected void handleOnResume() { foreground = true; }
+    /** Opens the system picker. Resolves {picked}; the file itself is only given out by takePickedFile. */
+    @PluginMethod public void pickTextFile(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (!ageEligible || !foreground || !allowed("files")) { call.reject("Allow files in Settings and confirm your age first."); return; }
+            discardPickedFile();
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"text/plain", "text/markdown", "text/x-markdown", "text/csv", "text/comma-separated-values"});
+            startActivityForResult(call, intent, "filePicked");
+        });
     }
-    @Override protected void handleOnResume() {
-        boolean picked = filePickPausedAt != 0 && SystemClock.elapsedRealtime() - filePickPausedAt <= FILE_PICK_MAX_MS;
-        boolean wasPicking = filePickPausedAt != 0;
-        filePickPausedAt = 0; foreground = true;
-        if (wasPicking && !picked) expireAgeEligibility();
+    @com.getcapacitor.annotation.ActivityCallback private void filePicked(PluginCall call, androidx.activity.result.ActivityResult result) {
+        if (call == null) return;
+        Uri uri = result.getResultCode() == android.app.Activity.RESULT_OK && result.getData() != null ? result.getData().getData() : null;
+        if (uri == null) { call.resolve(new JSObject().put("picked", false)); getBridge().releaseCall(call); return; }
+        final android.content.ContentResolver resolver = getContext().getContentResolver();
+        network.execute(() -> {
+            String name = null, text = null, problem = null;
+            try {
+                try (android.database.Cursor cursor = resolver.query(uri, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
+                }
+                if (name == null || !name.toLowerCase(java.util.Locale.ROOT).matches(".+\\.(txt|md|csv)")) problem = "Choose a TXT, Markdown or CSV file.";
+                else try (InputStream stream = resolver.openInputStream(uri)) {
+                    if (stream == null) throw new Exception();
+                    ByteArrayOutputStream output = new ByteArrayOutputStream(); byte[] buffer = new byte[8192]; int count;
+                    while ((count = stream.read(buffer)) != -1) { if (output.size() + count > PICKED_FILE_MAX_BYTES) { problem = "Choose a text file of 100 KB or less."; break; } output.write(buffer, 0, count); }
+                    if (problem == null) text = output.toString("UTF-8");
+                }
+            } catch (Exception error) { problem = "The selected file could not be read."; }
+            final String fileName = name, fileText = text, fileProblem = problem;
+            handler.post(() -> {
+                if (fileProblem != null) call.reject(fileProblem);
+                else { pickedName = fileName; pickedText = fileText; pickedAt = SystemClock.elapsedRealtime(); call.resolve(new JSObject().put("picked", true)); }
+                getBridge().releaseCall(call);
+            });
+        });
     }
-    /** Called by the UI just before it opens the system file picker for "Attach a text file". */
-    @PluginMethod public void beginFilePick(PluginCall call) {
-        if (!ageEligible || !foreground || !allowed("files")) { call.reject("Confirm adult eligibility and allow files first."); return; }
-        filePickRequested = SystemClock.elapsedRealtime(); call.resolve();
+    /** The picked file, once, only while eligible and in the foreground with file access on. */
+    @PluginMethod public void takePickedFile(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (pickedText != null && SystemClock.elapsedRealtime() - pickedAt > PICKED_FILE_TTL_MS) discardPickedFile();
+            if (!ageEligible || !foreground || !allowed("files")) { call.reject("Confirm your age and allow files to attach the chosen file."); return; }
+            if (pickedText == null) { call.resolve(new JSObject()); return; }
+            JSObject file = new JSObject().put("name", pickedName).put("text", pickedText);
+            discardPickedFile(); call.resolve(file);
+        });
     }
     private boolean allowed(String capability) { return prefs.getBoolean(capability, false); }
     private void notifyTabs() { notifyListeners("tabsChanged", new JSObject()); }
@@ -150,7 +183,7 @@ public class MobileAgentPlugin extends Plugin {
         String capability = call.getString("capability", ""); Boolean enabled = call.getBoolean("enabled");
         if (!(capability.equals("browsing") || capability.equals("files") || capability.equals("externalApps")) || enabled == null) { call.reject("Invalid access setting."); return; }
         prefs.edit().putBoolean(capability, enabled).apply();
-        getActivity().runOnUiThread(() -> { if (capability.equals("browsing") && !enabled) { visible = false; for (PluginCall waiting : pending.values()) waiting.reject("Browsing was turned off."); pending.clear(); for (WebView view : tabs.values()) { view.stopLoading(); view.setVisibility(View.GONE); } } call.resolve(); });
+        getActivity().runOnUiThread(() -> { if (capability.equals("files") && !enabled) discardPickedFile(); if (capability.equals("browsing") && !enabled) { visible = false; for (PluginCall waiting : pending.values()) waiting.reject("Browsing was turned off."); pending.clear(); for (WebView view : tabs.values()) { view.stopLoading(); view.setVisibility(View.GONE); } } call.resolve(); });
     }
     @PluginMethod public void setConnectors(PluginCall call) {
         JSArray enabled = call.getArray("enabled"), custom = call.getArray("custom");
@@ -371,6 +404,7 @@ public class MobileAgentPlugin extends Plugin {
         }).setOnCancelListener(dialog -> call.reject("Opening cancelled.")).show());
     }
     @Override protected void handleOnDestroy() {
+        discardPickedFile();
         for (HttpURLConnection connection : requests.values()) connection.disconnect(); requests.clear(); network.shutdownNow();
         for (WebView view : tabs.values()) { view.stopLoading(); ((ViewGroup)view.getParent()).removeView(view); view.destroy(); } tabs.clear();
     }
