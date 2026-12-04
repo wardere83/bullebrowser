@@ -21,7 +21,14 @@ import {
   type ProviderId,
   type TabSummary,
 } from '@bullebrowser/agent-core';
-import { Mobile, isNative, isAndroid, isIOS, type MobileState, type AgeEligibility } from './native';
+import {
+  Mobile,
+  isNative,
+  isAndroid,
+  isIOS,
+  type MobileState,
+  type AgeEligibility,
+} from './native';
 import { MobileRuntime } from './runtime';
 import { nativeModelFetch } from './transport';
 import { Connectors } from './Connectors';
@@ -31,14 +38,11 @@ import { isAdultEligible } from './age-eligibility';
 import { PrivacyFooter } from './PrivacyFooter';
 import { GrantResults } from './GrantResults';
 import { ProviderKeys } from './ProviderKeys';
+import { WelcomeVideo } from './WelcomeVideo';
+import { friendlyTaskError } from './provider-errors';
 import { addGrant, loadGrants, storeGrants } from './grants-store';
 
 const MODEL_KEY = 'bullebrowser.mobile.model';
-const QUICK_SITES = [
-  { label: 'Grants.gov', url: 'https://www.grants.gov/search-grants' },
-  { label: 'Candid', url: 'https://candid.org/' },
-  { label: 'SBA grants', url: 'https://www.sba.gov/funding-programs/grants' },
-];
 function savedModel(): ModelId {
   try {
     return normalizeModelId(localStorage.getItem(MODEL_KEY), DEFAULT_MODEL);
@@ -94,9 +98,35 @@ function nativeRect(element: HTMLElement) {
   const rect = element.getBoundingClientRect();
   const viewport = window.visualViewport;
   const scale = viewport?.scale ?? 1;
+  const left = viewport?.offsetLeft ?? 0;
+  const top = viewport?.offsetTop ?? 0;
+  if (isIOS) {
+    const assistant = element.nextElementSibling?.getBoundingClientRect();
+    // The native browser sits above the web UI. Keep its frame out of the
+    // assistant on stacked layouts, including while the keyboard resizes the page.
+    const stacked =
+      assistant &&
+      assistant.top > rect.top &&
+      assistant.left < rect.right &&
+      assistant.right > rect.left;
+    const x = Math.max(rect.left, left);
+    const y = Math.max(rect.top, top);
+    const right = Math.min(rect.right, left + (viewport?.width ?? window.innerWidth));
+    const bottom = Math.min(
+      rect.bottom,
+      top + (viewport?.height ?? window.innerHeight),
+      stacked ? assistant.top : rect.bottom,
+    );
+    return {
+      x: (x - left) * scale,
+      y: (y - top) * scale,
+      width: Math.max(0, right - x) * scale,
+      height: Math.max(0, bottom - y) * scale,
+    };
+  }
   return {
-    x: (rect.x - (viewport?.offsetLeft ?? 0)) * scale,
-    y: (rect.y - (viewport?.offsetTop ?? 0)) * scale,
+    x: (rect.x - left) * scale,
+    y: (rect.y - top) * scale,
     width: rect.width * scale,
     height: rect.height * scale,
   };
@@ -216,7 +246,16 @@ export function App() {
   useEffect(() => {
     if (!isNative) return;
     const element = browserSlot.current;
+    const shell = element?.closest<HTMLElement>('.mobile-shell');
     const layout = () => {
+      const viewport = window.visualViewport;
+      if (isIOS && shell && viewport && viewport.scale === 1) {
+        shell.style.setProperty('--visible-height', `${viewport.height}px`);
+        shell.toggleAttribute(
+          'data-short-keyboard',
+          viewport.height < 460 && viewport.height < window.innerHeight * 0.8,
+        );
+      }
       const rect = element ? nativeRect(element) : undefined;
       void Mobile.viewport({
         x: rect?.x ?? 0,
@@ -240,6 +279,8 @@ export function App() {
       window.removeEventListener('scroll', layout, true);
       window.visualViewport?.removeEventListener('resize', layout);
       window.visualViewport?.removeEventListener('scroll', layout);
+      shell?.style.removeProperty('--visible-height');
+      shell?.removeAttribute('data-short-keyboard');
     };
     // `hasState`: the browser slot only exists once the workspace has loaded.
   }, [page, approval, tabs.length, ageEligibility, hasState]);
@@ -509,7 +550,7 @@ export function App() {
         setMessages((previous) => [...previous, { role: 'assistant', content: lastText }]);
       if (abort.signal.aborted) setStatus('Stopped.');
       else {
-        setError((err as Error).message);
+        setError(friendlyTaskError((err as Error).message, provider));
         setStatus('Task needs attention.');
       }
     } finally {
@@ -767,116 +808,117 @@ export function App() {
           )}
           <div
             ref={browserSlot}
-            className={`browser-slot ${tabs.length ? 'has-tabs' : ''}`}
+            className={`browser-slot ${tabs.length ? 'has-tabs' : 'has-welcome-video'}`}
             aria-label="Live browser"
           >
             {tabs.length ? (
               <p>The active tab appears here.</p>
             ) : (
-              <div className="browser-empty">
-                <strong>Your research browser</strong>
-                <p>Pages your assistant opens appear here, live. You can also open one yourself.</p>
-                <div className="quick-sites">
-                  {QUICK_SITES.map(({ label, url }) => (
-                    <button
-                      key={url}
-                      disabled={running || !state.browsing}
-                      onClick={() => void open(url).catch((err: Error) => setError(err.message))}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <WelcomeVideo />
             )}
           </div>
           <section className="chat">
-            <h1>Your Assistant</h1>
-            <p className={`activity ${running ? 'live' : ''}`} role="status" aria-live="polite">
-              {running && <span className="pulse" aria-hidden="true" />}
-              {status}
-            </p>
-            {running && activity.length > 0 && (
-              <ol className="timeline" aria-label="Task progress">
-                {activity.map((entry, index) => (
-                  <li key={index} className={index === activity.length - 1 ? 'current' : ''}>
-                    {entry}
-                  </li>
-                ))}
-              </ol>
-            )}
-            {freshGrants.size > 0 && (
-              <button className="grants-banner" onClick={() => setPage('grants')}>
-                <strong>
-                  {freshGrants.size} grant{freshGrants.size === 1 ? '' : 's'} saved
-                </strong>
-                <span>View funder, website, eligibility, amount and deadline ›</span>
-              </button>
-            )}
-            <div className="messages">
-              {messages.map((message, index) => (
-                <article key={index} className={message.role}>
-                  <small>{message.role === 'user' ? 'You' : 'BulleBrowser'}</small>
-                  <p>
-                    {message.role === 'assistant'
-                      ? sanitizeAssistantText(message.content)
-                      : message.content}
-                  </p>
-                </article>
-              ))}
-            </div>
-            {!messages.length && !question && (
-              <div className="shortcuts">
-                {BROWSER_TASKS.map((task) => (
-                  <button key={task.id} onClick={() => setQuestion(task)}>
-                    {task.label}
-                  </button>
+            <div className="chat-content">
+              <h1>Your Assistant</h1>
+              <p className={`activity ${running ? 'live' : ''}`} role="status" aria-live="polite">
+                {running && <span className="pulse" aria-hidden="true" />}
+                {status}
+              </p>
+              {running && activity.length > 0 && (
+                <ol className="timeline" aria-label="Task progress">
+                  {activity.map((entry, index) => (
+                    <li key={index} className={index === activity.length - 1 ? 'current' : ''}>
+                      {entry}
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {freshGrants.size > 0 && (
+                <button className="grants-banner" onClick={() => setPage('grants')}>
+                  <strong>
+                    {freshGrants.size} grant{freshGrants.size === 1 ? '' : 's'} saved
+                  </strong>
+                  <span>View funder, website, eligibility, amount and deadline ›</span>
+                </button>
+              )}
+              <div className="messages">
+                {messages.map((message, index) => (
+                  <article key={index} className={message.role}>
+                    <small>{message.role === 'user' ? 'You' : 'BulleBrowser'}</small>
+                    <p>
+                      {message.role === 'assistant'
+                        ? sanitizeAssistantText(message.content)
+                        : message.content}
+                    </p>
+                  </article>
                 ))}
               </div>
-            )}
-            {question && <p>{question.question}</p>}
-            {state.files && (
-              <label className="attach">
-                <span aria-hidden="true">＋</span> Attach a text file
-                <small>TXT, Markdown or CSV, up to 100 KB</small>
-                <input
-                  className="file-input"
-                  type="file"
-                  accept=".txt,.md,.csv,text/plain,text/markdown,text/csv"
+              {!messages.length && !question && (
+                <div className="shortcuts">
+                  {BROWSER_TASKS.map((task) => (
+                    <button key={task.id} onClick={() => setQuestion(task)}>
+                      {task.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {question && <p>{question.question}</p>}
+              {state.files && (
+                <label className="attach">
+                  <span aria-hidden="true">＋</span> Attach a text file
+                  <small>TXT, Markdown or CSV, up to 100 KB</small>
+                  <input
+                    className="file-input"
+                    type="file"
+                    accept=".txt,.md,.csv,text/plain,text/markdown,text/csv"
+                    disabled={running}
+                    onClick={(event) => {
+                      if (!isAndroid) return;
+                      // Android picks natively; the file is handed over when the app returns.
+                      event.preventDefault();
+                      void Mobile.pickTextFile()
+                        .then((result) => (result.picked ? claimPickedFile() : undefined))
+                        .catch((err: Error) => setError(err.message));
+                    }}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (!file) return;
+                      if (file.size > 100_000) {
+                        setError('Choose a text file of 100 KB or less.');
+                        return;
+                      }
+                      if (!/\.(txt|md|csv)$/i.test(file.name)) {
+                        setError('Choose a TXT, Markdown or CSV file.');
+                        return;
+                      }
+                      void file
+                        .text()
+                        .then((text) => setFiles([{ name: file.name, text }]))
+                        .catch(() => setError('The selected file could not be read.'));
+                      event.target.value = '';
+                    }}
+                  />
+                </label>
+              )}
+              {files.map((file) => (
+                <button key={file.name} onClick={() => setFiles([])}>
+                  Remove {file.name}
+                </button>
+              ))}
+              {state.externalApps && tabs.find((tab) => tab.active) && (
+                <button
+                  className="external"
                   disabled={running}
-                  onClick={(event) => {
-                    if (!isAndroid) return;
-                    // Android picks natively; the file is handed over when the app returns.
-                    event.preventDefault();
-                    void Mobile.pickTextFile()
-                      .then((result) => (result.picked ? claimPickedFile() : undefined))
-                      .catch((err: Error) => setError(err.message));
-                  }}
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    if (!file) return;
-                    if (file.size > 100_000) {
-                      setError('Choose a text file of 100 KB or less.');
-                      return;
-                    }
-                    if (!/\.(txt|md|csv)$/i.test(file.name)) {
-                      setError('Choose a TXT, Markdown or CSV file.');
-                      return;
-                    }
-                    void file
-                      .text()
-                      .then((text) => setFiles([{ name: file.name, text }]))
-                      .catch(() => setError('The selected file could not be read.'));
-                    event.target.value = '';
-                  }}
-                />
-              </label>
-            )}
-            {files.map((file) => (
-              <button key={file.name} onClick={() => setFiles([])}>
-                Remove {file.name}
-              </button>
-            ))}
+                  onClick={() =>
+                    void Mobile.openExternal({ url: tabs.find((tab) => tab.active)!.url }).catch(
+                      (err: Error) => setError(err.message),
+                    )
+                  }
+                >
+                  Open current page in another app
+                </button>
+              )}
+            </div>
             <form
               className="composer"
               onSubmit={(event) => void run(event).catch((err: Error) => setError(err.message))}
@@ -902,25 +944,23 @@ export function App() {
                 </button>
               )}
             </form>
-            {state.externalApps && tabs.find((tab) => tab.active) && (
-              <button
-                className="external"
-                disabled={running}
-                onClick={() =>
-                  void Mobile.openExternal({ url: tabs.find((tab) => tab.active)!.url }).catch(
-                    (err: Error) => setError(err.message),
-                  )
-                }
-              >
-                Open current page in another app
-              </button>
-            )}
           </section>
         </>
       )}
       {error && (
         <p className="error" role="alert">
           {error}
+          {error.includes('AI provider keys') && page !== 'settings' && (
+            <button
+              className="error-action"
+              onClick={() => {
+                setError('');
+                setPage('settings');
+              }}
+            >
+              Open Settings
+            </button>
+          )}
           <button aria-label="Dismiss error" onClick={() => setError('')}>
             ×
           </button>

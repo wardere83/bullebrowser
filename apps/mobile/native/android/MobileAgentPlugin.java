@@ -252,7 +252,7 @@ public class MobileAgentPlugin extends Plugin {
         } catch (Exception error) { call.reject("Invalid connector catalog."); }
     }
     @PluginMethod public void setKey(PluginCall call) {
-        String provider = call.getString("provider", ""), value = call.getString("key", "");
+        String provider = call.getString("provider", ""), value = call.getString("key", "").trim();
         if (!(provider.equals("anthropic") || provider.equals("openai")) || value.length() > 512) { call.reject("Invalid assistant credential."); return; }
         try {
             if (value.isEmpty()) prefs.edit().remove("key-" + provider).apply();

@@ -161,7 +161,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         prefs.set(enabled, forKey: prefix + "connectors"); prefs.set(custom, forKey: prefix + "custom"); call.resolve()
     }
     @objc func setKey(_ call: CAPPluginCall) {
-        guard let provider = call.getString("provider"), ["anthropic", "openai"].contains(provider), let value = call.getString("key"), value.count <= 512 else { call.reject("Invalid assistant credential."); return }
+        guard let provider = call.getString("provider"), ["anthropic", "openai"].contains(provider), let value = call.getString("key")?.trimmingCharacters(in: .whitespacesAndNewlines), value.count <= 512 else { call.reject("Invalid assistant credential."); return }
         let query = credentials(provider)
         // A key change stops AI requests in flight; the one-time age check is not repeated.
         if value.isEmpty { SecItemDelete(query as CFDictionary); DispatchQueue.main.async { self.cancelModelRequests(); call.resolve() }; return }
@@ -266,6 +266,8 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
                     guard self.ageEligible, self.ageRevision == authorization.revision, self.inForeground, self.allowed("browsing"), self.tabs.count < 12 else { call.reject("Browsing access changed. Try again."); return }
                     let newId = UUID().uuidString
                     let config = WKWebViewConfiguration(); config.websiteDataStore = .default()
+                    let isPhone = UIDevice.current.userInterfaceIdiom == .phone
+                    if isPhone { config.defaultWebpagePreferences.preferredContentMode = .mobile }
                     // The rule list only adds sub-resource blocking. Every page and frame load
                     // is still checked in decidePolicyFor, so a compile failure must not stop
                     // the browser from working.
@@ -273,6 +275,11 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
                     // No Capacitor bridge or native handlers on untrusted pages.
                     let view = WKWebView(frame: self.frame, configuration: config)
                     view.navigationDelegate = self; view.uiDelegate = self; view.isOpaque = true; view.backgroundColor = .white
+                    view.clipsToBounds = true
+                    if isPhone {
+                        view.scrollView.contentInsetAdjustmentBehavior = .never
+                        view.pageZoom = 0.94
+                    }
                     self.tabs[newId] = view; self.order.append(newId); self.bridge?.viewController?.view.addSubview(view)
                     self.select(newId); self.load(view, id: newId, url: url, call: call); self.notifyTabs()
                 }

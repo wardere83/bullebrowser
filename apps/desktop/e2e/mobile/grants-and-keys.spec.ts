@@ -145,7 +145,7 @@ test('saved grants open with every detail, both provider keys are managed, and t
   await expect(page.getByRole('heading', { name: 'AI provider keys' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Anthropic key' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'OpenAI key' })).toBeVisible();
-  await page.getByLabel('OpenAI API key').fill('sk-test-placeholder');
+  await page.getByLabel('OpenAI API key').fill('sk-proj-test-placeholder-not-a-real-key');
   await page
     .locator('.provider-key')
     .filter({ hasText: 'OpenAI key' })
@@ -156,7 +156,7 @@ test('saved grants open with every detail, both provider keys are managed, and t
   );
   await expect(page.getByRole('combobox', { name: /^Assistant/ })).toHaveValue('gpt-4o');
   expect((await calls()).filter((call) => call.method === 'setKey')).toEqual([
-    { method: 'setKey', input: { provider: 'openai', key: 'sk-test-placeholder' } },
+    { method: 'setKey', input: { provider: 'openai', key: 'sk-proj-test-placeholder-not-a-real-key' } },
   ]);
   expect((await calls()).some((call) => call.method === 'invalidateAgeEligibility')).toBe(false);
   await expect(page.getByText('For adults 18 and older')).toHaveCount(0);
