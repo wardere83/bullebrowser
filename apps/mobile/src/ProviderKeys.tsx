@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ASSISTANTS, type ProviderId } from '@bullebrowser/agent-core';
 import { AI_PROVIDERS } from './ai-sharing';
+import { checkProviderKey } from './provider-errors';
 
 const KEY_PAGES: Record<ProviderId, { url: string; hint: string }> = {
   anthropic: { url: 'https://console.anthropic.com/settings/keys', hint: 'Starts with sk-ant-' },
@@ -25,7 +26,16 @@ function ProviderKey({
   const assistants = ASSISTANTS.filter((entry) => entry.provider === provider)
     .map((entry) => entry.label)
     .join(', ');
-  async function apply(next: string) {
+  async function apply(input: string) {
+    let next = '';
+    if (input) {
+      const checked = checkProviderKey(provider, input);
+      if (checked.problem !== undefined) {
+        setNote(checked.problem);
+        return;
+      }
+      next = checked.key;
+    }
     setBusy(true);
     setNote('');
     try {
@@ -70,7 +80,7 @@ function ProviderKey({
         <button
           className="primary"
           disabled={!value.trim() || disabled || busy}
-          onClick={() => void apply(value.trim())}
+          onClick={() => void apply(value)}
         >
           {saved ? 'Replace key' : 'Save key'}
         </button>
