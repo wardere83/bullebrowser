@@ -20,7 +20,7 @@ concurrency:
 jobs:
   unsigned-release-archive:
     name: Compile unsigned iPhone and iPad Release archive
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
