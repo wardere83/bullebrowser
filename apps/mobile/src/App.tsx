@@ -21,7 +21,14 @@ import {
   type ProviderId,
   type TabSummary,
 } from '@bullebrowser/agent-core';
-import { Mobile, isNative, isAndroid, isIOS, type MobileState, type AgeEligibility } from './native';
+import {
+  Mobile,
+  isNative,
+  isAndroid,
+  isIOS,
+  type MobileState,
+  type AgeEligibility,
+} from './native';
 import { MobileRuntime } from './runtime';
 import { nativeModelFetch } from './transport';
 import { Connectors } from './Connectors';
@@ -31,6 +38,7 @@ import { isAdultEligible } from './age-eligibility';
 import { PrivacyFooter } from './PrivacyFooter';
 import { GrantResults } from './GrantResults';
 import { ProviderKeys } from './ProviderKeys';
+import { friendlyTaskError } from './provider-errors';
 import { addGrant, loadGrants, storeGrants } from './grants-store';
 
 const MODEL_KEY = 'bullebrowser.mobile.model';
@@ -509,7 +517,7 @@ export function App() {
         setMessages((previous) => [...previous, { role: 'assistant', content: lastText }]);
       if (abort.signal.aborted) setStatus('Stopped.');
       else {
-        setError((err as Error).message);
+        setError(friendlyTaskError((err as Error).message, provider));
         setStatus('Task needs attention.');
       }
     } finally {
@@ -921,6 +929,17 @@ export function App() {
       {error && (
         <p className="error" role="alert">
           {error}
+          {error.includes('AI provider keys') && page !== 'settings' && (
+            <button
+              className="error-action"
+              onClick={() => {
+                setError('');
+                setPage('settings');
+              }}
+            >
+              Open Settings
+            </button>
+          )}
           <button aria-label="Dismiss error" onClick={() => setError('')}>
             ×
           </button>

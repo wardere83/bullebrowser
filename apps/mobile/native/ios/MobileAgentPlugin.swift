@@ -161,7 +161,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         prefs.set(enabled, forKey: prefix + "connectors"); prefs.set(custom, forKey: prefix + "custom"); call.resolve()
     }
     @objc func setKey(_ call: CAPPluginCall) {
-        guard let provider = call.getString("provider"), ["anthropic", "openai"].contains(provider), let value = call.getString("key"), value.count <= 512 else { call.reject("Invalid assistant credential."); return }
+        guard let provider = call.getString("provider"), ["anthropic", "openai"].contains(provider), let value = call.getString("key")?.trimmingCharacters(in: .whitespacesAndNewlines), value.count <= 512 else { call.reject("Invalid assistant credential."); return }
         let query = credentials(provider)
         // A key change stops AI requests in flight; the one-time age check is not repeated.
         if value.isEmpty { SecItemDelete(query as CFDictionary); DispatchQueue.main.async { self.cancelModelRequests(); call.resolve() }; return }

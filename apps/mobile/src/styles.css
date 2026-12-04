@@ -798,3 +798,7 @@ label.attach:focus-within {
   min-height: 0;
   cursor: pointer;
 }
+.error .error-action {
+  margin: 8px 8px 0 0;
+  border-color: #ffb4bd;
+}
