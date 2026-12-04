@@ -41,6 +41,8 @@ public class MobileAgentInstrumentedTest {
     }
     @Test public void nativeAccessBrowserIsolationAndCredentialLifecycle() throws Exception {
         assertEquals("com.bullebrowser.mobile", InstrumentationRegistry.getInstrumentation().getTargetContext().getPackageName());
+        // Start from a fresh install: no saved age result or access choices.
+        InstrumentationRegistry.getInstrumentation().getTargetContext().getSharedPreferences("bullebrowser-mobile",0).edit().clear().commit();
         try (ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)) {
             AtomicReference<WebView> holder=new AtomicReference<>(); scenario.onActivity(activity->holder.set(activity.getBridge().getWebView()));
             WebView view=holder.get(); long deadline=System.currentTimeMillis()+30000;
@@ -61,8 +63,10 @@ public class MobileAgentInstrumentedTest {
             assertEquals("Example Domain",page.getString("title")); assertFalse(page.getBoolean("hasBridge"));
             success(view,api+".setKey({provider:'anthropic',key:'qa-placeholder-not-a-real-provider-key'})");
             assertTrue(success(view,api+".getState()").getBoolean("hasKeyAnthropic"));
-            assertEquals("selfDeclarationRequired",success(view,api+".getAgeEligibility()").getString("status"));
-            assertTrue(invoke(view,api+".browser({action:'list'})").has("error"));
+            // Saving a key no longer repeats the one-time age check, and the result survives.
+            assertEquals("eligible",success(view,api+".getAgeEligibility()").getString("status"));
+            assertTrue(InstrumentationRegistry.getInstrumentation().getTargetContext().getSharedPreferences("bullebrowser-mobile",0).getBoolean("ageVerified",false));
+            assertFalse(invoke(view,api+".browser({action:'list'})").has("error"));
             success(view,api+".setKey({provider:'anthropic',key:''})");
             assertFalse(success(view,api+".getState()").getBoolean("hasKeyAnthropic"));
             success(view,api+".setAccess({capability:'browsing',enabled:false})");

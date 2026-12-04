@@ -1,23 +1,51 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ModelSharingConsent } from './ai-sharing';
+import { ModelSharingConsent, type ConsentStorage } from './ai-sharing';
+
+function memory(): ConsentStorage & { data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return {
+    data,
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => void data.set(key, value),
+    removeItem: (key) => void data.delete(key),
+  };
+}
 
 describe('AI sharing consent', () => {
-  it('asks once per provider session and never carries permission to another provider or back', async () => {
+  it('asks once per provider and never carries permission to the other provider', async () => {
     const consent = new ModelSharingConsent('anthropic');
     const ask = vi.fn(async () => true);
     expect(await consent.request('anthropic', ask)).toBe(true);
-    consent.selectProvider('anthropic');
     expect(await consent.request('anthropic', ask)).toBe(true);
     expect(ask).toHaveBeenCalledTimes(1);
     consent.selectProvider('openai');
     expect(consent.allows('anthropic')).toBe(false);
     expect(consent.allows('openai')).toBe(false);
+    expect(await consent.request('anthropic', ask)).toBe(false);
     expect(await consent.request('openai', ask)).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(2);
     consent.selectProvider('anthropic');
-    expect(consent.allows('anthropic')).toBe(false);
-    expect(await consent.request('anthropic', ask)).toBe(true);
-    expect(ask).toHaveBeenCalledTimes(3);
-    expect(new ModelSharingConsent('anthropic').allows('anthropic')).toBe(false);
+    expect(consent.allows('anthropic')).toBe(true);
+    expect(consent.allows('openai')).toBe(false);
+  });
+
+  it('remembers each answer on this device until it is revoked', async () => {
+    const storage = memory();
+    const first = new ModelSharingConsent('anthropic', storage);
+    await first.request('anthropic', async () => true);
+    const relaunched = new ModelSharingConsent('anthropic', storage);
+    expect(relaunched.allows('anthropic')).toBe(true);
+    relaunched.revoke();
+    expect(new ModelSharingConsent('anthropic', storage).allows('anthropic')).toBe(false);
+    expect(storage.data.size).toBe(0);
+  });
+
+  it('ignores damaged or unknown saved values', () => {
+    const storage = memory();
+    storage.setItem('bullebrowser.mobile.aiSharing.v1', '["someone-else", 7]');
+    expect(new ModelSharingConsent('anthropic', storage).allows('anthropic')).toBe(false);
+    storage.setItem('bullebrowser.mobile.aiSharing.v1', '{not json');
+    expect(new ModelSharingConsent('openai', storage).allows('openai')).toBe(false);
   });
 
   it.each(['revoke', 'change provider'] as const)(
@@ -41,10 +69,10 @@ describe('AI sharing consent', () => {
     },
   );
 
-  it('requires a fresh affirmative answer after the saved key changes', async () => {
+  it('requires a fresh affirmative answer after that provider’s key changes', async () => {
     const consent = new ModelSharingConsent('openai');
     await consent.request('openai', async () => true);
-    consent.revoke();
+    consent.revoke('openai');
     expect(await consent.request('openai', async () => false)).toBe(false);
     expect(consent.allows('openai')).toBe(false);
     expect(await consent.request('openai', async () => true)).toBe(true);

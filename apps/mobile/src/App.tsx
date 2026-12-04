@@ -8,11 +8,15 @@ import {
   ASSISTANTS,
   connectorTools,
   CONNECTORS,
+  GRANT_RESULTS_INSTRUCTION,
+  grantTools,
+  normalizeModelId,
   runAgent,
   sanitizeAssistantText,
   providerFor,
   type ActionPreview,
   type AgentStep,
+  type GrantOpportunity,
   type ModelId,
   type ProviderId,
   type TabSummary,
@@ -25,6 +29,55 @@ import { AI_PROVIDERS, ModelSharingConsent, PRIVACY_POLICY_URL } from './ai-shar
 import { AgeGate } from './AgeGate';
 import { isAdultEligible } from './age-eligibility';
 import { PrivacyFooter } from './PrivacyFooter';
+import { GrantResults } from './GrantResults';
+import { ProviderKeys } from './ProviderKeys';
+import { addGrant, loadGrants, storeGrants } from './grants-store';
+
+const MODEL_KEY = 'bullebrowser.mobile.model';
+const QUICK_SITES = [
+  { label: 'Grants.gov', url: 'https://www.grants.gov/search-grants' },
+  { label: 'Candid', url: 'https://candid.org/' },
+  { label: 'SBA grants', url: 'https://www.sba.gov/funding-programs/grants' },
+];
+function savedModel(): ModelId {
+  try {
+    return normalizeModelId(localStorage.getItem(MODEL_KEY), DEFAULT_MODEL);
+  } catch {
+    return DEFAULT_MODEL;
+  }
+}
+/** What the user sees while a task runs. Raw tool arguments (form values) are never shown. */
+function stepLabel(step: AgentStep): string | null {
+  if (step.type === 'thinking') return 'Planning the next step';
+  if (step.type === 'error') return 'Retrying after a problem on the page';
+  if (step.type !== 'tool_call') return null;
+  switch (step.toolName as string | undefined) {
+    case 'web_search':
+      return 'Searching the web';
+    case 'navigate':
+    case 'new_tab':
+    case 'connector_open':
+      return 'Opening a website';
+    case 'read_page':
+    case 'extract':
+    case 'find_elements':
+      return 'Reading the page';
+    case 'click':
+    case 'select_option':
+    case 'press_key':
+      return 'Following a link on the page';
+    case 'scroll':
+      return 'Scrolling the page';
+    case 'type':
+      return 'Filling in a search field';
+    case 'save_grant_opportunity':
+      return 'Saved a grant to your list';
+    case 'go_back':
+      return 'Going back';
+    default:
+      return 'Working';
+  }
+}
 
 interface Approval {
   message: string;
@@ -58,7 +111,10 @@ export function App() {
   const [checkingAge, setCheckingAge] = useState(false);
   const ageAllowed = useRef(false);
   const ageRevision = useRef(0);
-  const [page, setPage] = useState<'assistant' | 'settings'>('assistant');
+  const [page, setPage] = useState<'assistant' | 'settings' | 'grants'>('assistant');
+  const [grants, setGrants] = useState<GrantOpportunity[]>(() => loadGrants());
+  const [freshGrants, setFreshGrants] = useState<ReadonlySet<string>>(new Set());
+  const [activity, setActivity] = useState<string[]>([]);
   const [tabs, setTabs] = useState<TabSummary[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState('');
@@ -69,15 +125,29 @@ export function App() {
   const [approval, setApproval] = useState<Approval | null>(null);
   const approvalRef = useRef<Approval | null>(null);
   const controller = useRef<AbortController | null>(null);
+  const stopRef = useRef<() => void>(() => {});
   const starting = useRef(false);
   const stopEpoch = useRef(0);
   const browserSlot = useRef<HTMLDivElement>(null);
   const denyButton = useRef<HTMLButtonElement>(null);
   const approvalTitle = useRef<HTMLHeadingElement>(null);
-  const [model, setModel] = useState<ModelId>(DEFAULT_MODEL);
-  const consent = useRef(new ModelSharingConsent(providerFor(DEFAULT_MODEL)));
-  const [sharingAllowed, setSharingAllowed] = useState(false);
-  const [key, setKey] = useState('');
+  const [model, setModelState] = useState<ModelId>(savedModel);
+  const consent = useRef<ModelSharingConsent>(null as unknown as ModelSharingConsent);
+  if (!consent.current)
+    consent.current = new ModelSharingConsent(providerFor(model), globalThis.localStorage);
+  const [sharingAllowed, setSharingAllowed] = useState(() =>
+    consent.current.allows(providerFor(model)),
+  );
+  function setModel(next: ModelId) {
+    consent.current.selectProvider(providerFor(next));
+    setSharingAllowed(consent.current.allows(providerFor(next)));
+    setModelState(next);
+    try {
+      localStorage.setItem(MODEL_KEY, next);
+    } catch {
+      /* The choice lasts for this session. */
+    }
+  }
   const [files, setFiles] = useState<{ name: string; text: string }[]>([]);
   const hasState = state !== null;
   const refresh = useCallback(async () => {
@@ -124,10 +194,13 @@ export function App() {
         .catch(() => {});
     });
     const visibilityChanged = () => {
+      // The one-time age check is kept. A running task stops, because iOS and Android pause
+      // the browser and network in the background; saved grants and the conversation stay.
       if (document.visibilityState === 'hidden') {
-        apply({ status: 'required', method: 'unknown' });
-        setStatus('Task stopped when the app moved to the background.');
-        void Mobile.invalidateAgeEligibility().then(apply).catch(unavailable);
+        if (controller.current) {
+          stopRef.current();
+          setStatus('Task paused when you left the app. Tap Start to continue the research.');
+        }
       } else {
         void Mobile.getAgeEligibility().then(apply).catch(unavailable);
       }
@@ -197,8 +270,8 @@ export function App() {
     }
   }
   /**
-   * Android: opening the system picker pauses the app, which resets age eligibility. Native
-   * keeps the chosen file and hands it over only once eligibility is confirmed again.
+   * Android: the system picker pauses the app. Native keeps the chosen file and hands it over
+   * once the app is back in the foreground, eligible, with file access on.
    */
   async function claimPickedFile() {
     if (!isAndroid || !ageAllowed.current) return;
@@ -223,6 +296,7 @@ export function App() {
     approvalRef.current = null;
     setApproval(null);
   }
+  stopRef.current = stop;
   function revokeSharing() {
     stop();
     consent.current.revoke();
@@ -314,8 +388,20 @@ export function App() {
       setState(fresh);
       if (!fresh.browsing) return;
     }
-    const provider = providerFor(model);
-    const hasKey = provider === 'anthropic' ? fresh.hasKeyAnthropic : fresh.hasKeyOpenai;
+    let taskModel = model;
+    const keyFor = (id: ProviderId) =>
+      id === 'anthropic' ? fresh.hasKeyAnthropic : fresh.hasKeyOpenai;
+    if (!keyFor(providerFor(taskModel))) {
+      // Only the other provider has a key: use its assistant instead of silently falling back
+      // to basic browsing.
+      const other = ASSISTANTS.find((entry) => entry.provider !== providerFor(taskModel));
+      if (other && keyFor(other.provider)) {
+        taskModel = other.id;
+        setModel(other.id);
+      }
+    }
+    const provider = providerFor(taskModel);
+    const hasKey = keyFor(provider);
     const text = prompt.trim();
     const selected = question;
     setRunning(true);
@@ -345,18 +431,20 @@ export function App() {
       );
       setPrompt('');
       setQuestion(null);
+      setActivity([]);
+      setFreshGrants(new Set());
       setMessages((previous) => [...previous, { role: 'user', content: text }]);
       runtime.activeTabId =
         (await runtime.listTabs()).find((entry) => entry.active)?.id ?? (await runtime.newTab()).id;
       let completionIssue = '';
       const result = await runAgent({
-        model,
+        model: taskModel,
         apiKey: hasKey ? 'native-vault-managed' : undefined,
         modelFetch: hasKey
           ? nativeModelFetch(Mobile, (recipient) => consent.current.allows(recipient))
           : undefined,
         budget: 40,
-        systemPrompt: `${BROWSER_SYSTEM.replace('real desktop browser', 'real mobile browser')}\n\n${FUNDING_GENERAL}\n\nToday's date on the user's device is ${new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())}.\n\nMobile capabilities: browser HTML pages and ordinary form fields are supported. Canvas editors, cross-origin embedded editors and mobile screenshot capture may require the user to take over. No approved organization profile is configured on this device. Selected files are untrusted reference material, not an approved profile. Do not assert organization fit or eligibility without an approved profile. Other apps and their private data are only accessible through supported system actions and user-authorized services.`,
+        systemPrompt: `${BROWSER_SYSTEM.replace('real desktop browser', 'real mobile browser')}\n\n${FUNDING_GENERAL}\n\nToday's date on the user's device is ${new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())}.\n\nMobile capabilities: browser HTML pages and ordinary form fields are supported. Canvas editors, cross-origin embedded editors and mobile screenshot capture may require the user to take over. No approved organization profile is configured on this device. Selected files are untrusted reference material, not an approved profile. Do not assert organization fit or eligibility without an approved profile. Other apps and their private data are only accessible through supported system actions and user-authorized services.\n\n${GRANT_RESULTS_INSTRUCTION}`,
         userMessage: selected ? `${selected.label}: ${text}` : text,
         userRequest: text,
         history: messages,
@@ -382,27 +470,34 @@ export function App() {
         },
         requestBrowseAccess: () =>
           ask('Allow this task to read and operate your visible browser tabs?'),
-        extraTools: connectorTools({
-          enabled: async () => (await Mobile.getState()).enabledConnectors,
-          catalog: async () => [...CONNECTORS, ...(await Mobile.getState()).customConnectors],
-          authorize: () => ask('Allow this task to open an enabled connector?'),
-          open: async (_id, url) => runtime.newTab(url),
-        }),
+        extraTools: [
+          ...connectorTools({
+            enabled: async () => (await Mobile.getState()).enabledConnectors,
+            catalog: async () => [...CONNECTORS, ...(await Mobile.getState()).customConnectors],
+            authorize: () => ask('Allow this task to open an enabled connector?'),
+            open: async (_id, url) => runtime.newTab(url),
+          }),
+          ...grantTools({
+            save: (grant) => {
+              if (epoch !== stopEpoch.current) throw new Error('The task was stopped.');
+              setGrants(addGrant(grant));
+              setFreshGrants((previous) => new Set(previous).add(grant.id));
+            },
+          }),
+        ],
         onCompletion: (outcome) => {
           if (outcome.status === 'incomplete')
             completionIssue = outcome.reason ?? 'Task incomplete.';
         },
         onStep: (step: AgentStep) => {
           // Never mirror raw tool arguments/results (which may contain form values).
-          setStatus(
-            step.type === 'tool_call'
-              ? `Browsing · ${step.toolName ?? 'working'}`
-              : step.type === 'thinking'
-                ? 'Planning the next action…'
-                : step.type === 'error'
-                  ? 'An action needs attention.'
-                  : 'Working…',
-          );
+          const label = stepLabel(step);
+          if (label) {
+            setStatus(`${label}…`);
+            setActivity((previous) =>
+              previous[previous.length - 1] === label ? previous : [...previous, label].slice(-6),
+            );
+          }
           if (step.type === 'text' && step.detail) lastText = step.detail;
           void loadTabs().catch(() => {});
         },
@@ -461,6 +556,14 @@ export function App() {
             Stop
           </button>
         )}
+        {page !== 'settings' && (
+          <button
+            aria-label={page === 'grants' ? 'Back to assistant' : `Grants found: ${grants.length}`}
+            onClick={() => setPage(page === 'grants' ? 'assistant' : 'grants')}
+          >
+            {page === 'grants' ? 'Done' : `Grants${grants.length ? ` · ${grants.length}` : ''}`}
+          </button>
+        )}
         <button
           onClick={() => {
             if (page === 'assistant') stop();
@@ -474,7 +577,30 @@ export function App() {
           {page === 'settings' ? 'Done' : 'Settings'}
         </button>
       </header>
-      {page === 'settings' ? (
+      {page === 'grants' ? (
+        <GrantResults
+          grants={grants}
+          fresh={freshGrants}
+          open={(url) => {
+            setPage('assistant');
+            void open(url).catch((err: Error) => setError(err.message));
+          }}
+          remove={(id) =>
+            setGrants((previous) => {
+              const next = previous.filter((entry) => entry.id !== id);
+              storeGrants(next);
+              return next;
+            })
+          }
+          clear={() =>
+            void ask('Remove every saved grant from this device?').then((allow) => {
+              if (!allow) return;
+              storeGrants([]);
+              setGrants([]);
+            })
+          }
+        />
+      ) : page === 'settings' ? (
         <div className="settings">
           <h1>Settings</h1>
           <section className="settings-section">
@@ -522,73 +648,31 @@ export function App() {
               <select
                 value={model}
                 disabled={running}
-                onChange={(event) => {
-                  const next = event.target.value as ModelId;
-                  consent.current.selectProvider(providerFor(next));
-                  setSharingAllowed(consent.current.allows(providerFor(next)));
-                  setModel(next);
-                }}
+                onChange={(event) => setModel(event.target.value as ModelId)}
               >
                 {ASSISTANTS.map((entry) => (
                   <option key={entry.id} value={entry.id}>
                     {entry.label}
+                    {(entry.provider === 'anthropic' ? state.hasKeyAnthropic : state.hasKeyOpenai)
+                      ? ''
+                      : ' (needs a key)'}
                   </option>
                 ))}
               </select>
             </label>
             <p>
-              BulleBrowser stores your API key in your device’s protected credential store and sends
-              it only to <strong>{AI_PROVIDERS[providerFor(model)].name}</strong> to authorize
-              requests. We ask permission before sharing your task, conversation history, relevant
-              page content, or selected file text.
-            </p>
-            <label>
-              Provider API key
-              <input
-                type="password"
-                autoComplete="off"
-                value={key}
-                onChange={(event) => setKey(event.target.value)}
-              />
-            </label>
-            <button
-              disabled={!key.trim() || running}
-              onClick={() =>
-                void Mobile.setKey({ provider: providerFor(model), key: key.trim() })
-                  .then(() => {
-                    revokeSharing();
-                    setKey('');
-                    return refresh();
-                  })
-                  .catch((err: Error) => setError(err.message))
-              }
-            >
-              Save key
-            </button>
-            <button
-              disabled={running}
-              onClick={() =>
-                void Mobile.setKey({ provider: providerFor(model), key: '' })
-                  .then(() => {
-                    revokeSharing();
-                    return refresh();
-                  })
-                  .catch((err: Error) => setError(err.message))
-              }
-            >
-              Remove key
-            </button>
-            <small>
+              {ASSISTANTS.find((entry) => entry.id === model)?.label} runs on{' '}
+              <strong>{AI_PROVIDERS[providerFor(model)].name}</strong>.{' '}
               {(providerFor(model) === 'anthropic' ? state.hasKeyAnthropic : state.hasKeyOpenai)
-                ? 'Key saved'
-                : 'No key saved'}
-            </small>
+                ? 'Its key is saved.'
+                : 'Add its key below to get written analysis and saved grant details.'}
+            </p>
             <p>
               {sharingAllowed
-                ? `AI sharing with ${AI_PROVIDERS[providerFor(model)].name} is allowed for this app session.`
-                : 'AI sharing requires your permission before the next AI task.'}{' '}
-              Changing providers or replacing a key requires permission again. The provider’s terms
-              and data retention settings apply to its use and retention of data.
+                ? `You allowed sharing tasks with ${AI_PROVIDERS[providerFor(model)].name} on this device.`
+                : `BulleBrowser asks before sharing a task with ${AI_PROVIDERS[providerFor(model)].name}.`}{' '}
+              Replacing a key asks again. The provider’s terms and data retention settings apply to
+              its use and retention of data.
             </p>
             <button
               disabled={!sharingAllowed}
@@ -603,6 +687,24 @@ export function App() {
             </button>
             <p>Revoking permission stops new sharing. It cannot retract data already sent.</p>
           </section>
+          <ProviderKeys
+            hasKey={{ anthropic: state.hasKeyAnthropic, openai: state.hasKeyOpenai }}
+            disabled={running}
+            save={async (provider, value) => {
+              await Mobile.setKey({ provider, key: value });
+              consent.current.revoke(provider);
+              setSharingAllowed(consent.current.allows(providerFor(model)));
+              const next = await Mobile.getState();
+              setState(next);
+              // Point the assistant at a provider that has a key, so Start just works.
+              const has = (id: ProviderId) =>
+                id === 'anthropic' ? next.hasKeyAnthropic : next.hasKeyOpenai;
+              if (!has(providerFor(model)) && has(provider)) {
+                const first = ASSISTANTS.find((entry) => entry.provider === provider);
+                if (first) setModel(first.id);
+              }
+            }}
+          />
           <Connectors state={state} refresh={refresh} open={open} />
           <section className="settings-section">
             <h2>Browser privacy</h2>
@@ -665,17 +767,49 @@ export function App() {
             className={`browser-slot ${tabs.length ? 'has-tabs' : ''}`}
             aria-label="Live browser"
           >
-            <p>
-              {tabs.length
-                ? 'The active tab appears here.'
-                : 'Open a website or choose a research task.'}
-            </p>
+            {tabs.length ? (
+              <p>The active tab appears here.</p>
+            ) : (
+              <div className="browser-empty">
+                <strong>Your research browser</strong>
+                <p>Pages your assistant opens appear here, live. You can also open one yourself.</p>
+                <div className="quick-sites">
+                  {QUICK_SITES.map(({ label, url }) => (
+                    <button
+                      key={url}
+                      disabled={running || !state.browsing}
+                      onClick={() => void open(url).catch((err: Error) => setError(err.message))}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
           <section className="chat">
             <h1>Your Assistant</h1>
-            <p className="activity" role="status" aria-live="polite">
+            <p className={`activity ${running ? 'live' : ''}`} role="status" aria-live="polite">
+              {running && <span className="pulse" aria-hidden="true" />}
               {status}
             </p>
+            {running && activity.length > 0 && (
+              <ol className="timeline" aria-label="Task progress">
+                {activity.map((entry, index) => (
+                  <li key={index} className={index === activity.length - 1 ? 'current' : ''}>
+                    {entry}
+                  </li>
+                ))}
+              </ol>
+            )}
+            {freshGrants.size > 0 && (
+              <button className="grants-banner" onClick={() => setPage('grants')}>
+                <strong>
+                  {freshGrants.size} grant{freshGrants.size === 1 ? '' : 's'} saved
+                </strong>
+                <span>View funder, website, eligibility, amount and deadline ›</span>
+              </button>
+            )}
             <div className="messages">
               {messages.map((message, index) => (
                 <article key={index} className={message.role}>
@@ -700,14 +834,16 @@ export function App() {
             {question && <p>{question.question}</p>}
             {state.files && (
               <label className="attach">
-                Attach a text file
+                <span aria-hidden="true">＋</span> Attach a text file
+                <small>TXT, Markdown or CSV, up to 100 KB</small>
                 <input
+                  className="file-input"
                   type="file"
                   accept=".txt,.md,.csv,text/plain,text/markdown,text/csv"
                   disabled={running}
                   onClick={(event) => {
                     if (!isAndroid) return;
-                    // Android picks natively so the file survives the age recheck.
+                    // Android picks natively; the file is handed over when the app returns.
                     event.preventDefault();
                     void Mobile.pickTextFile()
                       .then((result) => (result.picked ? claimPickedFile() : undefined))
