@@ -81,6 +81,7 @@ public class MobileAgentPlugin extends Plugin {
     @Override protected void handleOnPause() { foreground = false; expireAgeEligibility(); }
     @Override protected void handleOnResume() { foreground = true; }
     private boolean allowed(String capability) { return prefs.getBoolean(capability, false); }
+    private void notifyTabs() { notifyListeners("tabsChanged", new JSObject()); }
     private SecretKey vaultKey() throws Exception {
         KeyStore vault = KeyStore.getInstance("AndroidKeyStore"); vault.load(null);
         String alias = "bullebrowser.assistant";
@@ -111,7 +112,7 @@ public class MobileAgentPlugin extends Plugin {
         String capability = call.getString("capability", ""); Boolean enabled = call.getBoolean("enabled");
         if (!(capability.equals("browsing") || capability.equals("files") || capability.equals("externalApps")) || enabled == null) { call.reject("Invalid access setting."); return; }
         prefs.edit().putBoolean(capability, enabled).apply();
-        getActivity().runOnUiThread(() -> { if (capability.equals("browsing") && !enabled) { visible = false; for (WebView view : tabs.values()) { view.stopLoading(); view.setVisibility(View.GONE); } } call.resolve(); });
+        getActivity().runOnUiThread(() -> { if (capability.equals("browsing") && !enabled) { visible = false; for (PluginCall waiting : pending.values()) waiting.reject("Browsing was turned off."); pending.clear(); for (WebView view : tabs.values()) { view.stopLoading(); view.setVisibility(View.GONE); } } call.resolve(); });
     }
     @PluginMethod public void setConnectors(PluginCall call) {
         JSArray enabled = call.getArray("enabled"), custom = call.getArray("custom");
@@ -241,7 +242,17 @@ public class MobileAgentPlugin extends Plugin {
                         }
                         return true;
                     }
-                    @Override public void onPageFinished(WebView page, String url) { PluginCall waiting = pending.remove(tabId); if (waiting != null) waiting.resolve(new JSObject().put("tab", info(tabId))); }
+                    @Override public void onPageFinished(WebView page, String url) { PluginCall waiting = pending.remove(tabId); if (waiting != null) waiting.resolve(new JSObject().put("tab", info(tabId))); notifyTabs(); }
+                    // A page renderer killed for memory (or crashed) takes the whole app down unless
+                    // this returns true. Drop only that tab and tell the JS side.
+                    @Override public boolean onRenderProcessGone(WebView page, android.webkit.RenderProcessGoneDetail detail) {
+                        PluginCall waiting = pending.remove(tabId); if (waiting != null) waiting.reject("The page stopped responding and was closed. Open it again to continue.");
+                        if (tabs.get(tabId) == page) {
+                            tabs.remove(tabId); ViewGroup parent = (ViewGroup) page.getParent(); if (parent != null) parent.removeView(page); page.destroy();
+                            if (active.equals(tabId)) select(tabs.isEmpty() ? "" : tabs.keySet().iterator().next());
+                        }
+                        notifyTabs(); return true;
+                    }
                     @Override public void onReceivedError(WebView page, WebResourceRequest request, WebResourceError error) { if (request.isForMainFrame()) { PluginCall waiting = pending.remove(tabId); if (waiting != null) waiting.reject("The website could not load. Inspect the source tab."); } }
                 });
                 tabs.put(id, view); ((ViewGroup) getBridge().getWebView().getParent()).addView(view, bounds); select(id); waitNavigation(id, call); view.loadUrl(address); return;
@@ -253,7 +264,7 @@ public class MobileAgentPlugin extends Plugin {
                 case "close":
                     PluginCall waiting = pending.remove(id); if (waiting != null) waiting.reject("Tab closed.");
                     view.stopLoading(); ((ViewGroup) view.getParent()).removeView(view); view.destroy(); tabs.remove(id);
-                    if (active.equals(id)) select(tabs.isEmpty() ? "" : tabs.keySet().iterator().next()); call.resolve(); break;
+                    if (active.equals(id)) select(tabs.isEmpty() ? "" : tabs.keySet().iterator().next()); notifyTabs(); call.resolve(); break;
                 case "navigate":
                     String address = call.getString("url", ""); if (!webUrl(address)) { call.reject("Only HTTPS websites are supported."); return; }
                     select(id); waitNavigation(id, call); view.loadUrl(address); break;
