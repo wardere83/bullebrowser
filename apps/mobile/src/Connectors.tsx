@@ -23,8 +23,10 @@ export function Connectors({
     try {
       await Mobile.setConnectors({ enabled, custom });
       await refresh();
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Permission could not be saved.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -111,10 +113,14 @@ export function Connectors({
             const entry = customConnector(`custom-${crypto.randomUUID()}`, name, url);
             if (catalog.some((item) => item.url === entry.url))
               throw new Error('This website is already in the catalog.');
-            void update(state.enabledConnectors, [...state.customConnectors, entry]).then(() => {
-              setName('');
-              setUrl('');
-            });
+            void update(state.enabledConnectors, [...state.customConnectors, entry]).then(
+              (saved) => {
+                // Keep what was typed when saving failed, so it can be corrected.
+                if (!saved) return;
+                setName('');
+                setUrl('');
+              },
+            );
           } catch (err) {
             setError((err as Error).message);
           }

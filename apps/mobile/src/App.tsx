@@ -32,6 +32,22 @@ interface Approval {
   sharingProvider?: ProviderId;
   resolve(allow: boolean): void;
 }
+/**
+ * The slot's rectangle in the web view's own coordinates. getBoundingClientRect is relative
+ * to the layout viewport; while the keyboard is up iOS shifts the visual viewport instead,
+ * which would otherwise leave the native browser drawn over the wrong part of the screen.
+ */
+function nativeRect(element: HTMLElement) {
+  const rect = element.getBoundingClientRect();
+  const viewport = window.visualViewport;
+  const scale = viewport?.scale ?? 1;
+  return {
+    x: (rect.x - (viewport?.offsetLeft ?? 0)) * scale,
+    y: (rect.y - (viewport?.offsetTop ?? 0)) * scale,
+    width: rect.width * scale,
+    height: rect.height * scale,
+  };
+}
 interface Message {
   role: 'user' | 'assistant';
   content: string;
@@ -47,9 +63,7 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState('');
   const [question, setQuestion] = useState<(typeof BROWSER_TASKS)[number] | null>(null);
-  const [status, setStatus] = useState(
-    'A funding research browser for nonprofits and businesses.',
-  );
+  const [status, setStatus] = useState('A funding research browser for nonprofits and businesses.');
   const [error, setError] = useState('');
   const [running, setRunning] = useState(false);
   const [approval, setApproval] = useState<Approval | null>(null);
@@ -65,6 +79,7 @@ export function App() {
   const [sharingAllowed, setSharingAllowed] = useState(false);
   const [key, setKey] = useState('');
   const [files, setFiles] = useState<{ name: string; text: string }[]>([]);
+  const hasState = state !== null;
   const refresh = useCallback(async () => {
     setState(await Mobile.getState());
   }, []);
@@ -99,6 +114,15 @@ export function App() {
     void Mobile.getAgeEligibility().then(apply).catch(unavailable);
     const listener = Mobile.addListener('ageEligibilityChanged', apply);
     void listener.catch(unavailable);
+    // Links tapped inside a page change its URL and title without any toolbar action.
+    const tabsListener = Mobile.addListener('tabsChanged', () => {
+      if (!active || !ageAllowed.current) return;
+      void Mobile.browser({ action: 'list' })
+        .then((result) => {
+          if (active && ageAllowed.current) setTabs(result.tabs ?? []);
+        })
+        .catch(() => {});
+    });
     const visibilityChanged = () => {
       if (document.visibilityState === 'hidden') {
         apply({ status: 'required', method: 'unknown' });
@@ -113,13 +137,14 @@ export function App() {
       active = false;
       document.removeEventListener('visibilitychange', visibilityChanged);
       void listener.then((handle) => handle.remove()).catch(() => {});
+      void tabsListener.then((handle) => handle.remove()).catch(() => {});
     };
   }, [updateAgeEligibility]);
   useEffect(() => {
     if (!isNative) return;
     const element = browserSlot.current;
     const layout = () => {
-      const rect = element?.getBoundingClientRect();
+      const rect = element ? nativeRect(element) : undefined;
       void Mobile.viewport({
         x: rect?.x ?? 0,
         y: rect?.y ?? 0,
@@ -132,13 +157,19 @@ export function App() {
     if (element) observer.observe(element);
     window.addEventListener('resize', layout);
     window.addEventListener('scroll', layout, true);
+    // The on-screen keyboard moves the visual viewport without a window resize.
+    window.visualViewport?.addEventListener('resize', layout);
+    window.visualViewport?.addEventListener('scroll', layout);
     layout();
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', layout);
       window.removeEventListener('scroll', layout, true);
+      window.visualViewport?.removeEventListener('resize', layout);
+      window.visualViewport?.removeEventListener('scroll', layout);
     };
-  }, [page, approval, tabs.length, ageEligibility]);
+    // `hasState`: the browser slot only exists once the workspace has loaded.
+  }, [page, approval, tabs.length, ageEligibility, hasState]);
   async function checkAge(declaration?: boolean) {
     if (checkingAge) return;
     const revision = ageRevision.current;
@@ -202,7 +233,7 @@ export function App() {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     );
     if (!ageAllowed.current) throw new Error('Confirm adult eligibility before browsing.');
-    const rect = browserSlot.current?.getBoundingClientRect();
+    const rect = browserSlot.current ? nativeRect(browserSlot.current) : undefined;
     if (rect)
       await Mobile.viewport({
         x: rect.x,
@@ -338,7 +369,7 @@ export function App() {
                   : 'Working…',
           );
           if (step.type === 'text' && step.detail) lastText = step.detail;
-          void loadTabs();
+          void loadTabs().catch(() => {});
         },
       });
       setMessages((previous) => [...previous, { role: 'assistant', content: result }]);
@@ -471,8 +502,8 @@ export function App() {
               </select>
             </label>
             <p>
-              BulleBrowser stores your API key in your device’s protected credential store and
-              sends it only to <strong>{AI_PROVIDERS[providerFor(model)].name}</strong> to authorize
+              BulleBrowser stores your API key in your device’s protected credential store and sends
+              it only to <strong>{AI_PROVIDERS[providerFor(model)].name}</strong> to authorize
               requests. We ask permission before sharing your task, conversation history, relevant
               page content, or selected file text.
             </p>

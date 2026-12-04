@@ -138,7 +138,7 @@ public class MobileAgentPlugin extends Plugin {
     @PluginMethod public void requestModel(PluginCall call) {
         if (!ageEligible || !foreground) { call.reject("Confirm adult eligibility before using AI."); return; }
         final int requestAgeRevision = ageRevision;
-        String provider = call.getString("provider", ""), body = call.getString("body", ""), id = call.getString("requestId", "");
+        String provider = call.getString("provider", ""), body = call.getString("body", ""), id = call.getString("requestId", ""), beta = call.getString("beta", "");
         if (!(provider.equals("anthropic") || provider.equals("openai")) || body.length() > 2_000_000 || id.isEmpty()) { call.reject("Invalid assistant request."); return; }
         network.execute(() -> {
             HttpURLConnection connection = null;
@@ -150,7 +150,11 @@ public class MobileAgentPlugin extends Plugin {
                 connection = (HttpURLConnection) new URL(endpoint).openConnection();
                 connection.setInstanceFollowRedirects(false); connection.setRequestMethod("POST"); connection.setConnectTimeout(15000); connection.setReadTimeout(90000); connection.setDoOutput(true);
                 connection.setRequestProperty("Content-Type", "application/json");
-                if (provider.equals("anthropic")) { connection.setRequestProperty("x-api-key", secret); connection.setRequestProperty("anthropic-version", "2023-06-01"); }
+                if (provider.equals("anthropic")) {
+                    connection.setRequestProperty("x-api-key", secret); connection.setRequestProperty("anthropic-version", "2023-06-01");
+                    // Only the validated beta feature list is forwarded from JS.
+                    if (beta != null && beta.length() <= 512 && beta.matches("[a-z0-9-]+(,[a-z0-9-]+)*")) connection.setRequestProperty("anthropic-beta", beta);
+                }
                 else connection.setRequestProperty("Authorization", "Bearer " + secret);
                 if (cancelled.contains(id) || !ageEligible || !foreground || requestAgeRevision != ageRevision) throw new Exception();
                 requests.put(id, connection);
@@ -159,9 +163,15 @@ public class MobileAgentPlugin extends Plugin {
                 int status = connection.getResponseCode();
                 InputStream raw = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
                 ByteArrayOutputStream output = new ByteArrayOutputStream();
-                if (raw != null) try (InputStream stream = raw) { byte[] buffer = new byte[8192]; int count; while ((count = stream.read(buffer)) != -1) { if (output.size() + count > 4_000_000) throw new Exception(); output.write(buffer, 0, count); } }
+                if (raw != null) try (InputStream stream = raw) { byte[] buffer = new byte[8192]; int count; while ((count = stream.read(buffer)) != -1) { if (output.size() + count > 16_000_000) throw new Exception(); output.write(buffer, 0, count); } }
                 if (!ageEligible || !foreground || requestAgeRevision != ageRevision) throw new Exception();
-                call.resolve(new JSObject().put("status", status).put("body", output.toString("UTF-8")));
+                // Streamed replies are text/event-stream; JS needs the real type and the retry headers.
+                JSObject headers = new JSObject();
+                for (String name : new String[] {"content-type", "request-id", "retry-after", "retry-after-ms", "x-should-retry"}) {
+                    String value = connection.getHeaderField(name);
+                    if (value != null) headers.put(name, value);
+                }
+                call.resolve(new JSObject().put("status", status).put("body", output.toString("UTF-8")).put("headers", headers));
             } catch (Exception error) { call.reject("Assistant request failed or was stopped. Check the key and try again."); }
             finally { requests.remove(id); cancelled.remove(id); if (connection != null) connection.disconnect(); }
         });

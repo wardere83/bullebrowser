@@ -104,4 +104,57 @@ describe('native assistant transport', () => {
       requestId: expect.any(String),
     });
   });
+  it('keeps the native content type so streamed replies are read as event streams', async () => {
+    const sse = 'data: {"choices":[]}\n\ndata: [DONE]\n\n';
+    const requestModel = vi.fn(async () => ({
+      status: 200,
+      body: sse,
+      headers: { 'content-type': 'text/event-stream; charset=utf-8', 'request-id': 'req_1' },
+    }));
+    const response = await nativeModelFetch(
+      { requestModel } as unknown as NativeMobile,
+      () => true,
+    )('https://api.openai.com/v1/chat/completions', { method: 'POST', body: '{"stream":true}' });
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    expect(response.headers.get('request-id')).toBe('req_1');
+    expect(await response.text()).toBe(sse);
+  });
+  it('defaults to JSON when native reports no content type', async () => {
+    const requestModel = vi.fn(async () => ({ status: 200, body: '{}' }));
+    const response = await nativeModelFetch(
+      { requestModel } as unknown as NativeMobile,
+      () => true,
+    )('https://api.openai.com/v1/chat/completions', { method: 'POST', body: '{}' });
+    expect(response.headers.get('content-type')).toBe('application/json');
+  });
+  it('forwards only a well-formed Anthropic beta list, never to OpenAI', async () => {
+    const requestModel = vi.fn(async (_input: Record<string, unknown>) => ({
+      status: 200,
+      body: '{}',
+    }));
+    const fetch = nativeModelFetch({ requestModel } as unknown as NativeMobile, () => true);
+    await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: new Headers({ 'anthropic-beta': 'feature-a,feature-b', 'x-api-key': 'secret' }),
+      body: '{}',
+    });
+    expect(requestModel).toHaveBeenLastCalledWith({
+      provider: 'anthropic',
+      body: '{}',
+      requestId: expect.any(String),
+      beta: 'feature-a,feature-b',
+    });
+    await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'anthropic-beta': 'bad value\r\nx-evil: 1' },
+      body: '{}',
+    });
+    expect(requestModel.mock.lastCall?.[0]).not.toHaveProperty('beta');
+    await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'anthropic-beta': 'feature-a' },
+      body: '{}',
+    });
+    expect(requestModel.mock.lastCall?.[0]).not.toHaveProperty('beta');
+  });
 });

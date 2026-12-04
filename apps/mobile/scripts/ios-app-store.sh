@@ -219,6 +219,10 @@ if [[ "$MODE" == '--export' || "$MODE" == '--archive-only' || "$MODE" == '--unsi
   # well as Xcode settings; build-setting overrides alone are insufficient.
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$SOURCE_INFO"
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$SOURCE_INFO"
+  # The app only uses the operating system's HTTPS (URLSession and WebKit), which is
+  # exempt; declaring it avoids the export-compliance question on every upload.
+  /usr/libexec/PlistBuddy -c "Print :ITSAppUsesNonExemptEncryption" "$SOURCE_INFO" >/dev/null 2>&1 ||
+    /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$SOURCE_INFO"
   plutil -lint "$SOURCE_INFO"
 
   SIGNING_ARGS=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM=)

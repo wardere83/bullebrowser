@@ -30,6 +30,8 @@ export interface NativeMobile {
     event: 'ageEligibilityChanged',
     listener: (state: AgeEligibility) => void,
   ): Promise<PluginListenerHandle>;
+  /** A tab navigated, finished loading, closed or was reloaded by the system. */
+  addListener(event: 'tabsChanged', listener: () => void): Promise<PluginListenerHandle>;
   setAccess(input: {
     capability: 'browsing' | 'files' | 'externalApps';
     enabled: boolean;
@@ -40,7 +42,9 @@ export interface NativeMobile {
     provider: 'anthropic' | 'openai';
     body: string;
     requestId: string;
-  }): Promise<{ status: number; body: string }>;
+    /** Anthropic beta feature list; native validates it and ignores every other header. */
+    beta?: string;
+  }): Promise<{ status: number; body: string; headers?: Record<string, string> }>;
   cancelModel(input: { requestId: string }): Promise<void>;
   browser(input: {
     action: string;
