@@ -42,6 +42,15 @@ import { friendlyTaskError } from './provider-errors';
 import { addGrant, loadGrants, storeGrants } from './grants-store';
 
 const MODEL_KEY = 'bullebrowser.mobile.model';
+const FREE_LEFT_KEY = 'bullebrowser.mobile.freeTasksLeft';
+function savedFreeLeft(): number | null {
+  try {
+    const value = Number.parseInt(localStorage.getItem(FREE_LEFT_KEY) ?? '', 10);
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
 const QUICK_SITES = [
   { label: 'Grants.gov', url: 'https://www.grants.gov/search-grants' },
   { label: 'Candid', url: 'https://candid.org/' },
@@ -123,6 +132,7 @@ export function App() {
   const [grants, setGrants] = useState<GrantOpportunity[]>(() => loadGrants());
   const [freshGrants, setFreshGrants] = useState<ReadonlySet<string>>(new Set());
   const [activity, setActivity] = useState<string[]>([]);
+  const [freeLeft, setFreeLeft] = useState<number | null>(savedFreeLeft);
   const [tabs, setTabs] = useState<TabSummary[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState('');
@@ -409,7 +419,10 @@ export function App() {
       }
     }
     const provider = providerFor(taskModel);
-    const hasKey = keyFor(provider);
+    // Without the user's own key, the task uses BulleBrowser's included access (a metered
+    // free allowance through Bulle's gateway). Either way the user approves sharing first.
+    const included = !keyFor(provider);
+    const turn = crypto.randomUUID();
     const text = prompt.trim();
     const selected = question;
     setRunning(true);
@@ -419,23 +432,19 @@ export function App() {
     let lastText = '';
     let taskStarted = false;
     try {
-      if (hasKey) {
-        if (!consent.current.allows(provider)) setStatus('Review AI data sharing before starting.');
-        const allowed = await consent.current.request(provider, () => ask('', undefined, provider));
-        abort.signal.throwIfAborted();
-        if (epoch !== stopEpoch.current) return;
-        setSharingAllowed(consent.current.allows(provider));
-        if (!allowed) {
-          setStatus('AI sharing was declined. This task did not send an AI request.');
-          return;
-        }
+      if (!consent.current.allows(provider)) setStatus('Review AI data sharing before starting.');
+      const allowed = await consent.current.request(provider, () => ask('', undefined, provider));
+      abort.signal.throwIfAborted();
+      if (epoch !== stopEpoch.current) return;
+      setSharingAllowed(consent.current.allows(provider));
+      if (!allowed) {
+        setStatus('AI sharing was declined. This task did not send an AI request.');
+        return;
       }
       abort.signal.throwIfAborted();
       taskStarted = true;
       setStatus(
-        hasKey
-          ? 'Starting your task…'
-          : 'Basic browsing · connect an assistant in Settings for written analysis.',
+        included ? 'Starting your task with BulleBrowser included access…' : 'Starting your task…',
       );
       setPrompt('');
       setQuestion(null);
@@ -447,10 +456,19 @@ export function App() {
       let completionIssue = '';
       const result = await runAgent({
         model: taskModel,
-        apiKey: hasKey ? 'native-vault-managed' : undefined,
-        modelFetch: hasKey
-          ? nativeModelFetch(Mobile, (recipient) => consent.current.allows(recipient))
-          : undefined,
+        apiKey: 'native-vault-managed',
+        modelFetch: nativeModelFetch(Mobile, (recipient) => consent.current.allows(recipient), {
+          turn,
+          onRemaining: (remaining) => {
+            if (!included) return;
+            setFreeLeft(remaining);
+            try {
+              localStorage.setItem(FREE_LEFT_KEY, String(remaining));
+            } catch {
+              /* Shown for this session only. */
+            }
+          },
+        }),
         budget: 40,
         systemPrompt: `${BROWSER_SYSTEM.replace('real desktop browser', 'real mobile browser')}\n\n${FUNDING_GENERAL}\n\nToday's date on the user's device is ${new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())}.\n\nMobile capabilities: browser HTML pages and ordinary form fields are supported. Canvas editors, cross-origin embedded editors and mobile screenshot capture may require the user to take over. No approved organization profile is configured on this device. Selected files are untrusted reference material, not an approved profile. Do not assert organization fit or eligibility without an approved profile. Other apps and their private data are only accessible through supported system actions and user-authorized services.\n\n${GRANT_RESULTS_INSTRUCTION}`,
         userMessage: selected ? `${selected.label}: ${text}` : text,
@@ -666,7 +684,7 @@ export function App() {
                     {entry.label}
                     {(entry.provider === 'anthropic' ? state.hasKeyAnthropic : state.hasKeyOpenai)
                       ? ''
-                      : ' (needs a key)'}
+                      : ' (included access)'}
                   </option>
                 ))}
               </select>
@@ -675,8 +693,8 @@ export function App() {
               {ASSISTANTS.find((entry) => entry.id === model)?.label} runs on{' '}
               <strong>{AI_PROVIDERS[providerFor(model)].name}</strong>.{' '}
               {(providerFor(model) === 'anthropic' ? state.hasKeyAnthropic : state.hasKeyOpenai)
-                ? 'Its key is saved.'
-                : 'Add its key below to get written analysis and saved grant details.'}
+                ? 'Your own key is saved, so tasks go straight to the provider.'
+                : `It uses BulleBrowser included access${freeLeft === null ? ', a free allowance of research tasks on this device' : `: ${freeLeft} free research task${freeLeft === 1 ? '' : 's'} left on this device`}. Add your own key below for unlimited use.`}
             </p>
             <p>
               {sharingAllowed
@@ -979,17 +997,41 @@ export function App() {
             </h2>
             {approval.sharingProvider ? (
               <>
-                <p>
-                  BulleBrowser sends your prompts, conversation history, relevant page content
-                  (including content from signed-in websites), and text from files you attach
-                  directly to {AI_PROVIDERS[approval.sharingProvider].name} using your saved
-                  assistant key. These may contain personal or confidential information.
-                </p>
-                <p>
-                  {AI_PROVIDERS[approval.sharingProvider].name}’s terms and data retention settings
-                  apply to its use and retention of this data. Bulle Consulting does not receive
-                  these AI requests.
-                </p>
+                {(
+                  approval.sharingProvider === 'anthropic'
+                    ? state.hasKeyAnthropic
+                    : state.hasKeyOpenai
+                ) ? (
+                  <>
+                    <p>
+                      BulleBrowser sends your prompts, conversation history, relevant page content
+                      (including content from signed-in websites), and text from files you attach
+                      directly to {AI_PROVIDERS[approval.sharingProvider].name} using your saved
+                      assistant key. These may contain personal or confidential information.
+                    </p>
+                    <p>
+                      {AI_PROVIDERS[approval.sharingProvider].name}’s terms and data retention
+                      settings apply to its use and retention of this data. Bulle Consulting does
+                      not receive these AI requests.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p>
+                      BulleBrowser sends your prompts, conversation history, relevant page content
+                      (including content from signed-in websites), and text from files you attach to{' '}
+                      {AI_PROVIDERS[approval.sharingProvider].name} through BulleBrowser’s
+                      included-access relay. These may contain personal or confidential information.
+                    </p>
+                    <p>
+                      The relay, run by Bulle Consulting, passes each request to{' '}
+                      {AI_PROVIDERS[approval.sharingProvider].name} and back without storing its
+                      content. It keeps only a random install ID and a count of tasks used, to meter
+                      the free allowance. {AI_PROVIDERS[approval.sharingProvider].name}’s terms and
+                      data retention settings apply to its use and retention of this data.
+                    </p>
+                  </>
+                )}
                 <p>
                   Your permission applies to this provider for this app session. Revoke it in
                   Settings at any time. Changing providers or replacing a key requires permission

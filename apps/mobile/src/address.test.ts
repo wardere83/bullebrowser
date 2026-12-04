@@ -6,7 +6,9 @@ describe('address bar destinations', () => {
     expect(addressDestination('example.com')).toBe('https://example.com/');
     expect(addressDestination(' grants.gov/search ')).toBe('https://grants.gov/search');
     expect(addressDestination('example.com:8443')).toBe('https://example.com:8443/');
-    expect(addressDestination('example.com:8443/path?q=1')).toBe('https://example.com:8443/path?q=1');
+    expect(addressDestination('example.com:8443/path?q=1')).toBe(
+      'https://example.com:8443/path?q=1',
+    );
     expect(addressDestination('example.com?q=1')).toBe('https://example.com/?q=1');
   });
   it('keeps HTTPS addresses and searches everything else', () => {
