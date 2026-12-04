@@ -69,3 +69,4 @@ export interface NativeMobile {
 export const Mobile = registerPlugin<NativeMobile>('MobileAgent');
 export const isNative = Capacitor.isNativePlatform();
 export const isAndroid = Capacitor.getPlatform() === 'android';
+export const isIOS = Capacitor.getPlatform() === 'ios';

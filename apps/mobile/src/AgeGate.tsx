@@ -33,8 +33,8 @@ export function AgeGate({
           </p>
         )}
         <p>
-          The result stays on this device for the current session and is not sent to AI providers or
-          Bulle Consulting. We check again when you return to the app or change an assistant key.
+          You only need to do this once on this device. BulleBrowser keeps only a yes-or-no adult
+          result, on this device, and never sends it to AI providers or Bulle Consulting.
         </p>
         {state?.status === 'notEligible' && (
           <p role="alert">

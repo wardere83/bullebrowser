@@ -55,9 +55,8 @@ public class MobileAgentPlugin extends Plugin {
     private volatile boolean ageEligible = false;
     private volatile boolean foreground = true;
     private volatile int ageRevision = 0;
-    // A file chosen in the system picker. Opening the picker pauses the app, which resets
-    // age eligibility like any other pause; the file waits here (UI thread only) and is
-    // handed to the page once, only after eligibility is confirmed again with file access on.
+    // A file chosen in the system picker waits here (UI thread only) and is handed to the page
+    // once, only while the user is age-eligible, in the foreground, with file access on.
     private static final long PICKED_FILE_TTL_MS = 600000;
     private static final int PICKED_FILE_MAX_BYTES = 100000;
     private String filePickCallId;
@@ -68,9 +67,20 @@ public class MobileAgentPlugin extends Plugin {
     private String ageStatus = "selfDeclarationRequired";
     private CoordinatorLayout.LayoutParams bounds = new CoordinatorLayout.LayoutParams(0, 0);
     private SharedPreferences prefs;
-    @Override public void load() { prefs = getContext().getSharedPreferences("bullebrowser-mobile", 0); }
+    // Only a yes/no adult result is kept, on this device. The check runs once.
+    @Override public void load() {
+        prefs = getContext().getSharedPreferences("bullebrowser-mobile", 0);
+        if (prefs.getBoolean("ageVerified", false)) { ageEligible = true; ageStatus = "eligible"; }
+    }
+    private void cancelModelRequests() {
+        for (Map.Entry<String, HttpURLConnection> entry : requests.entrySet()) { cancelled.add(entry.getKey()); network.execute(entry.getValue()::disconnect); }
+    }
+    private void rememberAge(boolean eligible) {
+        if (eligible) prefs.edit().putBoolean("ageVerified", true).apply(); else prefs.edit().remove("ageVerified").apply();
+    }
     private JSObject ageSnapshot() { return new JSObject().put("status", ageEligible ? "eligible" : ageStatus).put("method", "selfDeclaration"); }
     private void expireAgeEligibility() {
+        rememberAge(false);
         ageEligible = false; ageStatus = "selfDeclarationRequired"; ageRevision++;
         for (Map.Entry<String, HttpURLConnection> entry : requests.entrySet()) { cancelled.add(entry.getKey()); network.execute(entry.getValue()::disconnect); }
         for (PluginCall waiting : pending.values()) waiting.reject("Confirm adult eligibility again before browsing."); pending.clear();
@@ -86,10 +96,16 @@ public class MobileAgentPlugin extends Plugin {
             Boolean adult = call.getBoolean("isAdult");
             if (adult == null || !foreground) { call.reject("Confirm your age while the app is open."); return; }
             if (!adult) { filePickCallId = null; discardPickedFile(); }
-            ageEligible = adult; ageStatus = adult ? "eligible" : "notEligible"; call.resolve(ageSnapshot());
+            ageEligible = adult; ageStatus = adult ? "eligible" : "notEligible"; rememberAge(adult); call.resolve(ageSnapshot());
         });
     }
-    @Override protected void handleOnPause() { foreground = false; expireAgeEligibility(); }
+    // Leaving the app (to copy a key, pick a file, take a call) no longer resets the age check;
+    // page loads and AI requests started by a task are still stopped.
+    @Override protected void handleOnPause() {
+        foreground = false;
+        cancelModelRequests();
+        for (PluginCall waiting : pending.values()) waiting.reject("The task stopped when the app moved to the background."); pending.clear();
+    }
     @Override protected void handleOnResume() { foreground = true; }
     /** Opens the system picker. Resolves {picked}; the file itself is only given out by takePickedFile. */
     @PluginMethod public void pickTextFile(PluginCall call) {
@@ -245,7 +261,8 @@ public class MobileAgentPlugin extends Plugin {
                 String encrypted = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":" + Base64.encodeToString(cipher.doFinal(value.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
                 prefs.edit().putString("key-" + provider, encrypted).apply();
             }
-            getActivity().runOnUiThread(() -> { expireAgeEligibility(); call.resolve(); });
+            // A key change stops AI requests in flight; the one-time age check is not repeated.
+            getActivity().runOnUiThread(() -> { cancelModelRequests(); call.resolve(); });
         } catch (Exception error) { call.reject("The device could not protect this key."); }
     }
     @PluginMethod public void requestModel(PluginCall call) {

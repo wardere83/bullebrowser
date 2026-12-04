@@ -21,7 +21,9 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
     private var visible = false
     private var pending: [String: CAPPluginCall] = [:]
     private var requests: [String: URLSessionDataTask] = [:]
-    // Age information stays in memory. Raw age bounds never cross the JS bridge.
+    // Only a yes/no adult result is kept, on this device. Raw age bounds never cross the JS
+    // bridge and are never stored. The check runs once; an Apple Account change resets it.
+    private let ageVerifiedKey = "bullebrowser.mobile.ageVerified"
     private var ageEligible = false
     private var ageStatus = "required"
     private var ageRevision = 0
@@ -33,9 +35,8 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
     private func ageSnapshot() -> JSObject {
         ["status": ageEligible ? "eligible" : (ageStatus == "required" && ageMethod == "selfDeclaration" ? "selfDeclarationRequired" : ageStatus), "method": ageMethod]
     }
-    // Backgrounding already expires eligibility (didEnterBackground), so a transient
-    // .inactive state (Control Center, Face ID, Apple's own age-range sheet, an incoming
-    // call banner) must not fail a check on a physical device.
+    // A transient .inactive state (Control Center, Face ID, Apple's own age-range sheet, an
+    // incoming call banner) must not fail a check on a physical device.
     private var inForeground: Bool { UIApplication.shared.applicationState != .background }
     private func ageAuthorization() -> (revision: Int, eligible: Bool) {
         if !Thread.isMainThread { return DispatchQueue.main.sync { self.ageAuthorization() } }
@@ -43,7 +44,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
     }
     public override func load() {
         super.load()
-        NotificationCenter.default.addObserver(self, selector: #selector(ageSessionDidEnd(_:)), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        if prefs.bool(forKey: ageVerifiedKey) { ageEligible = true; ageStatus = "eligible" }
         NotificationCenter.default.addObserver(self, selector: #selector(ageSessionDidEnd(_:)), name: .NSUbiquityIdentityDidChange, object: nil)
     }
     deinit { NotificationCenter.default.removeObserver(self) }
@@ -51,7 +52,12 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         if Thread.isMainThread { expireAgeEligibility() }
         else { DispatchQueue.main.async { self.expireAgeEligibility() } }
     }
+    private func cancelModelRequests() { requests.values.forEach { $0.cancel() }; requests.removeAll() }
+    private func rememberAge(_ eligible: Bool) {
+        if eligible { prefs.set(true, forKey: ageVerifiedKey) } else { prefs.removeObject(forKey: ageVerifiedKey) }
+    }
     private func expireAgeEligibility() {
+        rememberAge(false)
         ageEligible = false; ageStatus = "required"; ageRevision &+= 1
         requests.values.forEach { $0.cancel() }; requests.removeAll()
         pending.values.forEach { $0.reject("Confirm adult eligibility again before browsing.") }; pending.removeAll()
@@ -69,7 +75,8 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
     @objc func requestAgeEligibility(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard !self.ageRequestInFlight else { call.reject("An age-range request is already open."); return }
-            self.ageEligible = false; self.ageStatus = "required"
+            if self.ageEligible { call.resolve(self.ageSnapshot()); return }
+            self.ageStatus = "required"
             if #available(iOS 26.0, *) {
                 #if canImport(DeclaredAgeRange)
                 guard let presenter = self.bridge?.viewController, self.inForeground else { call.resolve(["status": "unavailable", "method": "apple"]); return }
@@ -84,6 +91,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
                         case .sharing(let range):
                             self.ageEligible = (range.lowerBound ?? 0) >= 18
                             self.ageStatus = self.ageEligible ? "eligible" : "notEligible"
+                            self.rememberAge(self.ageEligible)
                         case .declinedSharing:
                             self.ageStatus = "declined"
                         @unknown default:
@@ -110,6 +118,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
             if #available(iOS 26.0, *) { call.reject("Use Apple’s age-range check on this device."); return }
             guard let isAdult = call.getBool("isAdult"), self.inForeground else { call.reject("Confirm your age while the app is open."); return }
             self.ageEligible = isAdult; self.ageStatus = isAdult ? "eligible" : "notEligible"
+            self.rememberAge(isAdult)
             call.resolve(self.ageSnapshot())
         }
     }
@@ -154,7 +163,8 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
     @objc func setKey(_ call: CAPPluginCall) {
         guard let provider = call.getString("provider"), ["anthropic", "openai"].contains(provider), let value = call.getString("key"), value.count <= 512 else { call.reject("Invalid assistant credential."); return }
         let query = credentials(provider)
-        if value.isEmpty { SecItemDelete(query as CFDictionary); DispatchQueue.main.async { self.expireAgeEligibility(); call.resolve() }; return }
+        // A key change stops AI requests in flight; the one-time age check is not repeated.
+        if value.isEmpty { SecItemDelete(query as CFDictionary); DispatchQueue.main.async { self.cancelModelRequests(); call.resolve() }; return }
         let update: [String: Any] = [kSecValueData as String: Data(value.utf8)]
         var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound {
@@ -162,7 +172,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
             entry[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
             status = SecItemAdd(entry as CFDictionary, nil)
         }
-        if status == errSecSuccess { DispatchQueue.main.async { self.expireAgeEligibility(); call.resolve() } } else { call.reject("The device could not protect this key.") }
+        if status == errSecSuccess { DispatchQueue.main.async { self.cancelModelRequests(); call.resolve() } } else { call.reject("The device could not protect this key.") }
     }
     @objc func requestModel(_ call: CAPPluginCall) {
         guard let provider = call.getString("provider"), ["anthropic", "openai"].contains(provider), let body = call.getString("body"), body.utf8.count <= 2_000_000, let id = call.getString("requestId"), let data = body.data(using: .utf8), (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { call.reject("Connect an assistant key and send a valid request."); return }
@@ -217,14 +227,8 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
     private var destinationRules: WKContentRuleList?
     private func contentRules(_ completion: @escaping (WKContentRuleList?) -> Void) {
         if let rules = destinationRules { completion(rules); return }
-        // Numeric identities keep provider branding out of the native binary.
-        let labels: [[UInt8]] = [[100,117,99,107,100,117,99,107,103,111,46,99,111,109], [100,117,99,107,46,99,111,109], [100,100,103,46,103,103]]
-        let rules: [[String: Any]] = labels.compactMap { bytes in
-            guard let host = String(bytes: bytes, encoding: .utf8) else { return nil }
-            return ["trigger": ["url-filter": "^[a-z][a-z0-9+.-]*://([^/@]*@)?([^/:]*\\.)?" + NSRegularExpression.escapedPattern(for: host) + "\\.*(:[0-9]+)?([/?#]|$)", "url-filter-is-case-sensitive": false], "action": ["type": "block"]]
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: rules), let json = String(data: data, encoding: .utf8) else { completion(nil); return }
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "bullebrowser.destination-policy.v1", encodedContentRuleList: json) { list, _ in
+        DestinationContentRules.compile { list, error in
+            if let error { NSLog("BulleBrowser destination rules did not compile: %@", error.localizedDescription) }
             DispatchQueue.main.async { self.destinationRules = list; completion(list) }
         }
     }
@@ -259,10 +263,13 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
             if action == "new" {
                 guard self.tabs.count < 12, let url = self.webURL(call.getString("url") ?? "https://www.google.com/") else { call.reject("Use an HTTPS website; at most 12 mobile tabs can be open."); return }
                 self.contentRules { rules in
-                    guard let rules = rules, self.ageEligible, self.ageRevision == authorization.revision, self.inForeground, self.allowed("browsing"), self.tabs.count < 12 else { call.reject("The browser request policy is unavailable or access changed."); return }
+                    guard self.ageEligible, self.ageRevision == authorization.revision, self.inForeground, self.allowed("browsing"), self.tabs.count < 12 else { call.reject("Browsing access changed. Try again."); return }
                     let newId = UUID().uuidString
                     let config = WKWebViewConfiguration(); config.websiteDataStore = .default()
-                    config.userContentController.add(rules)
+                    // The rule list only adds sub-resource blocking. Every page and frame load
+                    // is still checked in decidePolicyFor, so a compile failure must not stop
+                    // the browser from working.
+                    if let rules { config.userContentController.add(rules) }
                     // No Capacitor bridge or native handlers on untrusted pages.
                     let view = WKWebView(frame: self.frame, configuration: config)
                     view.navigationDelegate = self; view.uiDelegate = self; view.isOpaque = true; view.backgroundColor = .white

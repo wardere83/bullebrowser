@@ -81,6 +81,15 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '22', cache: pnpm }
       - run: xcodebuild -version
+      - name: Compile and attach the iOS browser rules with WebKit
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          check="$RUNNER_TEMP/bullebrowser-destination-rules"
+          xcrun swiftc apps/mobile/native/ios/DestinationContentRules.swift \
+            apps/mobile/scripts/ios-content-rule-check/main.swift -o "$check"
+          "$check"
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @bullebrowser/mobile build
       - run: pnpm --filter @bullebrowser/mobile native:init ios

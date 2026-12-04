@@ -461,3 +461,340 @@ footer {
     padding-inline: 10px;
   }
 }
+
+/* Keep compact iOS windows stacked and use the desktop pane order on roomy iPads. */
+@media (min-width: 760px) and (min-height: 560px) {
+  .mobile-shell[data-layout='ios-assistant'] {
+    max-width: 1440px;
+    display: grid;
+    grid-template:
+      'header header' auto
+      'toolbar toolbar' auto
+      'tabs tabs' auto
+      'browser assistant' minmax(0, 1fr)
+      'footer footer' auto
+      / minmax(0, 1fr) clamp(320px, 38%, 440px);
+  }
+  [data-layout='ios-assistant'] > header {
+    grid-area: header;
+  }
+  [data-layout='ios-assistant'] > .browser-toolbar {
+    grid-area: toolbar;
+  }
+  [data-layout='ios-assistant'] > .tab-strip {
+    grid-area: tabs;
+  }
+  [data-layout='ios-assistant'] > .browser-slot {
+    grid-area: browser;
+    height: auto;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+  [data-layout='ios-assistant'] > .chat {
+    grid-area: assistant;
+    min-width: 0;
+    border-inline-start: 1px solid #2a313b;
+  }
+  [data-layout='ios-assistant'] > footer {
+    grid-area: footer;
+  }
+}
+
+/* Header: brand on the left, actions grouped on the right. */
+header {
+  gap: 8px;
+}
+header .brand {
+  margin-right: auto;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #06232a;
+  font-weight: 600;
+}
+button.danger {
+  border-color: #8d3b45;
+  color: #ffb4bd;
+  margin-top: 16px;
+}
+.link-button {
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  color: var(--accent);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.link-button.url {
+  overflow-wrap: anywhere;
+  min-height: 44px;
+}
+.subtle,
+.fine-print {
+  color: #aeb6c2;
+  font-size: 13px;
+}
+.row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.chip {
+  display: inline-block;
+  border: 1px solid #3a4655;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  color: #d5dbe3;
+}
+.chip.money {
+  border-color: #2f7d58;
+  color: #9be3bf;
+}
+.chip.ok {
+  border-color: #2f7d58;
+  color: #9be3bf;
+}
+.chip.new {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Live progress while a task runs. */
+.activity.live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #e6ebf1;
+}
+.pulse {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1.2s ease-in-out infinite;
+  flex-shrink: 0;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+    transform: scale(0.7);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+}
+.timeline {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0 0 0 4px;
+  border-left: 2px solid #2a313b;
+  font-size: 13px;
+  color: #8c96a3;
+}
+.timeline li {
+  padding: 3px 0 3px 12px;
+}
+.timeline li.current {
+  color: #f5f7fa;
+}
+.grants-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  margin: 4px 0 14px;
+  text-align: left;
+  border-color: var(--accent);
+  background: rgba(32, 186, 209, 0.1);
+}
+.grants-banner span {
+  font-size: 13px;
+  color: #aeb6c2;
+}
+
+/* Empty browser: a starting point instead of a blank panel. */
+.browser-empty {
+  max-width: 340px;
+}
+.browser-empty strong {
+  color: #1b2430;
+  font-size: 16px;
+}
+.browser-empty p {
+  margin: 6px 0 12px;
+  font-size: 13px;
+}
+.quick-sites {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.quick-sites button {
+  color: #1b2430;
+  border-color: #c4ccd6;
+  font-size: 13px;
+  padding: 8px 12px;
+}
+
+/* Grants list and detail. */
+.grants,
+.grant-detail {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px 18px;
+}
+.grant-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.grant-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  padding: 14px;
+  border-color: #2f3a48;
+  background: #151e29;
+}
+.grant-card strong {
+  font-size: 16px;
+}
+.grant-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.grant-funder {
+  color: #aeb6c2;
+  font-size: 13px;
+  margin: 0;
+}
+.grant-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.grant-summary {
+  font-size: 13px;
+  color: #c7ced8;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.grant-url {
+  font-size: 12px;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.grants .search input {
+  width: 100%;
+  margin-top: 8px;
+}
+.grant-detail h2 {
+  font-size: 22px;
+  margin: 4px 0 10px;
+}
+.grant-detail .grant-actions {
+  display: flex;
+  gap: 8px;
+  margin: 14px 0;
+}
+.grant-detail .grant-actions button {
+  flex: 1;
+}
+.grant-detail dl {
+  margin: 0;
+}
+.grant-detail dt {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #8c96a3;
+  margin-top: 14px;
+}
+.grant-detail dd {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.grant-detail dd.muted {
+  color: #7f8a98;
+  font-style: italic;
+}
+.empty-state {
+  color: #aeb6c2;
+  border: 1px dashed #3a4655;
+  border-radius: 12px;
+  padding: 16px;
+}
+
+/* AI provider keys. */
+.provider-key {
+  border-top: 1px solid #2a313b;
+  padding: 14px 0 4px;
+}
+.provider-key-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.provider-key h3 {
+  margin: 0;
+}
+.provider-key input {
+  width: 100%;
+  margin-top: 8px;
+}
+.provider-key small {
+  display: block;
+  margin-top: 6px;
+  color: #aeb6c2;
+}
+
+/* A tidy attach button instead of the system "Choose File / no file selected" control. */
+label.attach {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  border: 1px dashed #586577;
+  border-radius: 10px;
+  padding: 10px 14px;
+  min-height: 44px;
+  font-size: 14px;
+  cursor: pointer;
+  position: relative;
+}
+label.attach small {
+  color: #8c96a3;
+  font-size: 12px;
+}
+label.attach:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.file-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  min-height: 0;
+  cursor: pointer;
+}
