@@ -21,7 +21,7 @@ import {
   type ProviderId,
   type TabSummary,
 } from '@bullebrowser/agent-core';
-import { Mobile, isNative, isAndroid, type MobileState, type AgeEligibility } from './native';
+import { Mobile, isNative, isAndroid, isIOS, type MobileState, type AgeEligibility } from './native';
 import { MobileRuntime } from './runtime';
 import { nativeModelFetch } from './transport';
 import { Connectors } from './Connectors';
@@ -548,7 +548,10 @@ export function App() {
       </main>
     );
   return (
-    <main className="mobile-shell">
+    <main
+      className="mobile-shell"
+      data-layout={isIOS && page === 'assistant' ? 'ios-assistant' : undefined}
+    >
       <header>
         <span className="brand">BulleBrowser</span>
         {running && (

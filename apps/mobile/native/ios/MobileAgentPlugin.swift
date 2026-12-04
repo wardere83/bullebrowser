@@ -227,18 +227,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
     private var destinationRules: WKContentRuleList?
     private func contentRules(_ completion: @escaping (WKContentRuleList?) -> Void) {
         if let rules = destinationRules { completion(rules); return }
-        // Numeric identities keep provider branding out of the native binary.
-        let labels: [[UInt8]] = [[100,117,99,107,100,117,99,107,103,111,46,99,111,109], [100,117,99,107,46,99,111,109], [100,100,103,46,103,103]]
-        let rules: [[String: Any]] = labels.compactMap { bytes in
-            guard let host = String(bytes: bytes, encoding: .utf8) else { return nil }
-            // WebKit's content-blocker syntax has no alternation ("|") and allows "$" only at the
-            // very end, so the earlier "([/?#]|$)" made the whole list fail to compile and every
-            // tab was refused. WebKit always gives an HTTP(S) URL a path, so a host is always
-            // followed by ":", "/", "?" or "#".
-            return ["trigger": ["url-filter": "^[a-z][a-z0-9+.-]*://([^/@]*@)?([^/:]*\\.)?" + NSRegularExpression.escapedPattern(for: host) + "\\.*[:/?#]", "url-filter-is-case-sensitive": false], "action": ["type": "block"]]
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: rules), let json = String(data: data, encoding: .utf8) else { completion(nil); return }
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "bullebrowser.destination-policy.v2", encodedContentRuleList: json) { list, error in
+        DestinationContentRules.compile { list, error in
             if let error { NSLog("BulleBrowser destination rules did not compile: %@", error.localizedDescription) }
             DispatchQueue.main.async { self.destinationRules = list; completion(list) }
         }
