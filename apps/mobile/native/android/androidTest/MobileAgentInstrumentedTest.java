@@ -47,7 +47,7 @@ public class MobileAgentInstrumentedTest {
             while (!"true".equals(evaluate(view,"!!window.Capacitor?.Plugins?.MobileAgent"))) { assertTrue("Mobile UI did not initialize",System.currentTimeMillis()<deadline); Thread.sleep(100); }
             String api="window.Capacitor.Plugins.MobileAgent";
             JSONObject state=success(view,api+".getState()");
-            assertFalse(state.getBoolean("browsing")); assertFalse(state.getBoolean("files")); assertFalse(state.getBoolean("externalApps"));
+            assertTrue("Browsing is on after install",state.getBoolean("browsing")); assertFalse(state.getBoolean("files")); assertFalse(state.getBoolean("externalApps"));
             assertTrue(invoke(view,api+".browser({action:'new',url:'https://example.com/'})").has("error"));
             success(view,api+".setAccess({capability:'browsing',enabled:true})");
             assertEquals("notEligible",success(view,api+".declareAdult({isAdult:false})").getString("status"));
@@ -66,6 +66,7 @@ public class MobileAgentInstrumentedTest {
             success(view,api+".setKey({provider:'anthropic',key:''})");
             assertFalse(success(view,api+".getState()").getBoolean("hasKeyAnthropic"));
             success(view,api+".setAccess({capability:'browsing',enabled:false})");
+            assertFalse("An explicit browsing choice is kept",success(view,api+".getState()").getBoolean("browsing"));
             assertTrue(invoke(view,api+".browser({action:'evaluate',tabId:"+tab+",script:'return document.title;'})").has("error"));
             success(view,api+".clearBrowserData()");
             success(view,api+".declareAdult({isAdult:true})");
