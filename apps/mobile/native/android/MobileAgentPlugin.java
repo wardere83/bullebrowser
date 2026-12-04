@@ -60,6 +60,7 @@ public class MobileAgentPlugin extends Plugin {
     // handed to the page once, only after eligibility is confirmed again with file access on.
     private static final long PICKED_FILE_TTL_MS = 600000;
     private static final int PICKED_FILE_MAX_BYTES = 100000;
+    private String filePickCallId;
     private String pickedName = null, pickedText = null;
     private long pickedAt = 0;
     private void discardPickedFile() { pickedName = null; pickedText = null; pickedAt = 0; }
@@ -84,6 +85,7 @@ public class MobileAgentPlugin extends Plugin {
         getActivity().runOnUiThread(() -> {
             Boolean adult = call.getBoolean("isAdult");
             if (adult == null || !foreground) { call.reject("Confirm your age while the app is open."); return; }
+            if (!adult) { filePickCallId = null; discardPickedFile(); }
             ageEligible = adult; ageStatus = adult ? "eligible" : "notEligible"; call.resolve(ageSnapshot());
         });
     }
@@ -93,16 +95,26 @@ public class MobileAgentPlugin extends Plugin {
     @PluginMethod public void pickTextFile(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             if (!ageEligible || !foreground || !allowed("files")) { call.reject("Allow files in Settings and confirm your age first."); return; }
+            if (filePickCallId != null) { call.reject("A file selection is already in progress."); return; }
             discardPickedFile();
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
             intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"text/plain", "text/markdown", "text/x-markdown", "text/csv", "text/comma-separated-values"});
-            startActivityForResult(call, intent, "filePicked");
+            filePickCallId = call.getCallbackId();
+            try { startActivityForResult(call, intent, "filePicked"); }
+            catch (android.content.ActivityNotFoundException error) {
+                filePickCallId = null;
+                call.reject("No file picker is available on this device.");
+                getBridge().releaseCall(call);
+            }
         });
     }
     @com.getcapacitor.annotation.ActivityCallback private void filePicked(PluginCall call, androidx.activity.result.ActivityResult result) {
         if (call == null) return;
+        if (!call.getCallbackId().equals(filePickCallId)) {
+            call.resolve(new JSObject().put("picked", false)); getBridge().releaseCall(call); return;
+        }
         Uri uri = result.getResultCode() == android.app.Activity.RESULT_OK && result.getData() != null ? result.getData().getData() : null;
-        if (uri == null) { call.resolve(new JSObject().put("picked", false)); getBridge().releaseCall(call); return; }
+        if (uri == null) { filePickCallId = null; call.resolve(new JSObject().put("picked", false)); getBridge().releaseCall(call); return; }
         final android.content.ContentResolver resolver = getContext().getContentResolver();
         network.execute(() -> {
             String name = null, text = null, problem = null;
@@ -120,8 +132,18 @@ public class MobileAgentPlugin extends Plugin {
             } catch (Exception error) { problem = "The selected file could not be read."; }
             final String fileName = name, fileText = text, fileProblem = problem;
             handler.post(() -> {
-                if (fileProblem != null) call.reject(fileProblem);
-                else { pickedName = fileName; pickedText = fileText; pickedAt = SystemClock.elapsedRealtime(); call.resolve(new JSObject().put("picked", true)); }
+                if (!call.getCallbackId().equals(filePickCallId)) {
+                    call.resolve(new JSObject().put("picked", false)); getBridge().releaseCall(call); return;
+                }
+                filePickCallId = null;
+                if (!allowed("files")) call.resolve(new JSObject().put("picked", false));
+                else if (fileProblem != null) call.reject(fileProblem);
+                else {
+                    long chosenAt = SystemClock.elapsedRealtime();
+                    pickedName = fileName; pickedText = fileText; pickedAt = chosenAt;
+                    handler.postDelayed(() -> { if (pickedAt == chosenAt) discardPickedFile(); }, PICKED_FILE_TTL_MS);
+                    call.resolve(new JSObject().put("picked", true));
+                }
                 getBridge().releaseCall(call);
             });
         });
@@ -138,16 +160,24 @@ public class MobileAgentPlugin extends Plugin {
     }
     private boolean allowed(String capability) { return prefs.getBoolean(capability, false); }
     private void notifyTabs() { notifyListeners("tabsChanged", new JSObject()); }
-    // Page alert()/confirm(): only the visible, active tab's top-level page may show one, one at
-    // a time, while the user is eligible. Hidden tabs and embedded frames are answered "Cancel".
+    private boolean canShowPageDialog(WebView page, String tabId, String url) {
+        return url != null && url.equals(page.getUrl()) && ageEligible && foreground &&
+            allowed("browsing") && visible && tabId.equals(active) && tabs.get(tabId) == page &&
+            page.getVisibility() == View.VISIBLE && getActivity() != null;
+    }
+    // WebChromeClient reports a URL, not a frame identity. Decline requests reported for
+    // a different URL, and only present dialogs for the visible, active tab.
     private boolean pageDialog(WebView page, String tabId, String frameUrl, String message, boolean cancellable, android.webkit.JsResult result) {
-        boolean topLevel = frameUrl != null && frameUrl.equals(page.getUrl());
-        if (dialogOpen || !topLevel || !ageEligible || !foreground || !visible || !tabId.equals(active) || tabs.get(tabId) != page || page.getVisibility() != View.VISIBLE || getActivity() == null) { result.cancel(); return true; }
+        if (dialogOpen || !canShowPageDialog(page, tabId, frameUrl)) { result.cancel(); return true; }
         dialogOpen = true;
+        int revision = ageRevision;
         String host = Uri.parse(frameUrl).getHost();
         String text = message == null ? "" : message.length() > 1000 ? message.substring(0, 1000) : message;
         AlertDialog.Builder builder = new AlertDialog.Builder(getActivity()).setTitle(host == null ? "This page says" : host).setMessage(text)
-            .setPositiveButton("OK", (dialog, which) -> result.confirm())
+            .setPositiveButton("OK", (dialog, which) -> {
+                if (ageRevision == revision && canShowPageDialog(page, tabId, frameUrl)) result.confirm();
+                else result.cancel();
+            })
             .setOnCancelListener(dialog -> result.cancel())
             .setOnDismissListener(dialog -> dialogOpen = false);
         if (cancellable) builder.setNegativeButton("Cancel", (dialog, which) -> result.cancel());
@@ -183,7 +213,16 @@ public class MobileAgentPlugin extends Plugin {
         String capability = call.getString("capability", ""); Boolean enabled = call.getBoolean("enabled");
         if (!(capability.equals("browsing") || capability.equals("files") || capability.equals("externalApps")) || enabled == null) { call.reject("Invalid access setting."); return; }
         prefs.edit().putBoolean(capability, enabled).apply();
-        getActivity().runOnUiThread(() -> { if (capability.equals("files") && !enabled) discardPickedFile(); if (capability.equals("browsing") && !enabled) { visible = false; for (PluginCall waiting : pending.values()) waiting.reject("Browsing was turned off."); pending.clear(); for (WebView view : tabs.values()) { view.stopLoading(); view.setVisibility(View.GONE); } } call.resolve(); });
+        getActivity().runOnUiThread(() -> {
+            if (capability.equals("files") && !enabled) { filePickCallId = null; discardPickedFile(); }
+            if (capability.equals("browsing") && !enabled) {
+                visible = false;
+                for (PluginCall waiting : pending.values()) waiting.reject("Browsing was turned off.");
+                pending.clear();
+                for (WebView view : tabs.values()) { view.stopLoading(); view.setVisibility(View.GONE); }
+            }
+            call.resolve();
+        });
     }
     @PluginMethod public void setConnectors(PluginCall call) {
         JSArray enabled = call.getArray("enabled"), custom = call.getArray("custom");
@@ -404,6 +443,7 @@ public class MobileAgentPlugin extends Plugin {
         }).setOnCancelListener(dialog -> call.reject("Opening cancelled.")).show());
     }
     @Override protected void handleOnDestroy() {
+        filePickCallId = null;
         discardPickedFile();
         for (HttpURLConnection connection : requests.values()) connection.disconnect(); requests.clear(); network.shutdownNow();
         for (WebView view : tabs.values()) { view.stopLoading(); ((ViewGroup)view.getParent()).removeView(view); view.destroy(); } tabs.clear();

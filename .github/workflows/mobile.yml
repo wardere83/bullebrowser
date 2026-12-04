@@ -74,7 +74,7 @@ jobs:
           name: android-native-device-test-results
           path: apps/mobile/android/app/build/reports/androidTests/
   ios:
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -86,6 +86,40 @@ jobs:
       - run: pnpm --filter @bullebrowser/mobile native:init ios
       - run: xcodebuild -project App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/bullebrowser-ios CODE_SIGNING_ALLOWED=NO build
         working-directory: apps/mobile/ios/App
+      - name: Launch the native app on an iPhone simulator
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=/tmp/bullebrowser-ios/Build/Products/Debug-iphonesimulator/App.app
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json
+          import sys
+
+          simulator = next((device for runtime in json.load(sys.stdin)["devices"].values()
+                            for device in runtime if device["name"].startswith("iPhone")), None)
+          if not simulator:
+              raise SystemExit("No available iPhone simulator on the runner.")
+          print(simulator["udid"])
+          ')
+          trap 'xcrun simctl shutdown "$device" >/dev/null 2>&1 || true' EXIT
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          launch=$(xcrun simctl launch "$device" "$bundle_id")
+          pid=${launch##*: }
+          [[ $pid =~ ^[0-9]+$ ]]
+          sleep 5
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "::error::BulleBrowser exited immediately after launch."
+            exit 1
+          fi
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/BulleBrowser-iOS-launch.png"
+          echo "BulleBrowser launched and stayed running on the iPhone simulator."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-native-launch-evidence
+          path: ${{ runner.temp }}/BulleBrowser-iOS-launch.png
       - uses: actions/upload-artifact@v4
         with:
           name: ios-simulator-for-qa-not-store-release

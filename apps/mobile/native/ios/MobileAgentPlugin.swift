@@ -354,7 +354,11 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         }
         // A tapped mailto:, tel: or Maps link is offered to the system after review, as the
         // "Open links in other apps" setting describes; it never opens silently.
-        if !permitted, isMainFrame, navigationAction.navigationType == .linkActivated, tabId(webView) == active, visible, !webView.isHidden, ageEligible, allowed("externalApps"), let url = url, MobileAgentPlugin.externalSchemes.contains(scheme) {
+        if !permitted, isMainFrame,
+           navigationAction.navigationType == .linkActivated,
+           tabId(webView) == active, visible, !webView.isHidden, ageEligible, inForeground,
+           allowed("browsing"), allowed("externalApps"),
+           let url = url, Self.externalSchemes.contains(scheme) {
             confirmExternal(url, revision: ageRevision) { _ in }
         }
         decisionHandler(permitted ? .allow : .cancel)
@@ -375,10 +379,17 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
     // Only the visible, active tab's top-level page may show a dialog; hidden tabs and
     // embedded frames are answered "Cancel" without any UI.
     private func presentPanel(_ webView: WKWebView, frame: WKFrameInfo, message: String, cancellable: Bool, completion: @escaping (Bool) -> Void) {
-        guard frame.isMainFrame, let id = tabId(webView), id == active, visible, !webView.isHidden, let presenter = bridge?.viewController, presenter.presentedViewController == nil, ageEligible, inForeground else { completion(false); return }
+        guard frame.isMainFrame, let id = tabId(webView), id == active, visible, !webView.isHidden,
+              let presenter = bridge?.viewController, presenter.presentedViewController == nil,
+              ageEligible, inForeground, allowed("browsing") else { completion(false); return }
+        let revision = ageRevision
         let alert = UIAlertController(title: webView.url?.host, message: String(message.prefix(1000)), preferredStyle: .alert)
         if cancellable { alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completion(false) }) }
-        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completion(true) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self, weak webView] _ in
+            guard let self, let webView else { completion(false); return }
+            completion(self.ageRevision == revision && self.ageEligible && self.inForeground &&
+                       self.visible && !webView.isHidden && self.active == id && self.tabs[id] === webView)
+        })
         presenter.present(alert, animated: true)
     }
     // iOS reclaims a page's web content process under memory pressure, leaving a blank tab.

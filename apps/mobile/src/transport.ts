@@ -47,7 +47,7 @@ export function nativeModelFetch(
           provider,
           body: init.body,
           requestId,
-          ...(beta && /^[a-z0-9-]+(,[a-z0-9-]+)*$/.test(beta) ? { beta } : {}),
+          ...(beta ? { beta } : {}),
         }),
         new Promise<never>((_resolve, reject) => {
           abortReject = reject;
@@ -67,7 +67,10 @@ export function nativeModelFetch(
 
 function betaHeader(headers: HeadersInit | undefined): string | null {
   try {
-    return new Headers(headers).get('anthropic-beta');
+    const value = new Headers(headers).get('anthropic-beta');
+    if (!value || value.length > 512) return null;
+    const tokens = value.split(',').map((token) => token.trim());
+    return tokens.every((token) => /^[a-z0-9-]+$/.test(token)) ? tokens.join(',') : null;
   } catch {
     // A malformed header is never forwarded; the request still goes without it.
     return null;

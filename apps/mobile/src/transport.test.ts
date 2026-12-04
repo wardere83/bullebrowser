@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { nativeModelFetch } from './transport';
 import type { NativeMobile } from './native';
 import { ModelSharingConsent } from './ai-sharing';
-import { createOpenAiCompletion } from '@bullebrowser/agent-core';
+import { createOpenAiCompletion, DEFAULT_MODEL, runAgent } from '@bullebrowser/agent-core';
+import { MobileRuntime } from './runtime';
 
 describe('native assistant transport', () => {
   it('forwards model body only; never passes JS authorization headers to a page', async () => {
@@ -136,7 +137,7 @@ describe('native assistant transport', () => {
     const fetch = nativeModelFetch({ requestModel } as unknown as NativeMobile, () => true);
     await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
-      headers: new Headers({ 'anthropic-beta': 'feature-a,feature-b', 'x-api-key': 'secret' }),
+      headers: new Headers({ 'anthropic-beta': 'feature-a, feature-b', 'x-api-key': 'secret' }),
       body: '{}',
     });
     expect(requestModel).toHaveBeenLastCalledWith({
@@ -148,6 +149,12 @@ describe('native assistant transport', () => {
     await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'anthropic-beta': 'bad value\r\nx-evil: 1' },
+      body: '{}',
+    });
+    expect(requestModel.mock.lastCall?.[0]).not.toHaveProperty('beta');
+    await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'anthropic-beta': 'a'.repeat(513) },
       body: '{}',
     });
     expect(requestModel.mock.lastCall?.[0]).not.toHaveProperty('beta');
@@ -182,5 +189,63 @@ describe('native assistant transport', () => {
       'tool_calls',
     );
     await expect(send()).rejects.toThrow();
+  });
+  it('delivers a streamed Claude turn through the SDK with its beta features intact', async () => {
+    const text = 'Thank you for reviewing the application.';
+    const events = [
+      {
+        type: 'message_start',
+        message: {
+          id: 'msg_test',
+          type: 'message',
+          role: 'assistant',
+          model: DEFAULT_MODEL,
+          content: [],
+          stop_reason: null,
+          stop_sequence: null,
+          usage: { input_tokens: 5, output_tokens: 1 },
+        },
+      },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 6 } },
+      { type: 'message_stop' },
+    ];
+    const body = events
+      .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+      .join('');
+    const requestModel = vi.fn(async () => ({
+      status: 200,
+      body,
+      headers: { 'content-type': 'text/event-stream' },
+    }));
+    const native = { requestModel } as unknown as NativeMobile;
+    const signal = new AbortController().signal;
+    const result = await runAgent({
+      model: DEFAULT_MODEL,
+      apiKey: 'native-vault-managed',
+      modelFetch: nativeModelFetch(native, () => true),
+      history: [],
+      systemPrompt: '',
+      userMessage: 'Write a short thank-you note.',
+      pageContext: false,
+      strategyPanel: false,
+      context: {
+        activeTabId: '',
+        signal,
+        runtime: new MobileRuntime(native, async () => false, signal, async () => {}),
+      },
+      onStep: () => {},
+    });
+    expect(result).toBe(text);
+    expect(requestModel).toHaveBeenCalledOnce();
+    expect(requestModel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'anthropic',
+        beta: expect.stringContaining('thinking-binding-controls-'),
+      }),
+    );
+    expect(JSON.stringify(requestModel.mock.calls)).not.toContain('native-vault-managed');
   });
 });

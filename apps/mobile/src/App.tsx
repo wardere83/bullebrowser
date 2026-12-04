@@ -202,9 +202,13 @@ export function App() {
    */
   async function claimPickedFile() {
     if (!isAndroid || !ageAllowed.current) return;
+    const revision = ageRevision.current;
     try {
       const file = await Mobile.takePickedFile();
-      if (file.name !== undefined && file.text !== undefined)
+      if (
+        revision === ageRevision.current && ageAllowed.current &&
+        file.name !== undefined && file.text !== undefined
+      )
         setFiles([{ name: file.name, text: file.text }]);
     } catch {
       // Not eligible yet: native keeps the file for the next confirmed age check.
