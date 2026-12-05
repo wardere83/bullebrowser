@@ -129,8 +129,8 @@ export default function PrivacyPage() {
         <h2>Included AI access on iPhone and iPad</h2>
         <p>
           You can use the included AI allowance without a BulleBrowser account or your own API
-          key. With your permission, BulleBrowser sends task content through its Cloudflare-hosted
-          relay to the selected AI provider and returns the response to your device. The relay
+          key. With your permission, BulleBrowser sends task content through its relay to
+          the selected AI provider and returns the response to your device. The relay
           does not store task content. The provider’s own data handling and retention terms apply.
         </p>
         <p>
