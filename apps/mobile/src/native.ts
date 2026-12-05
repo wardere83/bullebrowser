@@ -44,6 +44,8 @@ export interface NativeMobile {
     requestId: string;
     /** Anthropic beta feature list; native validates it and ignores every other header. */
     beta?: string;
+    /** One id per user task, so included access counts a task once however many calls it makes. */
+    turn?: string;
   }): Promise<{ status: number; body: string; headers?: Record<string, string> }>;
   cancelModel(input: { requestId: string }): Promise<void>;
   browser(input: {

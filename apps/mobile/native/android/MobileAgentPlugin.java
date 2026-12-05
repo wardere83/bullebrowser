@@ -72,6 +72,15 @@ public class MobileAgentPlugin extends Plugin {
         prefs = getContext().getSharedPreferences("bullebrowser-mobile", 0);
         if (prefs.getBoolean("ageVerified", false)) { ageEligible = true; ageStatus = "eligible"; }
     }
+    static final String GATEWAY_BASE = "https://ai.bullebrowser.com";
+    /** A random id for this install, used only to meter the included free allowance. */
+    private String installId() {
+        String saved = prefs.getString("installId", null);
+        if (saved != null) return saved;
+        String fresh = java.util.UUID.randomUUID().toString();
+        prefs.edit().putString("installId", fresh).apply();
+        return fresh;
+    }
     private void cancelModelRequests() {
         for (Map.Entry<String, HttpURLConnection> entry : requests.entrySet()) { cancelled.add(entry.getKey()); network.execute(entry.getValue()::disconnect); }
     }
@@ -268,24 +277,34 @@ public class MobileAgentPlugin extends Plugin {
     @PluginMethod public void requestModel(PluginCall call) {
         if (!ageEligible || !foreground) { call.reject("Confirm adult eligibility before using AI."); return; }
         final int requestAgeRevision = ageRevision;
-        String provider = call.getString("provider", ""), body = call.getString("body", ""), id = call.getString("requestId", ""), beta = call.getString("beta", "");
+        String provider = call.getString("provider", ""), body = call.getString("body", ""), id = call.getString("requestId", ""), beta = call.getString("beta", ""), turn = call.getString("turn", "");
         if (!(provider.equals("anthropic") || provider.equals("openai")) || body.length() > 2_000_000 || id.isEmpty()) { call.reject("Invalid assistant request."); return; }
         network.execute(() -> {
             HttpURLConnection connection = null;
             try {
                 if (!ageEligible || !foreground || requestAgeRevision != ageRevision) throw new Exception();
                 new JSONObject(body);
-                String secret = key(provider); if (secret == null) throw new Exception();
-                String endpoint = provider.equals("anthropic") ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/chat/completions";
+                // Own key: straight to the provider. No key: BulleBrowser's included-access gateway,
+                // which adds Bulle's key server-side and meters a free allowance per install.
+                String secret = key(provider);
+                String path = provider.equals("anthropic") ? "v1/messages" : "v1/chat/completions";
+                String endpoint = secret != null
+                    ? (provider.equals("anthropic") ? "https://api.anthropic.com/" : "https://api.openai.com/") + path
+                    : GATEWAY_BASE + "/v1/" + provider + "/" + path;
                 connection = (HttpURLConnection) new URL(endpoint).openConnection();
                 connection.setInstanceFollowRedirects(false); connection.setRequestMethod("POST"); connection.setConnectTimeout(15000); connection.setReadTimeout(90000); connection.setDoOutput(true);
                 connection.setRequestProperty("Content-Type", "application/json");
+                if (secret == null) {
+                    connection.setRequestProperty("x-bulle-install", installId());
+                    if (turn != null && turn.matches("[A-Za-z0-9-]{8,64}")) connection.setRequestProperty("x-bulle-turn", turn);
+                }
                 if (provider.equals("anthropic")) {
-                    connection.setRequestProperty("x-api-key", secret); connection.setRequestProperty("anthropic-version", "2023-06-01");
+                    if (secret != null) connection.setRequestProperty("x-api-key", secret);
+                    connection.setRequestProperty("anthropic-version", "2023-06-01");
                     // Only the validated beta feature list is forwarded from JS.
                     if (beta != null && beta.length() <= 512 && beta.matches("[a-z0-9-]+(,[a-z0-9-]+)*")) connection.setRequestProperty("anthropic-beta", beta);
                 }
-                else connection.setRequestProperty("Authorization", "Bearer " + secret);
+                else if (secret != null) connection.setRequestProperty("Authorization", "Bearer " + secret);
                 if (cancelled.contains(id) || !ageEligible || !foreground || requestAgeRevision != ageRevision) throw new Exception();
                 requests.put(id, connection);
                 if (cancelled.contains(id) || !ageEligible || !foreground || requestAgeRevision != ageRevision) throw new Exception();
@@ -297,12 +316,12 @@ public class MobileAgentPlugin extends Plugin {
                 if (!ageEligible || !foreground || requestAgeRevision != ageRevision) throw new Exception();
                 // Streamed replies are text/event-stream; JS needs the real type and the retry headers.
                 JSObject headers = new JSObject();
-                for (String name : new String[] {"content-type", "request-id", "retry-after", "retry-after-ms", "x-should-retry"}) {
+                for (String name : new String[] {"content-type", "request-id", "retry-after", "retry-after-ms", "x-should-retry", "x-bulle-remaining"}) {
                     String value = connection.getHeaderField(name);
                     if (value != null) headers.put(name, value);
                 }
                 call.resolve(new JSObject().put("status", status).put("body", output.toString("UTF-8")).put("headers", headers));
-            } catch (Exception error) { call.reject("Assistant request failed or was stopped. Check the key and try again."); }
+            } catch (Exception error) { call.reject("Assistant request failed or was stopped. Check your connection and try again."); }
             finally { requests.remove(id); cancelled.remove(id); if (connection != null) connection.disconnect(); }
         });
     }

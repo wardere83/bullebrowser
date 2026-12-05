@@ -6,6 +6,7 @@ import { AI_PROVIDERS } from './ai-sharing';
 export function nativeModelFetch(
   native: NativeMobile,
   hasConsent: (provider: ProviderId) => boolean,
+  options: { turn?: string; onRemaining?: (remaining: number) => void } = {},
 ): typeof fetch {
   return async (input, init) => {
     const url = new URL(
@@ -48,6 +49,7 @@ export function nativeModelFetch(
           body: init.body,
           requestId,
           ...(beta ? { beta } : {}),
+          ...(options.turn ? { turn: options.turn } : {}),
         }),
         new Promise<never>((_resolve, reject) => {
           abortReject = reject;
@@ -57,6 +59,8 @@ export function nativeModelFetch(
       // Streamed replies arrive as text/event-stream. Labelling them JSON made the OpenAI
       // client parse an event stream as JSON and fail every mobile task.
       const headers = new Headers(result.headers ?? {});
+      const remaining = Number.parseInt(headers.get('x-bulle-remaining') ?? '', 10);
+      if (Number.isFinite(remaining) && remaining >= 0) options.onRemaining?.(remaining);
       if (!headers.has('content-type')) headers.set('content-type', 'application/json');
       return new Response(result.body, { status: result.status, headers });
     } finally {

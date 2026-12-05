@@ -52,6 +52,13 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         if Thread.isMainThread { expireAgeEligibility() }
         else { DispatchQueue.main.async { self.expireAgeEligibility() } }
     }
+    static let gatewayBase = "https://ai.bullebrowser.com"
+    /// A random id for this install, used only to meter the included free allowance.
+    private func installId() -> String {
+        let name = prefix + "installId"
+        if let saved = prefs.string(forKey: name) { return saved }
+        let fresh = UUID().uuidString; prefs.set(fresh, forKey: name); return fresh
+    }
     private func cancelModelRequests() { requests.values.forEach { $0.cancel() }; requests.removeAll() }
     private func rememberAge(_ eligible: Bool) {
         if eligible { prefs.set(true, forKey: ageVerifiedKey) } else { prefs.removeObject(forKey: ageVerifiedKey) }
@@ -180,17 +187,28 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         guard authorization.eligible else { call.reject("Confirm adult eligibility before using AI."); return }
         DispatchQueue.main.async {
             guard self.ageEligible, self.ageRevision == authorization.revision, self.inForeground else { call.reject("Confirm adult eligibility before using AI."); return }
-            guard let secret = self.key(provider) else { call.reject("Connect an assistant key before starting this task."); return }
             guard self.requests.isEmpty else { call.reject("An assistant request is already running."); return }
-            let endpoint = provider == "anthropic" ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/chat/completions"
+            // With the user's own key, requests go straight to the provider. Without one, they go
+            // through BulleBrowser's included-access gateway, which adds Bulle's key server-side
+            // and meters a free allowance per install. No key is ever stored in the app for it.
+            let secret = self.key(provider)
+            let path = provider == "anthropic" ? "v1/messages" : "v1/chat/completions"
+            let endpoint = secret != nil
+                ? (provider == "anthropic" ? "https://api.anthropic.com/" : "https://api.openai.com/") + path
+                : Self.gatewayBase + "/v1/" + provider + "/" + path
             var request = URLRequest(url: URL(string: endpoint)!); request.httpMethod = "POST"; request.httpBody = data
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if secret == nil {
+                request.setValue(self.installId(), forHTTPHeaderField: "x-bulle-install")
+                if let turn = call.getString("turn"), turn.range(of: "^[A-Za-z0-9-]{8,64}$", options: .regularExpression) != nil { request.setValue(turn, forHTTPHeaderField: "x-bulle-turn") }
+            }
             if provider == "anthropic" {
-                request.setValue(secret, forHTTPHeaderField: "x-api-key"); request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+                if let secret { request.setValue(secret, forHTTPHeaderField: "x-api-key") }
+                request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
                 // Only the beta feature list is forwarded; every other JS header is ignored.
                 if let beta = call.getString("beta"), beta.count <= 512, beta.range(of: "^[a-z0-9-]+(,[a-z0-9-]+)*$", options: .regularExpression) != nil { request.setValue(beta, forHTTPHeaderField: "anthropic-beta") }
             }
-            else { request.setValue("Bearer " + secret, forHTTPHeaderField: "Authorization") }
+            else if let secret { request.setValue("Bearer " + secret, forHTTPHeaderField: "Authorization") }
             let task = self.modelSession.dataTask(with: request) { data, response, error in
                 DispatchQueue.main.async {
                     self.requests.removeValue(forKey: id)
@@ -199,7 +217,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
                     // Streamed replies are text/event-stream; the JS client needs the real type,
                     // and the SDK's retry logic reads the retry headers.
                     var headers = JSObject()
-                    for name in ["content-type", "request-id", "retry-after", "retry-after-ms", "x-should-retry"] {
+                    for name in ["content-type", "request-id", "retry-after", "retry-after-ms", "x-should-retry", "x-bulle-remaining"] {
                         if let value = response.value(forHTTPHeaderField: name) { headers[name] = value }
                     }
                     call.resolve(["status": response.statusCode, "body": text, "headers": headers])
