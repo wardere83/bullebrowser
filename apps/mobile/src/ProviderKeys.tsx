@@ -108,9 +108,9 @@ export function ProviderKeys({
     <section className="settings-section" aria-labelledby="keys-title">
       <h2 id="keys-title">AI provider keys</h2>
       <p>
-        Add a key for either provider, or both. Keys are kept in your device’s protected credential
-        store and sent only to that provider to authorize requests. We ask before sharing a task
-        with a provider for the first time.
+        Optional. Without a key, BulleBrowser uses its included access, a free allowance of research
+        tasks on this device. Add your own key for unlimited use: keys are kept in your device’s
+        protected credential store and sent only to that provider.
       </p>
       {(['anthropic', 'openai'] as const).map((provider) => (
         <ProviderKey

@@ -21,10 +21,10 @@ export default function PrivacyPage() {
           <a href={'mailto:' + product.contactEmail}>{product.contactEmail}</a>.
         </p>
         <p>
-          Browsing and connected AI requests are made from your device to the destination service.
-          Bulle Consulting does not operate a proxy that receives those browsing requests or AI
-          conversations. Information can nevertheless leave your device when you visit websites,
-          search, use a connected AI provider, send desktop feedback, or contact us.
+          Browsing requests go from your device to the destination website. AI requests made with
+          your own API key go directly to your provider. Included-access AI requests go through
+          the BulleBrowser relay described below. Information can also leave your device when you
+          search, send desktop feedback, or contact us.
         </p>
 
         <h2>Mobile age requirement</h2>
@@ -124,6 +124,22 @@ export default function PrivacyPage() {
           available on that page may become part of the task. External links can also open another
           app after you review the destination. Those services have their own terms and privacy
           practices.
+        </p>
+
+        <h2>Included AI access on iPhone and iPad</h2>
+        <p>
+          You can use the included AI allowance without a BulleBrowser account or your own API
+          key. With your permission, BulleBrowser sends task content through its Cloudflare-hosted
+          relay to the selected AI provider and returns the response to your device. The relay
+          does not store task content. The provider’s own data handling and retention terms apply.
+        </p>
+        <p>
+          The relay stores a random installation ID and a task count to manage the free allowance.
+          It remembers task IDs for 24 hours to count each task once. To prevent abuse and manage
+          capacity, it also keeps daily counters keyed by IP address for up to 26 hours per write
+          and service-wide monthly counters for up to 40 days per write. These records are used
+          to operate the service. We do not associate the installation ID with your identity or
+          use it for tracking.
         </p>
 
         <h2>Your connected AI provider</h2>

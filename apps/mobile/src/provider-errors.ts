@@ -50,6 +50,13 @@ export function friendlyTaskError(message: string, provider: ProviderId): string
   const name = AI_PROVIDERS[provider].name;
   const status = /^(\d{3})\b/.exec(message.trim())?.[1];
   const lower = message.toLowerCase();
+  // Included access (BulleBrowser's gateway) answers in its own words.
+  if (lower.includes('trial_exhausted'))
+    return 'You have used your free BulleBrowser research tasks on this device. Add your own Anthropic or OpenAI key in Settings → AI provider keys to keep going.';
+  if (status === '402' || lower.includes('"capacity"'))
+    return 'BulleBrowser’s included AI access is at capacity right now. Try again later, or add your own key in Settings → AI provider keys.';
+  if (lower.includes('gateway_unconfigured') || lower.includes('model_not_allowed'))
+    return `BulleBrowser’s included access is not available for this assistant right now. Choose another assistant, or add your own ${name} key in Settings → AI provider keys.`;
   if (
     status === '401' ||
     lower.includes('authentication_error') ||

@@ -234,7 +234,12 @@ describe('native assistant transport', () => {
       context: {
         activeTabId: '',
         signal,
-        runtime: new MobileRuntime(native, async () => false, signal, async () => {}),
+        runtime: new MobileRuntime(
+          native,
+          async () => false,
+          signal,
+          async () => {},
+        ),
       },
       onStep: () => {},
     });

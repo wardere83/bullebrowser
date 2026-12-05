@@ -1,19 +1,25 @@
 name = "bullebrowser-gateway"
 main = "src/worker.mjs"
 compatibility_date = "2024-11-01"
+workers_dev = true
+
+# The mobile app calls https://ai.bullebrowser.com when no personal key is saved.
+# Needs bullebrowser.com to be a zone on the same Cloudflare account (it is: feedback uses it).
+routes = [{ pattern = "ai.bullebrowser.com", custom_domain = true }]
 
 # Free allowance + spend backstops. Safe to edit.
 [vars]
-FREE_PROMPTS = "15"            # free prompts per install before it asks for a key
-DAILY_IP_LIMIT = "200"         # per-IP request cap per day (abuse backstop)
-MONTHLY_GLOBAL_LIMIT = "5000"  # global request cap per month (spend backstop)
+FREE_PROMPTS = "20"            # free research tasks per install before it asks for a key
+DAILY_IP_LIMIT = "300"         # per-IP model calls per day (abuse backstop)
+MONTHLY_GLOBAL_LIMIT = "20000" # model calls per month across everyone (spend backstop)
+MAX_OUTPUT_TOKENS = "64000"    # output cap per model turn
+ALLOWED_MODELS = "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5,gpt-4o,gpt-4o-mini"
 
-# Metering store. Create it, then paste the id here:
-#   wrangler kv namespace create METER
+# Metering store (created 2026-12-04).
 [[kv_namespaces]]
 binding = "METER"
-id = "PASTE_KV_NAMESPACE_ID_HERE"
+id = "776dcaed976649619656d5008b16c99f"
 
-# Secrets are NOT stored in this file. Set them once (never committed):
-#   wrangler secret put ANTHROPIC_API_KEY
-#   wrangler secret put OPENAI_API_KEY
+# Secrets are NOT stored in this file. Add them in the Cloudflare dashboard
+# (Workers & Pages → bullebrowser-gateway → Settings → Variables and Secrets → Add → Secret)
+# or with:   wrangler secret put ANTHROPIC_API_KEY   /   wrangler secret put OPENAI_API_KEY
