@@ -46,7 +46,7 @@ import { PrivacyFooter } from './PrivacyFooter';
 import { GrantResults } from './GrantResults';
 import { ProviderKeys } from './ProviderKeys';
 import { WelcomeVideo } from './WelcomeVideo';
-import { friendlyTaskError } from './provider-errors';
+import { friendlyTaskError, isKeyRejected } from './provider-errors';
 import { addGrant, loadGrants, storeGrants } from './grants-store';
 
 const MODEL_KEY = 'bullebrowser.mobile.model';
@@ -580,7 +580,27 @@ export function App() {
         setMessages((previous) => [...previous, { role: 'assistant', content: lastText }]);
       if (abort.signal.aborted) setStatus('Stopped.');
       else {
-        setError(friendlyTaskError((err as Error).message, provider));
+        const message = (err as Error).message;
+        const name = AI_PROVIDERS[provider].name;
+        if (isKeyRejected(message) && !included) {
+          // A rejected saved key would fail every task. Remove it so the next run uses
+          // BulleBrowser's included access (after its own sharing notice) instead.
+          try {
+            await Mobile.setKey({ provider, key: '' });
+            // The earlier approval was for direct sending; included access shows its own notice.
+            consent.current.revoke(provider);
+            setState(await Mobile.getState());
+            setError(
+              `${name} did not accept the saved API key, so BulleBrowser removed it. Tap Run again to continue with BulleBrowser’s included access, or add a new ${name} key in Settings → AI provider keys.`,
+            );
+          } catch {
+            setError(friendlyTaskError(message, provider));
+          }
+        } else if (isKeyRejected(message)) {
+          setError(
+            'BulleBrowser’s included AI access is temporarily unavailable. Try again in a few minutes, or add your own key in Settings → AI provider keys.',
+          );
+        } else setError(friendlyTaskError(message, provider));
         setStatus('Task needs attention.');
       }
     } finally {

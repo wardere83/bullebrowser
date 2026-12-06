@@ -45,6 +45,13 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
     public override func load() {
         super.load()
         if prefs.bool(forKey: ageVerifiedKey) { ageEligible = true; ageStatus = "eligible" }
+        // Keychain items outlive an uninstall, but app preferences do not. On the first launch of a
+        // fresh install, remove keys left by an earlier install so a stale or rejected key is never
+        // used silently; the app then starts on included access.
+        if !prefs.bool(forKey: prefix + "installed") {
+            ["anthropic", "openai"].forEach { SecItemDelete(credentials($0) as CFDictionary) }
+            prefs.set(true, forKey: prefix + "installed")
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(ageSessionDidEnd(_:)), name: .NSUbiquityIdentityDidChange, object: nil)
     }
     deinit { NotificationCenter.default.removeObserver(self) }
