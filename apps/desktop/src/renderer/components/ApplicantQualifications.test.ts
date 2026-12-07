@@ -63,6 +63,28 @@ describe('applicant qualifications across the Scratchpad and PDF', () => {
     }
   });
 
+  it('withholds the PDF when newer displayed findings have not been saved', () => {
+    const original: AgentStepEvent = { kind: 'strategy', ts: 3, playbook: {
+      opportunity: 'Workforce grant', headline: 'Workforce training', winThemes: [], actions: [],
+      applicantQualifications: [{ requirement: 'Open to nonprofits', sourceUrl: 'https://agency.gov/notice' }],
+    } };
+    const revised: AgentStepEvent = { ...original, ts: 6, playbook: {
+      ...original.playbook,
+      applicantQualifications: [{ requirement: 'Also open to small businesses', sourceUrl: 'https://agency.gov/addendum' }],
+    } };
+    const priorRun = { id: 'first', startedAt: 1, finishedAt: 4, status: 'completed' as const, steps: [original], consents: [] };
+    const nextRun = { ...priorRun, id: 'second', startedAt: 5, finishedAt: 7, steps: [revised] };
+    const conversation: ConversationDetail = { id: 'chat', title: 'Chat', createdAt: 1, updatedAt: 4, messageCount: 0, messages: [], taskRuns: [priorRun] };
+    const exportDisabled = /<button[^>]*disabled=""[^>]*>Export PDF<\/button>/;
+    const pending = renderToStaticMarkup(createElement(SessionScratchpad, { conversation, liveSteps: [revised] }));
+    expect(pending).toContain('Also open to small businesses');
+    expect(pending).toContain('https://agency.gov/addendum');
+    expect(pending).toMatch(exportDisabled);
+    const saved = { ...conversation, updatedAt: 7, taskRuns: [priorRun, nextRun] };
+    const completed = renderToStaticMarkup(createElement(SessionScratchpad, { conversation: saved, liveSteps: [revised] }));
+    expect(completed).not.toMatch(exportDisabled);
+  });
+
   it('shows relevance and missing qualification status for a headline-only live playbook', () => {
     const playbook = { headline: 'Headline only', searchRelevance: 'moderate' as const, winThemes: [], actions: [] };
     const html = renderToStaticMarkup(createElement(StrategyPlaybook, { playbook, live: true }));
