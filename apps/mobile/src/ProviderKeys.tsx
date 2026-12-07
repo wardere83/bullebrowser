@@ -109,8 +109,8 @@ export function ProviderKeys({
       <h2 id="keys-title">AI provider keys</h2>
       <p>
         Optional. Without a key, BulleBrowser uses its included access, a free allowance of research
-        tasks on this device. Add your own key for unlimited use: keys are kept in your device’s
-        protected credential store and sent only to that provider.
+        tasks on this device. Use your own key subject to your provider’s limits. Keys are kept in
+        your device’s protected credential store and sent only to that provider.
       </p>
       {(['anthropic', 'openai'] as const).map((provider) => (
         <ProviderKey

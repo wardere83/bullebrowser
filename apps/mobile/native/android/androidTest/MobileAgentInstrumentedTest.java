@@ -63,12 +63,16 @@ public class MobileAgentInstrumentedTest {
             assertEquals("Example Domain",page.getString("title")); assertFalse(page.getBoolean("hasBridge"));
             success(view,api+".setKey({provider:'anthropic',key:'qa-placeholder-not-a-real-provider-key'})");
             assertTrue(success(view,api+".getState()").getBoolean("hasKeyAnthropic"));
+            assertEquals("AI connection changed. Start the task again to review sharing.",
+                invoke(view,api+".requestModel({provider:'anthropic',route:'included',body:'{}',requestId:'test-included'})").getString("error"));
             // Saving a key no longer repeats the one-time age check, and the result survives.
             assertEquals("eligible",success(view,api+".getAgeEligibility()").getString("status"));
             assertTrue(InstrumentationRegistry.getInstrumentation().getTargetContext().getSharedPreferences("bullebrowser-mobile",0).getBoolean("ageVerified",false));
             assertFalse(invoke(view,api+".browser({action:'list'})").has("error"));
             success(view,api+".setKey({provider:'anthropic',key:''})");
             assertFalse(success(view,api+".getState()").getBoolean("hasKeyAnthropic"));
+            assertEquals("AI connection changed. Start the task again to review sharing.",
+                invoke(view,api+".requestModel({provider:'anthropic',route:'direct',body:'{}',requestId:'test-direct'})").getString("error"));
             success(view,api+".setAccess({capability:'browsing',enabled:false})");
             assertFalse("An explicit browsing choice is kept",success(view,api+".getState()").getBoolean("browsing"));
             assertTrue(invoke(view,api+".browser({action:'evaluate',tabId:"+tab+",script:'return document.title;'})").has("error"));

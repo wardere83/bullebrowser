@@ -5,11 +5,16 @@ import { ModelSharingConsent } from './ai-sharing';
 import { createOpenAiCompletion, DEFAULT_MODEL, runAgent } from '@bullebrowser/agent-core';
 import { MobileRuntime } from './runtime';
 
+const directModelFetch = (
+  native: NativeMobile,
+  hasConsent: Parameters<typeof nativeModelFetch>[1],
+) => nativeModelFetch(native, hasConsent, { route: 'direct' });
+
 describe('native assistant transport', () => {
   it('forwards model body only; never passes JS authorization headers to a page', async () => {
     const requestModel = vi.fn(async () => ({ status: 200, body: '{"ok":true}' }));
     const native = { requestModel } as unknown as NativeMobile;
-    const response = await nativeModelFetch(native, () => true)(
+    const response = await directModelFetch(native, () => true)(
       'https://api.anthropic.com/v1/messages',
       {
         method: 'POST',
@@ -20,6 +25,7 @@ describe('native assistant transport', () => {
     expect(await response.json()).toEqual({ ok: true });
     expect(requestModel).toHaveBeenCalledWith({
       provider: 'anthropic',
+      route: 'direct',
       body: '{"model":"test"}',
       requestId: expect.any(String),
     });
@@ -27,7 +33,7 @@ describe('native assistant transport', () => {
   });
   it('rejects redirects, arbitrary endpoints and URL credentials before native transport', async () => {
     const requestModel = vi.fn();
-    const fetch = nativeModelFetch({ requestModel } as unknown as NativeMobile, () => true);
+    const fetch = directModelFetch({ requestModel } as unknown as NativeMobile, () => true);
     for (const url of [
       'https://evil.com/v1/messages',
       'https://api.anthropic.com.evil.com/v1/messages',
@@ -45,7 +51,7 @@ describe('native assistant transport', () => {
       requestModel: vi.fn(() => new Promise(() => {})),
       cancelModel: vi.fn(async () => {}),
     };
-    const result = nativeModelFetch(native as unknown as NativeMobile, () => true)(
+    const result = directModelFetch(native as unknown as NativeMobile, () => true)(
       'https://api.openai.com/v1/chat/completions',
       { method: 'POST', body: '{}', signal: abort.signal },
     );
@@ -58,7 +64,7 @@ describe('native assistant transport', () => {
     abort.abort();
     const requestModel = vi.fn();
     await expect(
-      nativeModelFetch({ requestModel } as unknown as NativeMobile, () => true)(
+      directModelFetch({ requestModel } as unknown as NativeMobile, () => true)(
         'https://api.openai.com/v1/chat/completions',
         { method: 'POST', body: '{}', signal: abort.signal },
       ),
@@ -68,40 +74,41 @@ describe('native assistant transport', () => {
   it('sends nothing before explicit consent or after declining, then permits the selected provider', async () => {
     const consent = new ModelSharingConsent('anthropic');
     const requestModel = vi.fn(async () => ({ status: 200, body: '{}' }));
-    const fetch = nativeModelFetch({ requestModel } as unknown as NativeMobile, (provider) =>
-      consent.allows(provider),
+    const fetch = directModelFetch({ requestModel } as unknown as NativeMobile, (provider) =>
+      consent.allows(provider, 'direct'),
     );
     const send = () =>
       fetch('https://api.anthropic.com/v1/messages', { method: 'POST', body: '{}' });
     await expect(send()).rejects.toThrow('Allow AI data sharing with Anthropic');
-    await consent.request('anthropic', async () => false);
+    await consent.request('anthropic', 'direct', async () => false);
     await expect(send()).rejects.toThrow('Allow AI data sharing with Anthropic');
     expect(requestModel).not.toHaveBeenCalled();
-    await consent.request('anthropic', async () => true);
+    await consent.request('anthropic', 'direct', async () => true);
     expect((await send()).status).toBe(200);
     expect(requestModel).toHaveBeenCalledTimes(1);
   });
   it('checks consent again for later requests after revocation or a provider change', async () => {
     const consent = new ModelSharingConsent('anthropic');
     const requestModel = vi.fn(async () => ({ status: 200, body: '{}' }));
-    const fetch = nativeModelFetch({ requestModel } as unknown as NativeMobile, (provider) =>
-      consent.allows(provider),
+    const fetch = directModelFetch({ requestModel } as unknown as NativeMobile, (provider) =>
+      consent.allows(provider, 'direct'),
     );
     const send = () =>
       fetch('https://api.anthropic.com/v1/messages', { method: 'POST', body: '{}' });
-    await consent.request('anthropic', async () => true);
+    await consent.request('anthropic', 'direct', async () => true);
     await send();
     consent.revoke();
     await expect(send()).rejects.toThrow('Allow AI data sharing');
-    await consent.request('anthropic', async () => true);
+    await consent.request('anthropic', 'direct', async () => true);
     consent.selectProvider('openai');
-    await consent.request('openai', async () => true);
+    await consent.request('openai', 'direct', async () => true);
     await expect(send()).rejects.toThrow('Allow AI data sharing with Anthropic');
     expect(requestModel).toHaveBeenCalledTimes(1);
     await fetch('https://api.openai.com/v1/chat/completions', { method: 'POST', body: '{}' });
     expect(requestModel).toHaveBeenCalledTimes(2);
     expect(requestModel).toHaveBeenLastCalledWith({
       provider: 'openai',
+      route: 'direct',
       body: '{}',
       requestId: expect.any(String),
     });
@@ -113,7 +120,7 @@ describe('native assistant transport', () => {
       body: sse,
       headers: { 'content-type': 'text/event-stream; charset=utf-8', 'request-id': 'req_1' },
     }));
-    const response = await nativeModelFetch(
+    const response = await directModelFetch(
       { requestModel } as unknown as NativeMobile,
       () => true,
     )('https://api.openai.com/v1/chat/completions', { method: 'POST', body: '{"stream":true}' });
@@ -123,7 +130,7 @@ describe('native assistant transport', () => {
   });
   it('defaults to JSON when native reports no content type', async () => {
     const requestModel = vi.fn(async () => ({ status: 200, body: '{}' }));
-    const response = await nativeModelFetch(
+    const response = await directModelFetch(
       { requestModel } as unknown as NativeMobile,
       () => true,
     )('https://api.openai.com/v1/chat/completions', { method: 'POST', body: '{}' });
@@ -134,7 +141,7 @@ describe('native assistant transport', () => {
       status: 200,
       body: '{}',
     }));
-    const fetch = nativeModelFetch({ requestModel } as unknown as NativeMobile, () => true);
+    const fetch = directModelFetch({ requestModel } as unknown as NativeMobile, () => true);
     await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: new Headers({ 'anthropic-beta': 'feature-a, feature-b', 'x-api-key': 'secret' }),
@@ -142,6 +149,7 @@ describe('native assistant transport', () => {
     });
     expect(requestModel).toHaveBeenLastCalledWith({
       provider: 'anthropic',
+      route: 'direct',
       body: '{}',
       requestId: expect.any(String),
       beta: 'feature-a,feature-b',
@@ -179,7 +187,7 @@ describe('native assistant transport', () => {
         { model: 'test', messages: [] },
         new AbortController().signal,
         undefined,
-        nativeModelFetch(
+        directModelFetch(
           { requestModel: async () => ({ status: 200, body, headers }) } as unknown as NativeMobile,
           () => true,
         ),
@@ -225,7 +233,7 @@ describe('native assistant transport', () => {
     const result = await runAgent({
       model: DEFAULT_MODEL,
       apiKey: 'native-vault-managed',
-      modelFetch: nativeModelFetch(native, () => true),
+      modelFetch: directModelFetch(native, () => true),
       history: [],
       systemPrompt: '',
       userMessage: 'Write a short thank-you note.',
