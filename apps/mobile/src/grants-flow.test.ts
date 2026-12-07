@@ -113,7 +113,7 @@ describe('grant results through the real agent loop and native transport', () =>
       expect(JSON.stringify(fourth)).toContain('Official Texas youth education grant details');
       const navigations = browser.mock.calls.filter(([input]) => input.action === 'navigate');
       expect(navigations.map(([input]) => new URL(input.url!).pathname)).toEqual(['/do/search', '/example-grant']);
-      expect(new URL(navigations[0][0].url!).searchParams.get('q')).toContain(query);
+      expect(new URL(navigations[0]![0].url!).searchParams.get('q')).toContain(query);
     } else {
       expect(JSON.stringify(second)).toContain('USER_DECLINED');
       expect(browser).not.toHaveBeenCalled();
