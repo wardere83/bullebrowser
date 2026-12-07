@@ -10,6 +10,7 @@ import {
 import { nativeModelFetch } from './transport';
 import type { NativeMobile } from './native';
 import { MobileRuntime } from './runtime';
+import { mobileSearchTool } from './search';
 
 function sse(events: Record<string, unknown>[]) {
   return events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
@@ -58,6 +59,67 @@ function turn(content: Record<string, unknown>[], stop: string) {
 }
 
 describe('grant results through the real agent loop and native transport', () => {
+  it.each([true, false])('registers keyless search and respects browser permission (allowed: %s)', async (allowed) => {
+    const source = 'https://tea.texas.gov/example-grant';
+    const query = 'youth education grants Texas';
+    const replies = [
+      turn([{ type: 'tool_use', id: 'search_1', name: 'web_search', input: { query } }], 'tool_use'),
+      ...(allowed
+        ? [turn([{ type: 'tool_use', id: 'open_1', name: 'navigate', input: { url: source } }], 'tool_use'),
+           turn([{ type: 'tool_use', id: 'read_1', name: 'read_page', input: {} }], 'tool_use')]
+        : []),
+      turn([{ type: 'text', text: allowed ? 'I read the source.' : 'Browser access was declined.' }], 'end_turn'),
+    ];
+    const requestModel = vi.fn(async (_input: { body: string }) => replies.shift()!);
+    const tab = { id: 'tab', active: true, title: 'Google', url: 'https://www.google.com/' };
+    const browser = vi.fn(async (input: { action: string; url?: string; script?: string }) => {
+      if (input.action === 'list') return { tabs: [{ ...tab }] };
+      if (input.action === 'navigate') {
+        tab.url = input.url!;
+        return { tab: { ...tab } };
+      }
+      if (input.action === 'evaluate') {
+        return input.script?.includes('A search engine')
+          ? { value: [{ text: 'Texas Education Agency', href: source }] }
+          : { value: { text: tab.url === source ? 'Official Texas youth education grant details.' : 'Search results' } };
+      }
+      throw new Error('Unexpected browser action: ' + input.action);
+    });
+    const native = { requestModel, browser, cancelModel: vi.fn() } as unknown as NativeMobile;
+    const signal = new AbortController().signal;
+    const runtime = new MobileRuntime(native, async () => false, signal, async () => {});
+    runtime.activeTabId = tab.id;
+    const requestBrowseAccess = vi.fn(async () => allowed);
+    await runAgent({
+      model: DEFAULT_MODEL,
+      apiKey: 'native-vault-managed',
+      modelFetch: nativeModelFetch(native, () => true, { route: 'included' }),
+      history: [],
+      systemPrompt: GRANT_RESULTS_INSTRUCTION,
+      userMessage: 'Find youth education grants in Texas.',
+      pageContext: false,
+      strategyPanel: false,
+      extraTools: [mobileSearchTool(runtime, signal)],
+      context: { activeTabId: tab.id, signal, runtime },
+      requestBrowseAccess,
+      onStep: () => {},
+    });
+    const [first, second, , fourth] = requestModel.mock.calls.map(([input]) => JSON.parse(input.body));
+    expect(first.tools.map((tool: { name: string }) => tool.name)).toContain('web_search');
+    expect(requestBrowseAccess).toHaveBeenCalledOnce();
+    expect(JSON.stringify(second)).not.toContain('Unknown tool');
+    if (allowed) {
+      expect(JSON.stringify(second)).toContain(source);
+      expect(JSON.stringify(fourth)).toContain('Official Texas youth education grant details');
+      const navigations = browser.mock.calls.filter(([input]) => input.action === 'navigate');
+      expect(navigations.map(([input]) => new URL(input.url!).pathname)).toEqual(['/do/search', '/example-grant']);
+      expect(new URL(navigations[0][0].url!).searchParams.get('q')).toContain(query);
+    } else {
+      expect(JSON.stringify(second)).toContain('USER_DECLINED');
+      expect(browser).not.toHaveBeenCalled();
+    }
+  });
+
   it('saves a grant the model reports, with every stated detail, then finishes', async () => {
     const replies = [
       turn(
