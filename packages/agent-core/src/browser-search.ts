@@ -79,8 +79,19 @@ function sourceUrl(href: string, base: string): URL {
   return new URL(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 }
 
+interface BrowserSearchOptions {
+  runtime: ToolRuntime;
+  activeTabId: () => string;
+  signal: AbortSignal;
+  fundingOnly?: boolean;
+  engines?: SearchEngineId[];
+  /** Native mobile does not reliably submit search-engine-specific forms. */
+  directNavigationOnly?: boolean;
+  presentAction?: (tabId: string, action: string, signal: AbortSignal) => Promise<void>;
+}
+
 /** No hidden HTTP scraping: search is performed in the user's visible tab. */
-export function browserSearch(options: { runtime: ToolRuntime; activeTabId: () => string; signal: AbortSignal; fundingOnly?: boolean; engines?: SearchEngineId[]; presentAction?: (tabId: string, action: string, signal: AbortSignal) => Promise<void> }) {
+export function browserSearch(options: BrowserSearchOptions) {
   const search = searchWith(options);
   return async (query: string, count: number) => {
     let unavailable: EngineUnavailable | undefined;
@@ -97,7 +108,7 @@ export function browserSearch(options: { runtime: ToolRuntime; activeTabId: () =
   };
 }
 
-function searchWith(options: { runtime: ToolRuntime; activeTabId: () => string; signal: AbortSignal; fundingOnly?: boolean; presentAction?: (tabId: string, action: string, signal: AbortSignal) => Promise<void> }) {
+function searchWith(options: BrowserSearchOptions) {
   return async (engine: SearchEngine, query: string, count: number) => {
     const check = () => { if (options.signal.aborted) throw new Error('cancelled'); };
     check();
@@ -127,7 +138,7 @@ function searchWith(options: { runtime: ToolRuntime; activeTabId: () => string; 
     // (a consent screen, a changed page), load the results page directly.
     const { runtime } = options;
     let typed = false;
-    if (typeof runtime.type === 'function' && typeof runtime.pressKey === 'function') {
+    if (!options.directNavigationOnly && typeof runtime.type === 'function' && typeof runtime.pressKey === 'function') {
       await open(engine.home);
       // No box (a consent screen, a redirect): skip typing at once rather than
       // waiting for a field that is not there.

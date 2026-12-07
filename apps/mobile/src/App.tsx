@@ -31,6 +31,7 @@ import {
 } from './native';
 import { MobileRuntime } from './runtime';
 import { nativeModelFetch } from './transport';
+import { mobileSearchTool } from './search';
 import { Connectors } from './Connectors';
 import {
   AI_PROVIDERS,
@@ -540,6 +541,7 @@ export function App() {
         requestBrowseAccess: () =>
           ask('Allow this task to read and operate your visible browser tabs?'),
         extraTools: [
+          mobileSearchTool(runtime, abort.signal),
           ...connectorTools({
             enabled: async () => (await Mobile.getState()).enabledConnectors,
             catalog: async () => [...CONNECTORS, ...(await Mobile.getState()).customConnectors],
