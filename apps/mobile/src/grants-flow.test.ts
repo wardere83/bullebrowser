@@ -87,7 +87,7 @@ describe('grant results through the real agent loop and native transport', () =>
     const result = await runAgent({
       model: DEFAULT_MODEL,
       apiKey: 'native-vault-managed',
-      modelFetch: nativeModelFetch(native, () => true),
+      modelFetch: nativeModelFetch(native, () => true, { route: 'included' }),
       history: [],
       systemPrompt: GRANT_RESULTS_INSTRUCTION,
       userMessage: 'Save the grant you already verified.',

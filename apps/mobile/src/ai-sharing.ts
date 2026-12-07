@@ -19,16 +19,21 @@ export interface ConsentStorage {
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
 }
-const CONSENT_KEY = 'bullebrowser.mobile.aiSharing.v1';
+export type ModelRoute = 'direct' | 'included';
+export function modelRoute(hasKey: boolean): ModelRoute {
+  return hasKey ? 'direct' : 'included';
+}
+type ConsentPair = `${ProviderId}:${ModelRoute}`;
+const CONSENT_KEY = 'bullebrowser.mobile.aiSharing.v2';
 
 /**
- * Permission to send task data to one AI provider. It is asked for each provider separately,
- * remembered on this device until the user revokes it or changes that provider's key, and
+ * Permission to send task data to one AI provider over one disclosed route.
+ * It is remembered on this device until the user revokes it or changes that provider's key, and
  * checked again before every outgoing model request. Permission for one provider never
- * applies to the other.
+ * applies to the other or to another route. Provider-only v1 grants are not reused.
  */
 export class ModelSharingConsent {
-  private granted = new Set<ProviderId>();
+  private granted = new Set<ConsentPair>();
   private revision = 0;
 
   constructor(
@@ -39,7 +44,13 @@ export class ModelSharingConsent {
       const saved: unknown = JSON.parse(storage?.getItem(CONSENT_KEY) ?? '[]');
       if (Array.isArray(saved))
         for (const entry of saved)
-          if (entry === 'anthropic' || entry === 'openai') this.granted.add(entry);
+          if (
+            entry === 'anthropic:direct' ||
+            entry === 'anthropic:included' ||
+            entry === 'openai:direct' ||
+            entry === 'openai:included'
+          )
+            this.granted.add(entry);
     } catch {
       /* A damaged entry grants nothing. */
     }
@@ -63,24 +74,30 @@ export class ModelSharingConsent {
 
   /** Revoke one provider (after its key changes) or, with no argument, every provider. */
   revoke(provider?: ProviderId): void {
-    if (provider) this.granted.delete(provider);
-    else this.granted.clear();
+    if (provider) {
+      this.granted.delete(`${provider}:direct`);
+      this.granted.delete(`${provider}:included`);
+    } else this.granted.clear();
     this.revision++;
     this.persist();
   }
 
-  allows(provider: ProviderId): boolean {
-    return this.granted.has(provider) && this.provider === provider;
+  allows(provider: ProviderId, route: ModelRoute): boolean {
+    return this.granted.has(`${provider}:${route}`) && this.provider === provider;
   }
 
-  async request(provider: ProviderId, ask: () => Promise<boolean>): Promise<boolean> {
+  async request(
+    provider: ProviderId,
+    route: ModelRoute,
+    ask: () => Promise<boolean>,
+  ): Promise<boolean> {
     if (provider !== this.provider) return false;
-    if (this.granted.has(provider)) return true;
+    if (this.granted.has(`${provider}:${route}`)) return true;
     const revision = this.revision;
     const accepted = await ask();
     // A provider/key change or revocation invalidates a pending approval.
     if (!accepted || revision !== this.revision || provider !== this.provider) return false;
-    this.granted.add(provider);
+    this.granted.add(`${provider}:${route}`);
     this.persist();
     return true;
   }

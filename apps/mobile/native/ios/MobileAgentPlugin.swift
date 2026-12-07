@@ -171,7 +171,12 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         guard let provider = call.getString("provider"), ["anthropic", "openai"].contains(provider), let value = call.getString("key")?.trimmingCharacters(in: .whitespacesAndNewlines), value.count <= 512 else { call.reject("Invalid assistant credential."); return }
         let query = credentials(provider)
         // A key change stops AI requests in flight; the one-time age check is not repeated.
-        if value.isEmpty { SecItemDelete(query as CFDictionary); DispatchQueue.main.async { self.cancelModelRequests(); call.resolve() }; return }
+        if value.isEmpty {
+            let deletion = SecItemDelete(query as CFDictionary)
+            guard deletion == errSecSuccess || deletion == errSecItemNotFound else { call.reject("The device could not remove this key."); return }
+            DispatchQueue.main.async { self.cancelModelRequests(); call.resolve() }
+            return
+        }
         let update: [String: Any] = [kSecValueData as String: Data(value.utf8)]
         var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound {
@@ -182,7 +187,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
         if status == errSecSuccess { DispatchQueue.main.async { self.cancelModelRequests(); call.resolve() } } else { call.reject("The device could not protect this key.") }
     }
     @objc func requestModel(_ call: CAPPluginCall) {
-        guard let provider = call.getString("provider"), ["anthropic", "openai"].contains(provider), let body = call.getString("body"), body.utf8.count <= 2_000_000, let id = call.getString("requestId"), let data = body.data(using: .utf8), (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { call.reject("Connect an assistant key and send a valid request."); return }
+        guard let provider = call.getString("provider"), ["anthropic", "openai"].contains(provider), let route = call.getString("route"), ["direct", "included"].contains(route), let body = call.getString("body"), body.utf8.count <= 2_000_000, let id = call.getString("requestId"), let data = body.data(using: .utf8), (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { call.reject("Connect an assistant key and send a valid request."); return }
         let authorization = ageAuthorization()
         guard authorization.eligible else { call.reject("Confirm adult eligibility before using AI."); return }
         DispatchQueue.main.async {
@@ -192,6 +197,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
             // through BulleBrowser's included-access gateway, which adds Bulle's key server-side
             // and meters a free allowance per install. No key is ever stored in the app for it.
             let secret = self.key(provider)
+            guard (route == "direct") == (secret != nil) else { call.reject("AI connection changed. Start the task again to review sharing."); return }
             let path = provider == "anthropic" ? "v1/messages" : "v1/chat/completions"
             let endpoint = secret != nil
                 ? (provider == "anthropic" ? "https://api.anthropic.com/" : "https://api.openai.com/") + path

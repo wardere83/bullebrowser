@@ -140,11 +140,14 @@ test('saved grants open with every detail, both provider keys are managed, and t
     )
     .toBe('https://www.seattlefoundation.org/youth');
 
-  // Both providers have their own key field; saving only an OpenAI key points the assistant at it.
+  // Saving the other provider’s key must not change the assistant without an explicit selection.
   await page.getByRole('button', { name: 'Open Settings' }).click();
   await expect(page.getByRole('heading', { name: 'AI provider keys' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Anthropic key' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'OpenAI key' })).toBeVisible();
+  const assistant = page.getByRole('combobox', { name: /^Assistant/ });
+  const selectedBeforeSaving = await assistant.inputValue();
+  expect(selectedBeforeSaving).not.toBe('gpt-4o');
   await page.getByLabel('OpenAI API key').fill('sk-proj-test-placeholder-not-a-real-key');
   await page
     .locator('.provider-key')
@@ -154,9 +157,14 @@ test('saved grants open with every detail, both provider keys are managed, and t
   await expect(page.locator('.provider-key').filter({ hasText: 'OpenAI key' })).toContainText(
     'Saved',
   );
-  await expect(page.getByRole('combobox', { name: /^Assistant/ })).toHaveValue('gpt-4o');
+  await expect(assistant).toHaveValue(selectedBeforeSaving);
+  await assistant.selectOption('gpt-4o');
+  await expect(assistant).toHaveValue('gpt-4o');
   expect((await calls()).filter((call) => call.method === 'setKey')).toEqual([
-    { method: 'setKey', input: { provider: 'openai', key: 'sk-proj-test-placeholder-not-a-real-key' } },
+    {
+      method: 'setKey',
+      input: { provider: 'openai', key: 'sk-proj-test-placeholder-not-a-real-key' },
+    },
   ]);
   expect((await calls()).some((call) => call.method === 'invalidateAgeEligibility')).toBe(false);
   await expect(page.getByText('For adults 18 and older')).toHaveCount(0);

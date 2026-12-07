@@ -75,9 +75,19 @@ test('mobile Settings permission and connector controls (native bridge fixture, 
       },
     };
   });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('http://127.0.0.1:4174');
   await page.getByRole('button', { name: 'I am 18 or older', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your Assistant' })).toBeVisible();
+  const emptyBrowser = page.locator('.browser-slot');
+  const walkthrough = emptyBrowser.locator('video[aria-label="BulleBrowser browsing walkthrough"]');
+  await expect(walkthrough).toBeVisible();
+  await expect(walkthrough).toHaveAttribute('src', /bullebrowser-film\.mp4/);
+  await expect(walkthrough).toHaveAttribute('playsinline', '');
+  await expect(emptyBrowser.getByText(/^(Candid|Grants\.gov|SBA)$/i)).toHaveCount(0);
+  await expect
+    .poll(() => walkthrough.evaluate((video: HTMLVideoElement) => video.currentTime))
+    .toBeGreaterThan(0);
   await page.screenshot({ path: evidence('mobile-assistant-fixture.png'), fullPage: true });
   await page.getByRole('button', { name: 'Open Settings' }).click();
   const browsing = page.getByRole('checkbox', { name: /Browse websites/ });

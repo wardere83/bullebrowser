@@ -1,3 +1,4 @@
+import type { ModelRoute } from './ai-sharing';
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type { ConnectorDefinition, TabSummary } from '@bullebrowser/agent-core';
 
@@ -40,6 +41,7 @@ export interface NativeMobile {
   setKey(input: { provider: 'anthropic' | 'openai'; key: string }): Promise<void>;
   requestModel(input: {
     provider: 'anthropic' | 'openai';
+    route: ModelRoute;
     body: string;
     requestId: string;
     /** Anthropic beta feature list; native validates it and ignores every other header. */

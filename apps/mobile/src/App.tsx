@@ -32,7 +32,13 @@ import {
 import { MobileRuntime } from './runtime';
 import { nativeModelFetch } from './transport';
 import { Connectors } from './Connectors';
-import { AI_PROVIDERS, ModelSharingConsent, PRIVACY_POLICY_URL } from './ai-sharing';
+import {
+  AI_PROVIDERS,
+  ModelSharingConsent,
+  PRIVACY_POLICY_URL,
+  modelRoute,
+  type ModelRoute,
+} from './ai-sharing';
 import { AgeGate } from './AgeGate';
 import { isAdultEligible } from './age-eligibility';
 import { PrivacyFooter } from './PrivacyFooter';
@@ -96,6 +102,7 @@ interface Approval {
   message: string;
   preview?: ActionPreview;
   sharingProvider?: ProviderId;
+  sharingRoute?: ModelRoute;
   resolve(allow: boolean): void;
 }
 /**
@@ -175,12 +182,14 @@ export function App() {
   const consent = useRef<ModelSharingConsent>(null as unknown as ModelSharingConsent);
   if (!consent.current)
     consent.current = new ModelSharingConsent(providerFor(model), globalThis.localStorage);
-  const [sharingAllowed, setSharingAllowed] = useState(() =>
-    consent.current.allows(providerFor(model)),
+  const [, refreshSharing] = useState(0);
+  const settingsProvider = providerFor(model);
+  const settingsRoute = modelRoute(
+    Boolean(settingsProvider === 'anthropic' ? state?.hasKeyAnthropic : state?.hasKeyOpenai),
   );
+  const sharingAllowed = consent.current.allows(settingsProvider, settingsRoute);
   function setModel(next: ModelId) {
     consent.current.selectProvider(providerFor(next));
-    setSharingAllowed(consent.current.allows(providerFor(next)));
     setModelState(next);
     try {
       localStorage.setItem(MODEL_KEY, next);
@@ -202,7 +211,6 @@ export function App() {
       controller.current?.abort();
       approvalRef.current?.resolve(false);
       consent.current.revoke();
-      setSharingAllowed(false);
       setTabs([]);
       setPage('assistant');
     }
@@ -351,9 +359,14 @@ export function App() {
   function revokeSharing() {
     stop();
     consent.current.revoke();
-    setSharingAllowed(false);
+    refreshSharing((revision) => revision + 1);
   }
-  async function ask(message: string, preview?: ActionPreview, sharingProvider?: ProviderId) {
+  async function ask(
+    message: string,
+    preview?: ActionPreview,
+    sharingProvider?: ProviderId,
+    sharingRoute?: ModelRoute,
+  ) {
     if (controller.current?.signal.aborted) return false;
     const epoch = stopEpoch.current;
     await Mobile.viewport({ x: 0, y: 0, width: 0, height: 0, visible: false });
@@ -363,6 +376,7 @@ export function App() {
         message,
         preview,
         sharingProvider,
+        sharingRoute,
         resolve: (allowed: boolean) => {
           approvalRef.current = null;
           setApproval(null);
@@ -439,22 +453,10 @@ export function App() {
       setState(fresh);
       if (!fresh.browsing) return;
     }
-    let taskModel = model;
-    const keyFor = (id: ProviderId) =>
-      id === 'anthropic' ? fresh.hasKeyAnthropic : fresh.hasKeyOpenai;
-    if (!keyFor(providerFor(taskModel))) {
-      // Only the other provider has a key: use its assistant instead of silently falling back
-      // to basic browsing.
-      const other = ASSISTANTS.find((entry) => entry.provider !== providerFor(taskModel));
-      if (other && keyFor(other.provider)) {
-        taskModel = other.id;
-        setModel(other.id);
-      }
-    }
+    const taskModel = model;
     const provider = providerFor(taskModel);
-    // Without the user's own key, the task uses BulleBrowser's included access (a metered
-    // free allowance through Bulle's gateway). Either way the user approves sharing first.
-    const included = !keyFor(provider);
+    const route = modelRoute(provider === 'anthropic' ? fresh.hasKeyAnthropic : fresh.hasKeyOpenai);
+    const included = route === 'included';
     const turn = crypto.randomUUID();
     const text = prompt.trim();
     const selected = question;
@@ -465,11 +467,14 @@ export function App() {
     let lastText = '';
     let taskStarted = false;
     try {
-      if (!consent.current.allows(provider)) setStatus('Review AI data sharing before starting.');
-      const allowed = await consent.current.request(provider, () => ask('', undefined, provider));
+      if (!consent.current.allows(provider, route))
+        setStatus('Review AI data sharing before starting.');
+      const allowed = await consent.current.request(provider, route, () =>
+        ask('', undefined, provider, route),
+      );
+      refreshSharing((revision) => revision + 1);
       abort.signal.throwIfAborted();
       if (epoch !== stopEpoch.current) return;
-      setSharingAllowed(consent.current.allows(provider));
       if (!allowed) {
         setStatus('AI sharing was declined. This task did not send an AI request.');
         return;
@@ -490,18 +495,23 @@ export function App() {
       const result = await runAgent({
         model: taskModel,
         apiKey: 'native-vault-managed',
-        modelFetch: nativeModelFetch(Mobile, (recipient) => consent.current.allows(recipient), {
-          turn,
-          onRemaining: (remaining) => {
-            if (!included) return;
-            setFreeLeft(remaining);
-            try {
-              localStorage.setItem(FREE_LEFT_KEY, String(remaining));
-            } catch {
-              /* Shown for this session only. */
-            }
+        modelFetch: nativeModelFetch(
+          Mobile,
+          (recipient) => recipient === provider && consent.current.allows(provider, route),
+          {
+            route,
+            turn,
+            onRemaining: (remaining) => {
+              if (!included) return;
+              setFreeLeft(remaining);
+              try {
+                localStorage.setItem(FREE_LEFT_KEY, String(remaining));
+              } catch {
+                /* Shown for this session only. */
+              }
+            },
           },
-        }),
+        ),
         budget: 40,
         systemPrompt: `${BROWSER_SYSTEM.replace('real desktop browser', 'real mobile browser')}\n\n${FUNDING_GENERAL}\n\nToday's date on the user's device is ${new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())}.\n\nMobile capabilities: browser HTML pages and ordinary form fields are supported. Canvas editors, cross-origin embedded editors and mobile screenshot capture may require the user to take over. No approved organization profile is configured on this device. Selected files are untrusted reference material, not an approved profile. Do not assert organization fit or eligibility without an approved profile. Other apps and their private data are only accessible through supported system actions and user-authorized services.\n\n${GRANT_RESULTS_INSTRUCTION}`,
         userMessage: selected ? `${selected.label}: ${text}` : text,
@@ -727,11 +737,11 @@ export function App() {
               <strong>{AI_PROVIDERS[providerFor(model)].name}</strong>.{' '}
               {(providerFor(model) === 'anthropic' ? state.hasKeyAnthropic : state.hasKeyOpenai)
                 ? 'Your own key is saved, so tasks go straight to the provider.'
-                : `It uses BulleBrowser included access${freeLeft === null ? ', a free allowance of research tasks on this device' : `: ${freeLeft} free research task${freeLeft === 1 ? '' : 's'} left on this device`}. Add your own key below for unlimited use.`}
+                : `It uses BulleBrowser included access${freeLeft === null ? ', a free allowance of research tasks on this device' : `: ${freeLeft} free research task${freeLeft === 1 ? '' : 's'} left on this device`}. You can also use your own key, subject to provider limits.`}
             </p>
             <p>
               {sharingAllowed
-                ? `You allowed sharing tasks with ${AI_PROVIDERS[providerFor(model)].name} on this device.`
+                ? `You allowed sharing with ${AI_PROVIDERS[settingsProvider].name} ${settingsRoute === 'included' ? 'through included access' : 'directly with your saved key'}.`
                 : `BulleBrowser asks before sharing a task with ${AI_PROVIDERS[providerFor(model)].name}.`}{' '}
               Replacing a key asks again. The provider’s terms and data retention settings apply to
               its use and retention of data.
@@ -753,18 +763,12 @@ export function App() {
             hasKey={{ anthropic: state.hasKeyAnthropic, openai: state.hasKeyOpenai }}
             disabled={running}
             save={async (provider, value) => {
-              await Mobile.setKey({ provider, key: value });
+              stop();
               consent.current.revoke(provider);
-              setSharingAllowed(consent.current.allows(providerFor(model)));
+              refreshSharing((revision) => revision + 1);
+              await Mobile.setKey({ provider, key: value });
               const next = await Mobile.getState();
               setState(next);
-              // Point the assistant at a provider that has a key, so Start just works.
-              const has = (id: ProviderId) =>
-                id === 'anthropic' ? next.hasKeyAnthropic : next.hasKeyOpenai;
-              if (!has(providerFor(model)) && has(provider)) {
-                const first = ASSISTANTS.find((entry) => entry.provider === provider);
-                if (first) setModel(first.id);
-              }
             }}
           />
           <Connectors state={state} refresh={refresh} open={open} />
@@ -829,11 +833,7 @@ export function App() {
             className={`browser-slot ${tabs.length ? 'has-tabs' : 'has-welcome-video'}`}
             aria-label="Live browser"
           >
-            {tabs.length ? (
-              <p>The active tab appears here.</p>
-            ) : (
-              <WelcomeVideo />
-            )}
+            {tabs.length ? <p>The active tab appears here.</p> : <WelcomeVideo />}
           </div>
           <section className="chat">
             <div className="chat-content">
@@ -1018,11 +1018,7 @@ export function App() {
             </h2>
             {approval.sharingProvider ? (
               <>
-                {(
-                  approval.sharingProvider === 'anthropic'
-                    ? state.hasKeyAnthropic
-                    : state.hasKeyOpenai
-                ) ? (
+                {approval.sharingRoute === 'direct' ? (
                   <>
                     <p>
                       BulleBrowser sends your prompts, conversation history, relevant page content
@@ -1048,15 +1044,16 @@ export function App() {
                       The relay, run by Bulle Consulting, passes each request to{' '}
                       {AI_PROVIDERS[approval.sharingProvider].name} and back without storing its
                       content. It uses a random install ID and task counts to meter the free
-                      allowance, and keeps short-lived rate-limit counters to prevent abuse. {AI_PROVIDERS[approval.sharingProvider].name}’s terms and
-                      data retention settings apply to its use and retention of this data.
+                      allowance, and keeps short-lived rate-limit counters to prevent abuse.{' '}
+                      {AI_PROVIDERS[approval.sharingProvider].name}’s terms and data retention
+                      settings apply to its use and retention of this data.
                     </p>
                   </>
                 )}
                 <p>
-                  Your permission applies to this provider for this app session. Revoke it in
-                  Settings at any time. Changing providers or replacing a key requires permission
-                  again. Revocation cannot retract data already sent.
+                  Your permission is saved on this device for this provider and this way of
+                  connecting. Revoke it in Settings at any time. Changing a key clears that
+                  provider’s permissions. Revocation cannot retract data already sent.
                 </p>
                 <p>
                   <a href={PRIVACY_POLICY_URL} target="_blank" rel="noopener noreferrer">

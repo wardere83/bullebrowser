@@ -277,8 +277,8 @@ public class MobileAgentPlugin extends Plugin {
     @PluginMethod public void requestModel(PluginCall call) {
         if (!ageEligible || !foreground) { call.reject("Confirm adult eligibility before using AI."); return; }
         final int requestAgeRevision = ageRevision;
-        String provider = call.getString("provider", ""), body = call.getString("body", ""), id = call.getString("requestId", ""), beta = call.getString("beta", ""), turn = call.getString("turn", "");
-        if (!(provider.equals("anthropic") || provider.equals("openai")) || body.length() > 2_000_000 || id.isEmpty()) { call.reject("Invalid assistant request."); return; }
+        String provider = call.getString("provider", ""), body = call.getString("body", ""), id = call.getString("requestId", ""), beta = call.getString("beta", ""), turn = call.getString("turn", ""), route = call.getString("route", "");
+        if (!(provider.equals("anthropic") || provider.equals("openai")) || !(route.equals("direct") || route.equals("included")) || body.length() > 2_000_000 || id.isEmpty()) { call.reject("Invalid assistant request."); return; }
         network.execute(() -> {
             HttpURLConnection connection = null;
             try {
@@ -287,6 +287,7 @@ public class MobileAgentPlugin extends Plugin {
                 // Own key: straight to the provider. No key: BulleBrowser's included-access gateway,
                 // which adds Bulle's key server-side and meters a free allowance per install.
                 String secret = key(provider);
+                if (route.equals("direct") != (secret != null)) { call.reject("AI connection changed. Start the task again to review sharing."); return; }
                 String path = provider.equals("anthropic") ? "v1/messages" : "v1/chat/completions";
                 String endpoint = secret != null
                     ? (provider.equals("anthropic") ? "https://api.anthropic.com/" : "https://api.openai.com/") + path

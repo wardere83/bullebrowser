@@ -1,12 +1,12 @@
 import type { NativeMobile } from './native';
 import type { ProviderId } from '@bullebrowser/agent-core';
-import { AI_PROVIDERS } from './ai-sharing';
+import { AI_PROVIDERS, type ModelRoute } from './ai-sharing';
 
 /** The key never enters the browser page or JS model request. Native owns endpoint and auth. */
 export function nativeModelFetch(
   native: NativeMobile,
   hasConsent: (provider: ProviderId) => boolean,
-  options: { turn?: string; onRemaining?: (remaining: number) => void } = {},
+  options: { route: ModelRoute; turn?: string; onRemaining?: (remaining: number) => void },
 ): typeof fetch {
   return async (input, init) => {
     const url = new URL(
@@ -46,6 +46,7 @@ export function nativeModelFetch(
       const result = await Promise.race([
         native.requestModel({
           provider,
+          route: options.route,
           body: init.body,
           requestId,
           ...(beta ? { beta } : {}),
@@ -60,7 +61,8 @@ export function nativeModelFetch(
       // client parse an event stream as JSON and fail every mobile task.
       const headers = new Headers(result.headers ?? {});
       const remaining = Number.parseInt(headers.get('x-bulle-remaining') ?? '', 10);
-      if (Number.isFinite(remaining) && remaining >= 0) options.onRemaining?.(remaining);
+      if (options.route === 'included' && Number.isFinite(remaining) && remaining >= 0)
+        options.onRemaining?.(remaining);
       if (!headers.has('content-type')) headers.set('content-type', 'application/json');
       return new Response(result.body, { status: result.status, headers });
     } finally {
