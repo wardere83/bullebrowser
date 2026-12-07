@@ -172,7 +172,7 @@ export function registerIpc(win: BrowserWindow, getWindow: () => BrowserWindow |
   // The Session Scratchpad's take-away PDF, generated only on explicit export.
   handle(IPC.CONVERSATION_BRIEF_PDF, async (event, id: string) => {
     appWindowOnly(event);
-    const conversation = typeof id === 'string' ? conversationStore.get(id) : null;
+    const conversation = typeof id === 'string' ? conversationStore.get(id, await activeOrganizationId()) : null;
     if (!conversation) throw new Error('Conversation not found');
     const playbooks = collectPlaybooks(conversation.taskRuns ?? []);
     if (playbooks.length === 0) throw new Error('There is no strategy to download yet. Ask BulleBrowser to find funding first.');

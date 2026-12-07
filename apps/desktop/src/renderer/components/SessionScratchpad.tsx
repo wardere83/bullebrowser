@@ -85,17 +85,30 @@ export function SessionScratchpad({ conversation, liveSteps = NO_STEPS }: { conv
   const [downloading, setDownloading] = useState(false);
   const [status, setStatus] = useState('');
   // The Scratchpad consumes authored strategy results only; browser activity and narration stay outside it.
-  const saved = useMemo(() => collectPlaybooks(conversation.taskRuns ?? []), [conversation.taskRuns]);
-  const brief = useMemo(() => {
+  const { brief, exportReady } = useMemo(() => {
+    const runs = conversation.taskRuns ?? [];
+    const now = Date.now();
+    const saved = collectPlaybooks(runs);
+    const savedBrief = saved.length ? buildBrief(saved, now) : null;
+    if (!liveSteps.some((step) => step.kind === 'strategy')) {
+      return { brief: savedBrief, exportReady: savedBrief !== null };
+    }
     const playbooks = collectPlaybooks([
-      ...(conversation.taskRuns ?? []),
+      ...runs,
       { startedAt: Number.MAX_SAFE_INTEGER, steps: liveSteps },
     ]);
-    return playbooks.length ? buildBrief(playbooks, Date.now()) : null;
+    const visibleBrief = playbooks.length ? buildBrief(playbooks, now) : null;
+    // Export reads the saved conversation, so do not offer a stale PDF while the
+    // displayed strategy contains new or revised findings that are still unsaved.
+    return {
+      brief: visibleBrief,
+      exportReady: savedBrief !== null && JSON.stringify(savedBrief) === JSON.stringify(visibleBrief),
+    };
   }, [conversation.taskRuns, liveSteps]);
   const count = brief ? brief.opportunities.length + brief.alsoConsidered.length : 0;
 
   async function download() {
+    if (!exportReady) return;
     setDownloading(true);
     setStatus('');
     try {
@@ -128,8 +141,8 @@ export function SessionScratchpad({ conversation, liveSteps = NO_STEPS }: { conv
               <button
                 type="button"
                 onClick={() => void download()}
-                disabled={downloading || saved.length === 0}
-                title={saved.length === 0 ? 'Available when the current task finishes' : undefined}
+                disabled={downloading || !exportReady}
+                title={!exportReady ? 'Available when the current findings are saved' : undefined}
                 className="shrink-0 rounded bg-accent px-2.5 py-1 font-medium text-ink-primary hover:bg-accent-hover disabled:opacity-50"
               >
                 {downloading ? 'Saving…' : 'Export PDF'}
