@@ -513,7 +513,9 @@ export function App() {
             },
           },
         ),
-        budget: 40,
+        // Grant research reads several funder pages per opportunity; 40 steps ended tasks
+        // before anything was saved.
+        budget: 60,
         systemPrompt: `${BROWSER_SYSTEM.replace('real desktop browser', 'real mobile browser')}\n\n${FUNDING_GENERAL}\n\nToday's date on the user's device is ${new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())}.\n\nMobile capabilities: browser HTML pages and ordinary form fields are supported. Canvas editors, cross-origin embedded editors and mobile screenshot capture may require the user to take over. No approved organization profile is configured on this device. Selected files are untrusted reference material, not an approved profile. Do not assert organization fit or eligibility without an approved profile. Other apps and their private data are only accessible through supported system actions and user-authorized services.\n\n${GRANT_RESULTS_INSTRUCTION}`,
         userMessage: selected ? `${selected.label}: ${text}` : text,
         userRequest: text,

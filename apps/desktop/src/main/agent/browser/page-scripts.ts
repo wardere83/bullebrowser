@@ -67,7 +67,8 @@ export const LIST_LINKS = `
     const selector = bingSearch
       ? '#b_results h2 a[href], #b_results [role="heading"] a[href], #b_results a[href]:has(h2)'
       : startpageSearch
-        ? '.w-gl .result a.result-title[href]'
+        // .w-gl is the desktop layout, .w-bg the phone layout (iPhone and Android web views).
+        ? '.w-gl .result a.result-title[href], .w-bg .result a.result-title[href]'
         : 'a[href]';
     for (const a of Array.from(document.querySelectorAll(selector))) {
       // Skip links the user cannot see and non-navigational hrefs, so the
