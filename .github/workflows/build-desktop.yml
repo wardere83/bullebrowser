@@ -123,6 +123,7 @@ jobs:
       # No release may bypass failed quality checks or renderer builds.
       - name: Type-check, lint, and test
         run: |
+          node --test scripts/security-dependencies.test.mjs scripts/archive-compat.test.mjs
           node scripts/check-product-language.mjs
           pnpm -r typecheck
           pnpm -r lint

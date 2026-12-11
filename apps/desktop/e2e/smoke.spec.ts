@@ -384,13 +384,13 @@ test('updates expose real progress and stage without closing tabs or interruptin
     });
     await expect(dialog.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
     await dialog.getByRole('button', { name: 'Prepare update — keep browsing' }).click();
-    await expect(update).toContainText('Update ready');
+    await expect(win.getByRole('button', { name: 'Update ready', exact: true })).toBeVisible();
     await expect(dialog).toContainText('Keep browsing; it will install when you fully quit');
     expect(await app.evaluate(() => (globalThis as Record<string, unknown>).__appliedVersions)).toEqual(['0.2.80']);
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(composer).toHaveValue('Keep my draft through this update.');
     await win.reload();
-    await expect(win.getByRole('button', { name: 'Update', exact: true })).toContainText('Update ready');
+    await expect(win.getByRole('button', { name: 'Update ready', exact: true })).toBeVisible();
     await expect(win.getByRole('complementary', { name: 'Assistant chat' })).toBeVisible();
   } finally {
     await app.close();
@@ -415,7 +415,7 @@ test('viewing a ready update keeps browsing open and only an explicit restart re
       ipcMain.handle('update:details', () => ({ installedVersion: '0.2.84', completedVersion: null, activationIssue: null }));
       BrowserWindow.getAllWindows()[0].webContents.send('update:status', { state: 'ready', version: '0.2.85' });
     });
-    const update = win.getByRole('button', { name: 'Update', exact: true });
+    const update = win.getByRole('button', { name: 'Update ready', exact: true });
     await expect(update).toContainText('Update ready');
     await update.click();
     const dialog = win.getByRole('dialog', { name: 'BulleBrowser updates' });

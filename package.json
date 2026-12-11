@@ -2,7 +2,7 @@
   "name": "bullebrowser-monorepo",
   "version": "0.2.0",
   "private": true,
-  "description": "BulleBrowser monorepo \u2014 agentic browser by Bulle Consulting",
+  "description": "BulleBrowser monorepo — agentic browser by Bulle Consulting",
   "license": "UNLICENSED",
   "packageManager": "pnpm@9.15.0",
   "pnpm": {
@@ -42,7 +42,11 @@
     },
     "ignoredOptionalDependencies": [
       "@napi-rs/canvas"
-    ]
+    ],
+    "patchedDependencies": {
+      "node-gyp@12.4.0": "patches/node-gyp@12.4.0.patch",
+      "onnxruntime-node@1.21.0": "patches/onnxruntime-node@1.21.0.patch"
+    }
   },
   "scripts": {
     "dev": "pnpm --filter @bullebrowser/desktop dev",

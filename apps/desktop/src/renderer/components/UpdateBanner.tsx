@@ -157,7 +157,7 @@ export function UpdateBanner() {
   };
 
   return <>
-    <button type="button" onClick={show} disabled={finishing} aria-label="Update" aria-haspopup="dialog"
+    <button type="button" onClick={show} disabled={finishing} aria-label={ready ? 'Update ready' : 'Update'} aria-haspopup="dialog"
       title="View update progress without closing your browser."
       className="update-control no-drag relative shrink-0 overflow-hidden rounded px-3 py-1.5 text-xs font-semibold text-white"
       data-active={downloading || checking || staging || finishing}>
