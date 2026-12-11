@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       # Missing evaluation infrastructure is a release failure, never a skip.
       - name: Validate evaluator configuration
         id: config
@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Materialize administrator-owned evaluator configuration
         env:
           AGENT_EVAL_CONFIG: ${{ vars.AGENT_EVAL_CONFIG }}

@@ -9,6 +9,11 @@ test('installed runtime and packaging tools meet the security minimums', () => {
   assert.ok(gte(desktop('electron/package.json').version, '42.11.16'));
   assert.ok(gte(desktop('electron-builder/package.json').version, '26.15.0'));
   assert.ok(gte(desktop('electron-builder-squirrel-windows/package.json').version, '26.15.0'));
+  const transformers = createRequire(desktop.resolve('@huggingface/transformers'));
+  const nativeRuntime = createRequire(transformers.resolve('onnxruntime-node'));
+  assert.ok(gte(nativeRuntime('tar/package.json').version, '8.1.7'));
+  assert.equal(typeof nativeRuntime('tar').extract, 'function');
+  assert.equal(typeof nativeRuntime('tar').create, 'function');
 });
 test('upgraded packaging dependencies retain the macOS notarization hooks', () => {
   const config = readFileSync(new URL('../apps/desktop/electron-builder.yml', import.meta.url), 'utf8');

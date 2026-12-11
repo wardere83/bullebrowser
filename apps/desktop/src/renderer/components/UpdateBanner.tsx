@@ -148,16 +148,17 @@ export function UpdateBanner() {
     : undefined;
   const label = finishing ? 'Restarting…' : checking ? 'Checking…' : downloading
     ? status.phase === 'preparing' ? 'Preparing…' : `Updating${progress === undefined ? '…' : ` ${progress}%`}`
-    : ready ? 'Restart to update' : needsRelaunch ? 'Reopen to update' : status.state === 'error' || error ? 'Update issue' : details?.completedVersion ? 'Update Completed' : 'Updates';
+    : ready ? 'Update ready' : needsRelaunch ? 'Update needs attention' : status.state === 'error' || error ? 'Update issue' : details?.completedVersion ? 'Update Completed' : 'Updates';
   const show = () => {
     openUpdates();
     if (status.state === 'idle' || (status.state === 'error' && !needsRelaunch)) void check();
-    else if (ready) void finish();
+    // Viewing status is never consent to close a browser. Installation is a
+    // separate, explicitly labelled action inside the dialog.
   };
 
   return <>
-    <button type="button" onClick={show} disabled={finishing} aria-label={ready ? 'Restart to update' : 'Update'} aria-haspopup="dialog"
-      title={ready ? 'Restart now to install the verified update and restore your tabs and chat draft.' : 'View update progress. Downloads run in the background.'}
+    <button type="button" onClick={show} disabled={finishing} aria-label="Update" aria-haspopup="dialog"
+      title="View update progress without closing your browser."
       className="update-control no-drag relative shrink-0 overflow-hidden rounded px-3 py-1.5 text-xs font-semibold text-white"
       data-active={downloading || checking || staging || finishing}>
       <span className="relative z-10">{label}</span>
@@ -170,7 +171,7 @@ export function UpdateBanner() {
         {details?.activationIssue && <p role="alert" className="rounded border border-amber-300 bg-amber-50 p-3">{details.activationIssue}</p>}
         <p role="status">{checking ? 'Checking for published updates…' : downloading
           ? status.phase === 'preparing' ? 'Download complete. Verifying and preparing the signed update…' : `Downloading v${status.version} in the background.`
-          : ready ? `v${status.state === 'deferred' ? status.preparedVersion : status.version} is downloaded and verified. Ready to finish — restart required.`
+          : ready ? `v${status.state === 'deferred' ? status.preparedVersion : status.version} is downloaded and verified. Keep browsing; it will install when you fully quit BulleBrowser.`
           : status.state === 'error' ? status.message : checked ? 'No newer published release was found.' : details?.completedVersion ? 'The installed update is active.' : 'Check for the latest published release.'}</p>
         {(downloading || ready) && <div>
           <div role="progressbar" aria-label="Update download progress" aria-valuemin={0} aria-valuemax={100}
@@ -179,15 +180,17 @@ export function UpdateBanner() {
             <div className="update-meter h-full rounded-full" data-indeterminate={progress === undefined}
               style={{ width: progress === undefined ? '35%' : `${progress}%` }} />
           </div>
-          <p className="mt-2 text-xs text-ink-secondary">{ready ? '100% prepared. A restart is required to activate native app changes; your browser remains open until you choose to restart.' : 'Your tabs and current tasks stay open.'}</p>
+          <p className="mt-2 text-xs text-ink-secondary">{ready ? '100% prepared — your browser stays open. The new version becomes active on your next launch after a full quit. On Mac, closing the window alone does not quit the app.' : 'Your tabs and current tasks stay open.'}</p>
         </div>}
         {status.state === 'deferred' && <p className="text-xs">v{status.version} is also available and will download after the prepared version activates.</p>}
         {error && <p role="alert" className="text-danger">{error}</p>}
         <div className="flex flex-wrap gap-2">
-          {ready && <button type="button" disabled={staging || finishing} onClick={() => void finish()}
-            className="rounded bg-primary px-3 py-2 font-medium text-surface-dark disabled:opacity-60">{finishing ? 'Restarting…' : 'Finish update and reopen'}</button>}
           {ready && !scheduled && <button type="button" disabled={staging} onClick={() => void prepare()}
-            className="rounded bg-primary px-3 py-2 font-medium text-surface-dark disabled:opacity-60">{staging ? 'Preparing…' : 'Prepare update — restart later'}</button>}
+            className="rounded bg-primary px-3 py-2 font-medium text-surface-dark disabled:opacity-60">{staging ? 'Preparing…' : 'Prepare update — keep browsing'}</button>}
+          {ready && <button type="button" disabled={staging || finishing} onClick={closeUpdates}
+            className="rounded border border-line px-3 py-2 disabled:opacity-60">Keep browsing</button>}
+          {ready && <button type="button" disabled={staging || finishing} onClick={() => void finish()}
+            className="rounded border border-line px-3 py-2 disabled:opacity-60">{finishing ? 'Restarting…' : 'Restart now to install'}</button>}
           {needsRelaunch && <button type="button" disabled={finishing} onClick={() => void relaunch()}
             className="rounded bg-primary px-3 py-2 font-medium text-surface-dark disabled:opacity-60">{finishing ? 'Reopening…' : 'Quit and reopen'}</button>}
           {!needsRelaunch && <button type="button" disabled={checking || downloading || staging}

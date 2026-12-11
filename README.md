@@ -86,7 +86,7 @@ bullebrowser/
 
 ## Prerequisites
 
-- Node.js 20.11 or newer
+- Node.js 22 or newer (`nvm use` selects the supported version)
 - pnpm 9 or newer (`npm install -g pnpm`)
 
 ## Getting started

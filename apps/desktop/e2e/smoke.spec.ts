@@ -383,14 +383,14 @@ test('updates expose real progress and stage without closing tabs or interruptin
       BrowserWindow.getAllWindows()[0].webContents.send('update:status', next);
     });
     await expect(dialog.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
-    await dialog.getByRole('button', { name: 'Prepare update — restart later' }).click();
-    await expect(win.getByRole('button', { name: 'Restart to update', exact: true })).toBeVisible();
-    await expect(dialog).toContainText('Ready to finish — restart required');
+    await dialog.getByRole('button', { name: 'Prepare update — keep browsing' }).click();
+    await expect(update).toContainText('Update ready');
+    await expect(dialog).toContainText('Keep browsing; it will install when you fully quit');
     expect(await app.evaluate(() => (globalThis as Record<string, unknown>).__appliedVersions)).toEqual(['0.2.80']);
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(composer).toHaveValue('Keep my draft through this update.');
     await win.reload();
-    await expect(win.getByRole('button', { name: 'Restart to update', exact: true })).toBeVisible();
+    await expect(win.getByRole('button', { name: 'Update', exact: true })).toContainText('Update ready');
     await expect(win.getByRole('complementary', { name: 'Assistant chat' })).toBeVisible();
   } finally {
     await app.close();
@@ -398,7 +398,7 @@ test('updates expose real progress and stage without closing tabs or interruptin
   }
 });
 
-test('one ready update control click saves the draft and requests activation without claiming completion', async () => {
+test('viewing a ready update keeps browsing open and only an explicit restart requests activation', async () => {
   const { app, win, userData } = await launch({ withoutKeys: true });
   try {
     const composer = win.locator('aside textarea.prompt-input-field');
@@ -415,7 +415,18 @@ test('one ready update control click saves the draft and requests activation wit
       ipcMain.handle('update:details', () => ({ installedVersion: '0.2.84', completedVersion: null, activationIssue: null }));
       BrowserWindow.getAllWindows()[0].webContents.send('update:status', { state: 'ready', version: '0.2.85' });
     });
-    await win.getByRole('button', { name: 'Restart to update', exact: true }).click();
+    const update = win.getByRole('button', { name: 'Update', exact: true });
+    await expect(update).toContainText('Update ready');
+    await update.click();
+    const dialog = win.getByRole('dialog', { name: 'BulleBrowser updates' });
+    await expect(dialog).toBeVisible();
+    expect(await app.evaluate(() => (globalThis as Record<string, unknown>).__finishedVersions)).toEqual([]);
+    await dialog.getByRole('button', { name: 'Keep browsing', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(composer).toHaveValue('Restore this draft after restart.');
+    expect(await app.evaluate(() => (globalThis as Record<string, unknown>).__finishedVersions)).toEqual([]);
+    await update.click();
+    await dialog.getByRole('button', { name: 'Restart now to install', exact: true }).click();
     await expect.poll(() => app.evaluate(() => (globalThis as Record<string, unknown>).__finishedVersions)).toEqual(['0.2.85']);
     expect(await win.evaluate(() => JSON.parse(localStorage.getItem('bullebrowser:update-chat') ?? 'null')?.draft)).toBe('Restore this draft after restart.');
     await expect(win.getByText(/Update Completed/)).toHaveCount(0);
