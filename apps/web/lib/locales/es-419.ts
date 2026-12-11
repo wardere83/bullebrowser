@@ -437,7 +437,7 @@ export const es419: Messages = {
     'Las versiones para macOS están firmadas con un Developer ID y notarizadas por Apple. En Windows, SmartScreen puede mostrar un aviso antes de ejecutar un instalador recién publicado. Cada versión incluye un archivo de sumas de verificación SHA-256, enlazado desde la página de descarga.',
   'install.updates.t': 'Actualizaciones',
   'install.updates.d':
-    'El botón Update aparece solo cuando una actualización verificada está lista. Haz clic una vez para instalar. La app se reinicia brevemente y restaura tus pestañas y conversación sin que tengas que cerrarla y abrirla. Las descargas en segundo plano no interrumpen tu trabajo.',
+    'Abre Update para ver el progreso sin cerrar la app. La descarga y la verificación se realizan en segundo plano. Cuando aparezca Update ready, puedes seguir navegando: la nueva versión se activa después de salir por completo y volver a abrir la app. En Mac, cerrar una ventana no cierra la app. Restart now to install es una opción separada que guarda primero tus pestañas y tu borrador.',
   'install.next': 'Explora la app',
 
   'about.h1': 'Acerca de Bulle Consulting',

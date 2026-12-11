@@ -24,12 +24,12 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'pnpm'
 
       - run: pnpm install --frozen-lockfile
       - name: Dependency security and compatibility contracts
-        run: node --test scripts/security-dependencies.test.mjs
+        run: node --test scripts/security-dependencies.test.mjs scripts/archive-compat.test.mjs
       - name: Guard workflow condition syntax (no secrets in step-level if)
         shell: bash
         run: |
@@ -93,7 +93,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
       - name: Check host runtime and both CPU variants

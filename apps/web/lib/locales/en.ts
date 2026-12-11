@@ -458,7 +458,7 @@ export const en = {
     'macOS releases are signed with a Developer ID and notarized by Apple. On Windows, SmartScreen can show a prompt before a newly published installer runs. Each release includes a SHA-256 checksum file, linked from the download page.',
   'install.updates.t': 'Updates',
   'install.updates.d':
-    'The Update button appears only when a verified update is ready. Click it once to install. The desktop app briefly restarts automatically and restores your tabs and current conversation; you do not need to close and reopen it yourself. Background downloads do not interrupt your work.',
+    'Open Update to view progress without closing the app. Downloads and verification run in the background. When Update ready appears, keep browsing: the new version activates after your next full quit and launch. On Mac, closing a window alone does not quit the app. Restart now to install is a separate choice that saves your tabs and chat draft first.',
   'install.next': 'Explore the app',
 
   // About page

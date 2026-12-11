@@ -438,7 +438,7 @@ export const ptPT: Messages = {
     'As versões para macOS são assinadas com um Developer ID e notarizadas pela Apple. No Windows, o SmartScreen pode mostrar um aviso antes de executar um instalador publicado recentemente. Cada versão inclui um ficheiro de somas de verificação SHA-256, com ligação a partir da página de transferências.',
   'install.updates.t': 'Atualizações',
   'install.updates.d':
-    'O botão Update aparece apenas quando uma atualização verificada está pronta. Clique uma vez para instalar. A aplicação reinicia brevemente e restaura os separadores e a conversa sem ter de a fechar e abrir. As transferências em segundo plano não interrompem o trabalho.',
+    'Abra Update para ver o progresso sem fechar a aplicação. A transferência e a verificação decorrem em segundo plano. Quando aparecer Update ready, pode continuar a navegar: a nova versão fica ativa depois de sair completamente e voltar a abrir a aplicação. No Mac, fechar uma janela não encerra a aplicação. Restart now to install é uma opção separada que guarda primeiro os separadores e o rascunho da conversa.',
   'install.next': 'Explorar a aplicação',
 
   'about.h1': 'Sobre a Bulle Consulting',

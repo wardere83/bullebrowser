@@ -441,7 +441,7 @@ const text: Messages = {
     'Les versions macOS sont signées avec un Developer ID et notariées par Apple. Sous Windows, SmartScreen peut afficher un avertissement avant le lancement d’un programme d’installation récemment publié. Chaque version comprend un fichier de sommes de contrôle SHA-256, accessible depuis la page de téléchargement.',
   'install.updates.t': 'Mises à jour',
   'install.updates.d':
-    'Le bouton Update apparaît seulement lorsqu’une mise à jour vérifiée est prête. Cliquez une fois pour l’installer. L’application redémarre brièvement et restaure vos onglets et votre conversation, sans fermeture manuelle. Les téléchargements en arrière-plan ne vous interrompent pas.',
+    'Ouvrez Update pour voir la progression sans fermer l’application. Le téléchargement et la vérification se font en arrière-plan. Lorsque Update ready apparaît, continuez à naviguer : la nouvelle version s’active après avoir complètement quitté puis relancé l’application. Sur Mac, fermer une fenêtre ne quitte pas l’application. Restart now to install est un choix distinct qui enregistre d’abord vos onglets et votre brouillon.',
   'install.next': 'Découvrir l’application',
 
   'about.h1': 'À propos de Bulle Consulting',
