@@ -5,6 +5,11 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 const desktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
 const { gte } = desktop('semver');
+test('development commands use the patched process launcher', () => {
+  const root = createRequire(import.meta.url);
+  const lint = createRequire(root.resolve('eslint'));
+  assert.ok(gte(lint('cross-spawn/package.json').version, '7.1.1'));
+});
 test('installed runtime and packaging tools meet the security minimums', () => {
   assert.ok(gte(desktop('electron/package.json').version, '42.11.16'));
   assert.ok(gte(desktop('electron-builder/package.json').version, '26.15.0'));
