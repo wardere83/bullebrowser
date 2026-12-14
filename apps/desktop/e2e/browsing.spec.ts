@@ -18,8 +18,8 @@ type Hooks = {
 
 type ReadProbe = { entered: number; release: (() => void) | null };
 
-async function launch(extraArgs: string[] = [], savedGrants?: unknown[]) {
-  const userData = mkdtempSync(join(tmpdir(), 'bullebrowser-browsing-'));
+async function launch(extraArgs: string[] = [], savedGrants?: unknown[], profile?: string) {
+  const userData = profile ?? mkdtempSync(join(tmpdir(), 'bullebrowser-browsing-'));
   if (savedGrants) writeFileSync(join(userData, 'saved-grants.json'), JSON.stringify({ entries: savedGrants }));
   const env = {
     ...process.env,
@@ -47,12 +47,12 @@ async function launch(extraArgs: string[] = [], savedGrants?: unknown[]) {
       win,
       close: async () => {
         await testApp.close();
-        rmSync(userData, { recursive: true, force: true });
+        if (!profile) rmSync(userData, { recursive: true, force: true });
       },
     };
   } catch (error) {
     await app?.close().catch(() => {});
-    rmSync(userData, { recursive: true, force: true });
+    if (!profile) rmSync(userData, { recursive: true, force: true });
     throw error;
   }
 }
@@ -421,7 +421,9 @@ test('Grants is above the four options and shows persistent saved opportunities'
     await grants.click();
     const library = win.getByRole('region', { name: 'Saved grants' });
     await expect(library).toBeVisible();
-    await library.getByText('Youth Grants', { exact: true }).click();
+    const row = library.locator('summary').filter({ hasText: /^Youth Grants/ });
+    await expect(row).toHaveCount(1);
+    await row.click();
     await expect(library.getByText('Community organizations')).toBeVisible();
     await library.getByRole('button', { name: 'Remove Youth Grants' }).click();
     await expect(library.getByText(/No saved grants yet/)).toBeVisible();
@@ -429,6 +431,48 @@ test('Grants is above the four options and shows persistent saved opportunities'
     await win.getByRole('button', { name: 'Grants', exact: true }).click();
     await expect(option).toBeVisible();
   } finally { await close(); }
+});
+
+test('saving a read funding source in Grants survives an Electron restart', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'bullebrowser-grants-restart-'));
+  const at = Date.now();
+  const url = 'https://city.gov/grants/youth';
+  const title = 'Youth Education Grants';
+  // Seed a controlled read result, not a saved grant. Saving, reopening, and
+  // removing it exercise the real renderer, IPC, and device-local store.
+  writeFileSync(join(profile, 'conversations.json'), JSON.stringify({
+    conversations: [{
+      id: 'grants-restart-fixture', title: 'Funding research', createdAt: at, updatedAt: at, messageCount: 0, messages: [],
+      taskRuns: [{
+        id: 'read-source-fixture', startedAt: at, finishedAt: at, status: 'completed',
+        steps: [{ kind: 'tool_result', toolName: 'read_page', output: { url, title, text: 'Youth program funding is described by the City.' }, ts: at }],
+      }],
+    }],
+  }));
+  let session: Awaited<ReturnType<typeof launch>> | undefined;
+  try {
+    session = await launch([], undefined, profile);
+    let win = session.win;
+    await win.getByRole('button', { name: 'Grants', exact: true }).click();
+    await win.getByRole('button', { name: `Save ${title}`, exact: true }).click();
+    await expect(win.getByRole('button', { name: 'Grants · 1', exact: true })).toBeVisible();
+    await session.close();
+    session = undefined;
+
+    session = await launch([], undefined, profile);
+    win = session.win;
+    await win.getByRole('button', { name: 'Grants · 1', exact: true }).click();
+    const library = win.getByRole('region', { name: 'Saved grants' });
+    const row = library.locator('summary').filter({ hasText: /^Youth Education Grants/ });
+    await expect(row).toContainText('Source only');
+    await row.click();
+    await expect(library.getByText(/Saved as a source/)).toBeVisible();
+    await library.getByRole('button', { name: `Remove ${title}`, exact: true }).click();
+    await expect(library.getByText(/No saved grants yet/)).toBeVisible();
+  } finally {
+    await session?.close();
+    rmSync(profile, { recursive: true, force: true });
+  }
 });
 
 test('each browser option asks a short app question instead of filling the composer', async () => {
