@@ -1,4 +1,4 @@
-import type { AssistantNote, ToolCallRecord, ConnectorId, ConnectorState } from '@bullebrowser/agent-core';
+import type { AssistantNote, GrantOpportunity, ToolCallRecord, ConnectorId, ConnectorState } from '@bullebrowser/agent-core';
 import { DEFAULT_ACCESSIBILITY, type AccessibilityPreferences } from './accessibility.js';
 // Single source of truth for IPC channel names and the typed bridge
 // surface. Both the preload script and the renderer consume this so we
@@ -51,6 +51,10 @@ export const IPC = {
   AGENT_CONFIRM_REPLY: 'agent:confirm-reply',
   AGENT_CONTROL: 'agent:control',
   AGENT_CAPTURE: 'agent:capture', // screenshot the active tab for an attachment
+  GRANTS_LIST: 'grants:list',
+  GRANTS_SAVE_SOURCE: 'grants:save-source',
+  GRANTS_REMOVE: 'grants:remove',
+  GRANTS_CHANGED: 'grants:changed', // main → renderer; reload saved entries
   // Attachments — session files, projects, voice
   FILE_PICK: 'file:pick',
   FILE_LIST: 'file:list',
@@ -397,6 +401,12 @@ export interface BrowserBridge {
     delete(id: string): Promise<void>;
     /** Every chat in History; resolves to how many were deleted. */
     deleteAll(): Promise<number>;
+  };
+  grants: {
+    list(): Promise<GrantOpportunity[]>;
+    saveSource(conversationId: string, url: string): Promise<void>;
+    remove(id: string): Promise<GrantOpportunity[]>;
+    onChanged(cb: () => void): () => void;
   };
   agent: {
     run(req: AgentRunRequest): Promise<{ runId: string }>;

@@ -9,6 +9,8 @@ import { randomUUID } from 'node:crypto';
 import { type BrowserWindow } from 'electron';
 import {
   DEFAULT_MODEL,
+  GRANT_RESULTS_INSTRUCTION,
+  grantTools,
   BROWSER_SYSTEM as BASE_SYSTEM,
   FUNDING_GENERAL,
   FUNDING_WORKFLOW_IDS,
@@ -44,6 +46,8 @@ import { buildAttachmentAppendix, type AttachmentSources } from './attachments.j
 import { readAttachedDocuments, type AttachedDocumentSources } from './attached-documents.js';
 import { groundFreshChat, type ChatGrounding } from '../funding/grounding.js';
 import { fundingPlatform } from '../funding/platform.js';
+import { savedGrants } from '../storage/grants.js';
+import { grantSourceUrl } from '../../shared/grant-sources.js';
 
 // The real, store-backed resolvers. buildAttachmentAppendix takes these by
 // injection so it can be unit-tested without booting Electron.
@@ -273,21 +277,33 @@ export async function startAgentRun(
 
   const skill = req.skillId ? findSkill(req.skillId) : undefined;
   const isFundingWorkflow = !!skill && (FUNDING_WORKFLOW_IDS as readonly string[]).includes(skill.id);
-  const systemPrompt = [
+  const systemInstructions = [
     BASE_SYSTEM,
     skill ? skill.systemPrompt : '',
     // A funding workflow carries the funding rules itself.
     isFundingWorkflow ? '' : FUNDING_GENERAL,
     grounding.systemNote,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  ];
 
   const startTabId = activeTabId;
   const isContinuation = (text: string) => /^(?:please\s+)?(?:continue|retry|try again|resume)[.!?\s]*$/i.test(text);
   const priorRequest = [...history].reverse().find((turn) => turn.role === 'user' && !isContinuation(turn.content))?.content ?? '';
   const discoveryRequest = isContinuation(req.userMessage) ? priorRequest : req.userMessage;
   const fundingOnly = ['find_grants', 'research_funder', 'compare_grants'].includes(req.browserTask ?? '') || isFundingDiscoveryRequest(discoveryRequest);
+  const readGrantSources = new Set<string>();
+  const discoveryTools = fundingOnly ? grantTools({
+    save: (grant) => {
+      if (controller.signal.aborted) throw new Error('cancelled');
+      const source = grantSourceUrl(grant.sourceUrl);
+      if (!source || !readGrantSources.has(source) || !grantSourceUrl(grant.website)) {
+        throw new ToolError('VALIDATION_ERROR', 'Read the official opportunity page in this task before saving it to Grants.');
+      }
+      savedGrants.save(grant);
+      send(IPC.GRANTS_CHANGED, null);
+    },
+  }) : [];
+  const systemPrompt = [...systemInstructions, discoveryTools.length ? GRANT_RESULTS_INSTRUCTION : '']
+    .filter(Boolean).join('\n\n');
   const ctx: ToolContext = {
     beforeTool: () => control.beforeTool(controller.signal),
     afterBrowserAction: async (name, args, callId) => {
@@ -352,7 +368,7 @@ export async function startAgentRun(
           browserSearch: browserSearch({ runtime, activeTabId: () => ctx.activeTabId, signal: controller.signal, fundingOnly,
             presentAction: (tabId, action, signal) => runtime.presentAction(tabId, action, signal),
           }),
-        })), ...grounding.tools, calculatorTool(), ...notesTools(assistantNotes, { userMessage: req.userMessage }), ...connectorTools({
+        })), ...discoveryTools, ...grounding.tools, calculatorTool(), ...notesTools(assistantNotes, { userMessage: req.userMessage }), ...connectorTools({
           enabled: async () => enabledConnectors(),
           catalog: async () => connectorCatalog(),
           authorize: () => ask('Allow this task to open an enabled connector in your browser?', 'browse_access'),
@@ -367,6 +383,11 @@ export async function startAgentRun(
           if (outcome.status === 'incomplete') { status = 'failed'; error = outcome.reason; }
         },
         onStep: (step) => {
+          if (fundingOnly && step.type === 'tool_result' && step.toolName === 'read_page') {
+            const page = step.data as { url?: unknown; text?: unknown } | undefined;
+            const source = grantSourceUrl(page?.url);
+            if (source && typeof page?.text === 'string' && page.text.trim()) readGrantSources.add(source);
+          }
           // Keep the model's own prose as it streams. If the run later dies
           // (context limit, network drop), the finally block can still persist
           // what it had actually worked out instead of throwing the whole

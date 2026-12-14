@@ -1,6 +1,6 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,8 +18,9 @@ type Hooks = {
 
 type ReadProbe = { entered: number; release: (() => void) | null };
 
-async function launch(extraArgs: string[] = []) {
-  const userData = mkdtempSync(join(tmpdir(), 'bullebrowser-browsing-'));
+async function launch(extraArgs: string[] = [], savedGrants?: unknown[], profile?: string) {
+  const userData = profile ?? mkdtempSync(join(tmpdir(), 'bullebrowser-browsing-'));
+  if (savedGrants) writeFileSync(join(userData, 'saved-grants.json'), JSON.stringify({ entries: savedGrants }));
   const env = {
     ...process.env,
     NODE_ENV: 'test',
@@ -46,12 +47,12 @@ async function launch(extraArgs: string[] = []) {
       win,
       close: async () => {
         await testApp.close();
-        rmSync(userData, { recursive: true, force: true });
+        if (!profile) rmSync(userData, { recursive: true, force: true });
       },
     };
   } catch (error) {
     await app?.close().catch(() => {});
-    rmSync(userData, { recursive: true, force: true });
+    if (!profile) rmSync(userData, { recursive: true, force: true });
     throw error;
   }
 }
@@ -404,6 +405,75 @@ test('failed first navigation keeps the attempted address and can recover with R
   }
 });
 
+
+test('Grants is above the four options and shows persistent saved opportunities', async () => {
+  const { win, close } = await launch([], [{
+    id: 'city|youth grants|city gov grants youth',
+    funder: 'City', program: 'Youth Grants', website: 'https://city.gov/grants/youth',
+    sourceUrl: 'https://city.gov/grants/youth', eligibility: 'Community organizations',
+    deadline: 'January 25, 2027', foundAt: '2026-12-13T22:00:00.000Z',
+  }]);
+  try {
+    const grants = win.getByRole('button', { name: 'Grants · 1', exact: true });
+    const option = win.getByRole('button', { name: 'Find grants for me', exact: true });
+    await expect(grants).toBeVisible();
+    expect((await grants.boundingBox())!.y).toBeLessThan((await option.boundingBox())!.y);
+    await grants.click();
+    const library = win.getByRole('region', { name: 'Saved grants' });
+    await expect(library).toBeVisible();
+    const row = library.locator('summary').filter({ hasText: /^Youth Grants/ });
+    await expect(row).toHaveCount(1);
+    await row.click();
+    await expect(library.getByText('Community organizations')).toBeVisible();
+    await library.getByRole('button', { name: 'Remove Youth Grants' }).click();
+    await expect(library.getByText(/No saved grants yet/)).toBeVisible();
+    expect(await win.evaluate(() => window.bullebrowser.grants.list())).toEqual([]);
+    await win.getByRole('button', { name: 'Grants', exact: true }).click();
+    await expect(option).toBeVisible();
+  } finally { await close(); }
+});
+
+test('saving a read funding source in Grants survives an Electron restart', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'bullebrowser-grants-restart-'));
+  const at = Date.now();
+  const url = 'https://city.gov/grants/youth';
+  const title = 'Youth Education Grants';
+  // Seed a controlled read result, not a saved grant. Saving, reopening, and
+  // removing it exercise the real renderer, IPC, and device-local store.
+  writeFileSync(join(profile, 'conversations.json'), JSON.stringify({
+    conversations: [{
+      id: 'grants-restart-fixture', title: 'Funding research', createdAt: at, updatedAt: at, messageCount: 0, messages: [],
+      taskRuns: [{
+        id: 'read-source-fixture', startedAt: at, finishedAt: at, status: 'completed',
+        steps: [{ kind: 'tool_result', toolName: 'read_page', output: { url, title, text: 'Youth program funding is described by the City.' }, ts: at }],
+      }],
+    }],
+  }));
+  let session: Awaited<ReturnType<typeof launch>> | undefined;
+  try {
+    session = await launch([], undefined, profile);
+    let win = session.win;
+    await win.getByRole('button', { name: 'Grants', exact: true }).click();
+    await win.getByRole('button', { name: `Save ${title}`, exact: true }).click();
+    await expect(win.getByRole('button', { name: 'Grants · 1', exact: true })).toBeVisible();
+    await session.close();
+    session = undefined;
+
+    session = await launch([], undefined, profile);
+    win = session.win;
+    await win.getByRole('button', { name: 'Grants · 1', exact: true }).click();
+    const library = win.getByRole('region', { name: 'Saved grants' });
+    const row = library.locator('summary').filter({ hasText: /^Youth Education Grants/ });
+    await expect(row).toContainText('Source only');
+    await row.click();
+    await expect(library.getByText(/Saved as a source/)).toBeVisible();
+    await library.getByRole('button', { name: `Remove ${title}`, exact: true }).click();
+    await expect(library.getByText(/No saved grants yet/)).toBeVisible();
+  } finally {
+    await session?.close();
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
 
 test('each browser option asks a short app question instead of filling the composer', async () => {
   const { win, close } = await launch();

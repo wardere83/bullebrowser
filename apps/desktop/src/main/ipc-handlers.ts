@@ -3,7 +3,7 @@ import { addConnector, removeConnector, connectorCatalog, enabledConnectors, lis
 import { accessibilityManager } from './accessibility.js';
 import { normalizeAccessibility } from '../shared/accessibility.js';
 import { app, type BrowserWindow, dialog, ipcMain, shell } from 'electron';
-import { assertAllowedDestination, type ProviderId } from '@bullebrowser/agent-core';
+import { assertAllowedDestination, grantFromInput, type ProviderId } from '@bullebrowser/agent-core';
 import { finishUpdate, relaunchForUpdate, applyUpdate, checkForAppUpdates, dismissUpdateNotice, getUpdateDetails, getUpdateStatus, prepareUpdate, retryUpdate } from './updater.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,6 +27,8 @@ import { sessionFileStore } from './storage/session-files.js';
 import { projectStore } from './storage/projects.js';
 import { feedbackStore } from './storage/feedback.js';
 import { createFeedbackSyncer } from './feedback-sync.js';
+import { readFundingSources, SAVED_SOURCE_NOTE } from '../shared/grant-sources.js';
+import { savedGrants } from './storage/grants.js';
 import { assistantNotes } from './storage/assistant-notes.js';
 import { feedbackExport, feedbackMailto, normalizeFeedbackInput } from '../shared/feedback.js';
 import { buildBrief, collectPlaybooks } from '../shared/strategy-brief.js';
@@ -119,6 +121,31 @@ export function registerIpc(win: BrowserWindow, getWindow: () => BrowserWindow |
     const entry = connectorCatalog().find((entry) => entry.id === id);
     if (!entry || !enabledConnectors().includes(entry.id)) throw new Error('Enable the connector first.');
     return tabManager.create(entry.url);
+  });
+
+  // Device-local grant data is only available to the app's top-level renderer.
+  function checkGrantsSender(event: Electron.IpcMainInvokeEvent) {
+    if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) {
+      throw new Error('Saved grants are only available in the app.');
+    }
+  }
+  handle(IPC.GRANTS_LIST, (event) => { checkGrantsSender(event); return savedGrants.list(); });
+  handle(IPC.GRANTS_SAVE_SOURCE, (event, chatId: unknown, url: unknown) => {
+    checkGrantsSender(event);
+    if (typeof chatId !== 'string' || typeof url !== 'string') throw new Error('Invalid source.');
+    const runs = conversationStore.get(chatId)?.taskRuns ?? [];
+    const source = readFundingSources(runs.flatMap((run) => run.steps)).find((entry) => entry.url === url);
+    if (!source) throw new Error('Only funding pages read in this chat can be saved here.');
+    if (savedGrants.list().some((entry) => entry.website === url || entry.sourceUrl === url)) return;
+    savedGrants.save(grantFromInput({
+      funder: new URL(source.url).hostname, program: source.title, website: source.url, notes: SAVED_SOURCE_NOTE,
+    }));
+    win.webContents.send(IPC.GRANTS_CHANGED, null);
+  });
+  handle(IPC.GRANTS_REMOVE, (event, id: unknown) => {
+    checkGrantsSender(event);
+    if (typeof id !== 'string' || id.length > 3000) throw new Error('Invalid grant ID.');
+    return savedGrants.remove(id);
   });
 
   // settings & secrets

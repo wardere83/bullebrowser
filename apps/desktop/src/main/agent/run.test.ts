@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   runAgent: vi.fn<(input: AgentInput) => Promise<string>>(),
   appendMessage: vi.fn(),
   appendTaskRun: vi.fn(),
+  saveGrant: vi.fn(),
   conversation: { scratchpad: '', id: 'conversation-1', messages: [] as Array<{ role: 'user' | 'assistant'; content: string }> },
   setBrowsingActivity: vi.fn(),
   activate: vi.fn(),
@@ -45,6 +46,7 @@ vi.mock('../funding/grounding.js', () => ({
 }));
 vi.mock('../storage/session-files.js', () => ({ sessionFileStore: {} }));
 vi.mock('../storage/projects.js', () => ({ projectStore: {} }));
+vi.mock('../storage/grants.js', () => ({ savedGrants: { save: mocks.saveGrant } }));
 vi.mock('../storage/assistant-notes.js', () => ({ assistantNotes: { list: () => [], add: () => ({ id: 'n1', text: '', savedAt: 0 }), remove: () => false } }));
 vi.mock('../storage/secrets.js', () => ({ getApiKey: () => mocks.savedKey }));
 vi.mock('./federated-credentials.js', () => ({ federatedAnthropicCredentials: () => { mocks.federationChecks += 1; return mocks.federated; } }));
@@ -95,6 +97,24 @@ async function runTask(overrides: Partial<AgentRunRequest> = {}) {
 }
 
 describe('agent task results for live voice', () => {
+  it('saves a grant only after reading its source and updates the desktop library', async () => {
+    mocks.runAgent.mockImplementation(async (input) => {
+      const save = input.extraTools?.find((tool) => tool.name === 'save_grant_opportunity');
+      expect(save).toBeDefined();
+      const args = { funder: 'City', program: 'Youth Grants', website: 'https://city.gov/grants/youth' };
+      await expect(save!.execute(args)).rejects.toThrow('Read the official opportunity page');
+      input.onStep({ type: 'tool_result', toolName: 'navigate', data: { url: args.website, text: 'Reached the page.' } });
+      await expect(save!.execute(args)).rejects.toThrow('Read the official opportunity page');
+      input.onStep({ type: 'tool_result', toolName: 'read_page', data: { url: args.website + '#about', text: 'The city funds youth programs.' } });
+      await expect(save!.execute(args)).resolves.toMatchObject({ saved: true });
+      return 'Saved.';
+    });
+    const { send, result } = await runTask({ userMessage: 'Find youth grants', browserTask: 'find_grants' });
+    expect(result.status).toBe('completed');
+    expect(mocks.saveGrant).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ program: 'Youth Grants' }));
+    expect(send).toHaveBeenCalledWith(IPC.GRANTS_CHANGED, null);
+  });
+
   it('rejects grant-service destinations before presenting an automatic funding action', async () => {
     mocks.runAgent.mockImplementation(async (input) => {
       expect(() => input.context.beforeBrowserAction?.('new_tab', { url: 'https://app.grantable.co/' }))
