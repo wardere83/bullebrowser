@@ -1,6 +1,6 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,8 +18,9 @@ type Hooks = {
 
 type ReadProbe = { entered: number; release: (() => void) | null };
 
-async function launch(extraArgs: string[] = []) {
+async function launch(extraArgs: string[] = [], savedGrants?: unknown[]) {
   const userData = mkdtempSync(join(tmpdir(), 'bullebrowser-browsing-'));
+  if (savedGrants) writeFileSync(join(userData, 'saved-grants.json'), JSON.stringify({ entries: savedGrants }));
   const env = {
     ...process.env,
     NODE_ENV: 'test',
@@ -404,6 +405,31 @@ test('failed first navigation keeps the attempted address and can recover with R
   }
 });
 
+
+test('Grants is above the four options and shows persistent saved opportunities', async () => {
+  const { win, close } = await launch([], [{
+    id: 'city|youth grants|city gov grants youth',
+    funder: 'City', program: 'Youth Grants', website: 'https://city.gov/grants/youth',
+    sourceUrl: 'https://city.gov/grants/youth', eligibility: 'Community organizations',
+    deadline: 'January 25, 2027', foundAt: '2026-12-13T22:00:00.000Z',
+  }]);
+  try {
+    const grants = win.getByRole('button', { name: 'Grants · 1', exact: true });
+    const option = win.getByRole('button', { name: 'Find grants for me', exact: true });
+    await expect(grants).toBeVisible();
+    expect((await grants.boundingBox())!.y).toBeLessThan((await option.boundingBox())!.y);
+    await grants.click();
+    const library = win.getByRole('region', { name: 'Saved grants' });
+    await expect(library).toBeVisible();
+    await library.getByText('Youth Grants', { exact: true }).click();
+    await expect(library.getByText('Community organizations')).toBeVisible();
+    await library.getByRole('button', { name: 'Remove Youth Grants' }).click();
+    await expect(library.getByText(/No saved grants yet/)).toBeVisible();
+    expect(await win.evaluate(() => window.bullebrowser.grants.list())).toEqual([]);
+    await win.getByRole('button', { name: 'Grants', exact: true }).click();
+    await expect(option).toBeVisible();
+  } finally { await close(); }
+});
 
 test('each browser option asks a short app question instead of filling the composer', async () => {
   const { win, close } = await launch();

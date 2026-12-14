@@ -25,6 +25,7 @@ import { AgentControls } from './AgentControls.js';
 import { SessionScratchpad } from './SessionScratchpad.js';
 import { liveAssistantText } from './task-activity.js';
 import { FeedbackBar } from './FeedbackBar.js';
+import { GrantsLibrary } from './GrantsLibrary.js';
 import type {
   AppSettings,
   BrowserBridge,
@@ -572,6 +573,20 @@ export function AiPanel() {
 
       {runId && <AgentControls runId={runId} steps={steps} />}
       {current && <SessionScratchpad key={current.id} conversation={current} liveSteps={steps} />}
+      <div className="shrink-0 px-5 pt-2">
+        {current && current.messages.length === 0 && (
+          <div className="mb-4 space-y-3 text-sm">
+            <h2 className="text-[15px] font-semibold tracking-tight text-ink-primary">
+              Where should we browse?
+            </h2>
+            <p className="leading-relaxed text-ink-secondary">
+              Let your assistant browse websites, research funders and find grants.
+              Choose a task, answer one quick question, and I’ll browse for you.
+            </p>
+          </div>
+        )}
+        <GrantsLibrary conversation={current} />
+      </div>
       <div className="relative flex flex-1 flex-col overflow-hidden">
       <div
         ref={messagesRef}
@@ -579,7 +594,7 @@ export function AiPanel() {
         // The whole conversation is selectable, margins included: a drag that
         // starts beside a reply (how most people select) began on an
         // unselectable container and selected nothing.
-        className="selectable flex-1 overflow-y-auto px-5 py-5"
+        className="selectable flex-1 overflow-y-auto px-5 pb-5 pt-1"
       >
         {current && current.messages.length === 0 && (
           <EmptyState selectedTask={selectedTask} onBrowse={(task) => {
@@ -974,13 +989,6 @@ function EmptyState({ selectedTask, onBrowse }: { selectedTask: BrowserTaskId | 
   const selected = BROWSER_TASKS.find((task) => task.id === selectedTask);
   return (
     <div className="space-y-5 pt-1 text-sm">
-      <h2 className="text-[15px] font-semibold tracking-tight text-ink-primary">
-        Where should we browse?
-      </h2>
-      <p className="leading-relaxed text-ink-secondary">
-        Let your assistant browse websites, research funders and find grants.
-        Choose a task, answer one quick question, and I’ll browse for you.
-      </p>
       <div className="grid gap-2">
         {BROWSER_TASKS.map((task) => (
           <button key={task.label} type="button" onClick={() => onBrowse(task.id)} aria-pressed={selectedTask === task.id}

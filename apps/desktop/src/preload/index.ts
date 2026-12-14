@@ -96,6 +96,12 @@ const bridge: BrowserBridge = {
     onState: (cb) => subscribe(IPC.PASSWORD_STATE, cb),
     onOffer: (cb) => subscribe(IPC.PASSWORD_OFFER, cb),
   },
+  grants: {
+    list: () => ipcRenderer.invoke(IPC.GRANTS_LIST),
+    saveSource: (conversationId, url) => ipcRenderer.invoke(IPC.GRANTS_SAVE_SOURCE, conversationId, url),
+    remove: (id) => ipcRenderer.invoke(IPC.GRANTS_REMOVE, id),
+    onChanged: (cb) => subscribe(IPC.GRANTS_CHANGED, cb),
+  },
   agent: {
     run: (req: AgentRunRequest) => ipcRenderer.invoke(IPC.AGENT_RUN, req),
     cancel: (runId) => ipcRenderer.invoke(IPC.AGENT_CANCEL, runId),
