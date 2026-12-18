@@ -42,6 +42,17 @@ export function checkProviderKey(
   return { key };
 }
 
+/** True when the provider refused the API key itself (not a quota, model or network problem). */
+export function isKeyRejected(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    /^401\b/.test(message.trim()) ||
+    lower.includes('authentication_error') ||
+    lower.includes('invalid x-api-key') ||
+    lower.includes('incorrect api key')
+  );
+}
+
 /**
  * Turns a provider or transport error (for example `401 {"type":"error",...}`) into a sentence a
  * person can act on. Unknown errors pass through unchanged.

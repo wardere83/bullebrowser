@@ -48,3 +48,17 @@ describe('task errors', () => {
     expect(friendlyTaskError('Navigation timed out.', 'anthropic')).toBe('Navigation timed out.');
   });
 });
+
+describe('isKeyRejected', () => {
+  it('recognizes a rejected key and nothing else', async () => {
+    const { isKeyRejected } = await import('./provider-errors');
+    expect(
+      isKeyRejected(
+        '401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}',
+      ),
+    ).toBe(true);
+    expect(isKeyRejected('Incorrect API key provided')).toBe(true);
+    expect(isKeyRejected('429 rate_limit_error')).toBe(false);
+    expect(isKeyRejected('402 {"error":"trial_exhausted"}')).toBe(false);
+  });
+});

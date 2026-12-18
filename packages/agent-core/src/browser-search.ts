@@ -28,7 +28,8 @@ export const SEARCH_ENGINES: Record<SearchEngineId, SearchEngine> = {
     home: 'https://www.startpage.com/',
     box: '#q',
     url: (query) => { const url = new URL('https://www.startpage.com/do/search'); url.searchParams.set('q', query); return url; },
-    results: '.w-gl .result a.result-title[href]',
+    // .w-gl is the desktop layout, .w-bg the phone layout.
+    results: '.w-gl .result a.result-title[href], .w-bg .result a.result-title[href]',
     // Its results render after the page loads, sometimes six seconds later.
     readyMs: 10000,
   },
@@ -160,16 +161,31 @@ function searchWith(options: BrowserSearchOptions) {
     if (!typed) await open(url.href);
     await options.presentAction?.(tabId, 'read_page', options.signal);
     check();
-    let page = await options.runtime.readPage(tabId);
-    check();
+    let page: { url: string; title?: string; text?: string } = { url: url.href };
+    let links: Array<{ text?: string; href: string }> = [];
     const validatePage = () => {
       assertAllowedDestination(page.url);
       if (!engine.host.test(new URL(page.url).hostname)) throw new EngineUnavailable(`The search redirected away from ${engine.name}. Review the visible page before retrying.`);
     };
-    validatePage();
     if (!options.runtime.listLinks) throw new Error('This browser cannot retrieve search result links.');
-    let links = await options.runtime.listLinks(tabId);
-    check();
+    const listLinks = options.runtime.listLinks.bind(options.runtime);
+    // Engines often reload their results page once after it loads (Bing on a phone adds
+    // &rdr=1), which destroys the page the read was running in. A read that fails that way
+    // is retried until the results are ready, instead of failing the whole search.
+    const read = async () => {
+      try {
+        page = await options.runtime.readPage(tabId);
+        check();
+        validatePage();
+        links = await listLinks(tabId);
+        check();
+      } catch (error) {
+        check();
+        if (error instanceof EngineUnavailable || (error as { code?: unknown } | null)?.code === 'BLOCKED_BY_POLICY') throw error;
+        links = [];
+      }
+    };
+    await read();
     // A result heading can exist before its link is usable. Check the same
     // acceptance criteria as extraction, then retry the rendered page boundedly.
     const hasSource = () => links.some((link) => {
@@ -189,7 +205,8 @@ function searchWith(options: BrowserSearchOptions) {
       if (!waitedForHeading) {
         waitedForHeading = true;
         // The page-side wait cannot see Stop, so race it.
-        await untilStopped(options.runtime.waitFor(tabId, { selector: engine.results, timeoutMs: Math.max(1, deadline - Date.now()) }), options.signal);
+        await untilStopped(options.runtime.waitFor(tabId, { selector: engine.results, timeoutMs: Math.max(1, deadline - Date.now()) }), options.signal)
+          .catch((error: unknown) => { check(); if ((error as { code?: unknown } | null)?.code === 'BLOCKED_BY_POLICY') throw error; });
       } else {
         await new Promise<void>((resolve, reject) => {
           const abort = () => {
@@ -206,11 +223,7 @@ function searchWith(options: BrowserSearchOptions) {
         });
       }
       check();
-      page = await options.runtime.readPage(tabId);
-      check();
-      validatePage();
-      links = await options.runtime.listLinks(tabId);
-      check();
+      await read();
     }
     check();
     const results: Array<{ title: string; url: string; snippet: string }> = [];

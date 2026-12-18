@@ -46,7 +46,7 @@ import { PrivacyFooter } from './PrivacyFooter';
 import { GrantResults } from './GrantResults';
 import { ProviderKeys } from './ProviderKeys';
 import { WelcomeVideo } from './WelcomeVideo';
-import { friendlyTaskError } from './provider-errors';
+import { friendlyTaskError, isKeyRejected } from './provider-errors';
 import { addGrant, loadGrants, storeGrants } from './grants-store';
 
 const MODEL_KEY = 'bullebrowser.mobile.model';
@@ -467,6 +467,8 @@ export function App() {
     const runtime = new MobileRuntime(Mobile, ask, abort.signal, showBrowser);
     let lastText = '';
     let taskStarted = false;
+    // Set when a task is handed back unchanged so the user can start it again.
+    let restored = false;
     try {
       if (!consent.current.allows(provider, route))
         setStatus('Review AI data sharing before starting.');
@@ -513,7 +515,9 @@ export function App() {
             },
           },
         ),
-        budget: 40,
+        // Grant research reads several funder pages per opportunity; 40 steps ended tasks
+        // before anything was saved.
+        budget: 60,
         systemPrompt: `${BROWSER_SYSTEM.replace('real desktop browser', 'real mobile browser')}\n\n${FUNDING_GENERAL}\n\nToday's date on the user's device is ${new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())}.\n\nMobile capabilities: browser HTML pages and ordinary form fields are supported. Canvas editors, cross-origin embedded editors and mobile screenshot capture may require the user to take over. No approved organization profile is configured on this device. Selected files are untrusted reference material, not an approved profile. Do not assert organization fit or eligibility without an approved profile. Other apps and their private data are only accessible through supported system actions and user-authorized services.\n\n${GRANT_RESULTS_INSTRUCTION}`,
         userMessage: selected ? `${selected.label}: ${text}` : text,
         userRequest: text,
@@ -580,13 +584,43 @@ export function App() {
         setMessages((previous) => [...previous, { role: 'assistant', content: lastText }]);
       if (abort.signal.aborted) setStatus('Stopped.');
       else {
-        setError(friendlyTaskError((err as Error).message, provider));
+        const message = (err as Error).message;
+        const name = AI_PROVIDERS[provider].name;
+        if (isKeyRejected(message) && !included) {
+          // A rejected saved key would fail every task. Remove it so the next run uses
+          // BulleBrowser's included access (after its own sharing notice) instead.
+          try {
+            await Mobile.setKey({ provider, key: '' });
+            // The earlier approval was for direct sending; included access shows its own notice.
+            consent.current.revoke(provider);
+            setState(await Mobile.getState());
+            // Hand the task back as it was, so Start retries it with included access.
+            setMessages((previous) =>
+              previous[previous.length - 1]?.role === 'user' &&
+              previous[previous.length - 1]?.content === text
+                ? previous.slice(0, -1)
+                : previous,
+            );
+            setPrompt(text);
+            setQuestion(selected);
+            restored = true;
+            setError(
+              `${name} did not accept the saved API key, so BulleBrowser removed it. Tap Start to run the same task with BulleBrowser’s included access, or add a new ${name} key in Settings → AI provider keys.`,
+            );
+          } catch {
+            setError(friendlyTaskError(message, provider));
+          }
+        } else if (isKeyRejected(message)) {
+          setError(
+            'BulleBrowser’s included AI access is temporarily unavailable. Try again in a few minutes, or add your own key in Settings → AI provider keys.',
+          );
+        } else setError(friendlyTaskError(message, provider));
         setStatus('Task needs attention.');
       }
     } finally {
       setRunning(false);
       controller.current = null;
-      if (taskStarted) setFiles([]);
+      if (taskStarted && !restored) setFiles([]);
       await loadTabs();
     }
   }
