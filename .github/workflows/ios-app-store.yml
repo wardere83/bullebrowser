@@ -201,11 +201,18 @@ jobs:
           ]
           category = 'unclassified-signing-failure'
           advice = 'Review the exact release source and reproduce the failed signing operation in an authorized private environment; raw signing logs are not published.'
+          rule = 0
           for candidate, patterns, next_step in categories:
-              if any(re.search(pattern, text, re.IGNORECASE) for pattern in patterns):
-                  category, advice = candidate, next_step
+              for index, pattern in enumerate(patterns, start=1):
+                  if re.search(pattern, text, re.IGNORECASE):
+                      category, advice, rule = candidate, next_step, index
+                      break
+              if rule:
                   break
-          print(f'::error::Signing diagnostic: {category}. {advice}')
+          # The rule number names which fixed pattern above matched, so the
+          # cause can be narrowed without publishing any log text.
+          suffix = f' (rule {rule})' if rule else ''
+          print(f'::error::Signing diagnostic: {category}{suffix}. {advice}')
           try:
               with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
                   stream.write(f'{stage}_failure_category={category}\n')
@@ -214,6 +221,9 @@ jobs:
           PY
           }
 
+          # Xcode and SDK versions are public runner facts and help explain
+          # signing changes between runner image updates.
+          echo "::notice::$(xcodebuild -version | tr '\n' ' ')iOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
           # Keep signing output private on this temporary runner. The release
           # script verifies the bundle, version, build, signature and team.
           if ! bash apps/mobile/scripts/ios-app-store.sh "$BUILD_NUMBER" --archive-only > "$SIGNING_DIR/archive-operation.log" 2>&1; then
