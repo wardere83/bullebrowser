@@ -11,7 +11,6 @@ export function Splash() {
   const preferencesReady = useAccessibilityStore((s) => s.ready);
   const motion = useAccessibilityStore((s) => s.preferences.motion);
   const [failed, setFailed] = useState(false);
-  const [playing, setPlaying] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(
     () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
@@ -25,15 +24,8 @@ export function Splash() {
 
   useEffect(() => {
     if (!preferencesReady || reducedMotion || motion === 'reduce') video.current?.pause();
-    else void video.current?.play().catch(() => setPlaying(false));
+    else void video.current?.play().catch(() => {});
   }, [reducedMotion, motion, preferencesReady]);
-
-  const togglePlayback = () => {
-    const film = video.current;
-    if (!film) return;
-    if (film.paused) void film.play().catch(() => setPlaying(false));
-    else film.pause();
-  };
 
   return (
     <section
@@ -62,33 +54,22 @@ export function Splash() {
                 className="block aspect-video w-full"
               />
             ) : (
-              <>
-                <video
-                  ref={video}
-                  className="block aspect-video w-full"
-                  src={filmUrl}
-                  poster={posterUrl}
-                  muted
-                  loop
-                  playsInline
-                  autoPlay={preferencesReady && !reducedMotion && motion !== 'reduce'}
-                  controls={false}
-                  disablePictureInPicture
-                  preload="auto"
-                  aria-label="BulleBrowser visible browsing video"
-                  onPlay={() => setPlaying(true)}
-                  onPause={() => setPlaying(false)}
-                  onError={() => setFailed(true)}
-                />
-                <button
-                  type="button"
-                  onClick={togglePlayback}
-                  aria-label={playing ? 'Pause intro video' : 'Play intro video'}
-                  className="absolute bottom-3 right-3 rounded-md bg-black/80 px-3 py-1.5 text-xs text-white hover:bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                >
-                  {playing ? 'Pause' : 'Play'}
-                </button>
-              </>
+              <video
+                ref={video}
+                className="block aspect-video w-full"
+                src={filmUrl}
+                poster={posterUrl}
+                muted
+                loop
+                playsInline
+                autoPlay={preferencesReady && !reducedMotion && motion !== 'reduce'}
+                controls={false}
+                disablePictureInPicture
+                disableRemotePlayback
+                preload="auto"
+                aria-label="BulleBrowser visible browsing video"
+                onError={() => setFailed(true)}
+              />
             )}
           </div>
           {failed && (

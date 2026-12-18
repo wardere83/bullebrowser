@@ -26,12 +26,12 @@ test('blank tabs show the funding video intro and webpages keep the browsing are
       muted: element.muted,
       playing: !element.paused,
     }))).toEqual({ loaded: true, width: 1920, muted: true, playing: true });
-    await intro.getByRole('button', { name: 'Pause intro video', exact: true }).click();
-    await expect.poll(() => film.evaluate((element: HTMLVideoElement) => element.paused)).toBe(true);
-    await intro.getByRole('button', { name: 'Play intro video', exact: true }).click();
-    await expect.poll(() => film.evaluate((element: HTMLVideoElement) => element.paused)).toBe(false);
+    await expect(intro.getByRole('button')).toHaveCount(0);
+    await expect(film).toHaveJSProperty('controls', false);
     await win.emulateMedia({ reducedMotion: 'reduce' });
     await expect.poll(() => film.evaluate((element: HTMLVideoElement) => element.paused)).toBe(true);
+    await win.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect(film).toHaveJSProperty('paused', false);
     await expect(panel.locator('header')).not.toContainText('BulleBrowser Agentic AI');
     await expect(panel.getByRole('button', { name: 'History', exact: true })).toBeVisible();
     await expect(panel.getByRole('button', { name: 'New chat', exact: true })).toBeVisible();
