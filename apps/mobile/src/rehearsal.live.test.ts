@@ -321,7 +321,7 @@ describe.skipIf(!live)('live iPhone rehearsal', () => {
             ...grantTools({ save: (grant) => void grants.push(grant) }),
           ],
           onStep: (step: AgentStep) => {
-            if (step.type === 'tool_call' && step.toolName === 'web_search') searches++;
+            if (step.type === 'tool_call' && String(step.toolName) === 'web_search') searches++;
           },
         });
         expect(searches).toBeGreaterThan(0);
