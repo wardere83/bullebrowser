@@ -4,6 +4,8 @@ import { TaskOutcomeTracker } from './task-outcome.js';
 import { sanitizeAssistantText, sanitizeAssistantValue } from './presentation.js';
 import { browserTask } from './browser-tasks.js';
 import type { ResearchProgress } from './research.js';
+import { SAVE_GRANT_TOOL } from './grants.js';
+import { isFundingDiscoveryRequest } from './funding-sources.js';
 import { runLocalAgent } from './local-agent.js';
 import { anthropicAuth, hasModelAccess } from './anthropic-auth.js';
 import { assertAllowedToolDestination } from './destinations.js';
@@ -1264,10 +1266,17 @@ async function runOpenAiTurns(args: {
   const { input, system, toolDefs, policy, gate, extraTools, budget, userTurnText, research, progress, planner, onVerifiedOutput } = args;
   const { context, onStep } = input;
 
+  // Give navigation guidance before the first action, without another model call.
+  const navigation = 'For read-only directory browsing, use listLinks and navigate to the exact permitted href, then read_page. Never guess a click target or URL. Verify the new page before acting again. Respect explicit click requests and all permission checks.';
+  const discovering = extraTools.has(SAVE_GRANT_TOOL) &&
+    (input.browserTask === 'find_grants' || isFundingDiscoveryRequest(input.userRequest ?? input.userMessage));
+  let remindToSave = discovering;
+  const readSources = new Set<string>();
+
   const tools = toOpenAiTools(
     toolDefs.map((d) => ({
       name: d.name,
-      description: d.description ?? '',
+      description: (d.description ?? '') + (d.name === 'click' ? ' ' + navigation : ''),
       input_schema: d.input_schema as unknown as Record<string, unknown>,
     })),
   );
@@ -1374,6 +1383,18 @@ async function runOpenAiTurns(args: {
       const outcome = outcomes[index]!;
       messages.push({ role: 'tool', tool_call_id: call.id, content: outcome.text });
       if (outcome.imagePngBase64) images.push(outcome.imagePngBase64);
+
+      if (!remindToSave || outcome.isError) continue;
+      if (call.function.name === SAVE_GRANT_TOOL) remindToSave = false;
+      if (call.function.name === 'read_page') {
+        const page = outcome.data as { url?: string; text?: string } | undefined;
+        if (page?.url && page.text?.trim()) readSources.add(page.url.split('#')[0]!);
+      }
+    }
+    // Use the next scheduled turn once, without forcing a save or another request.
+    if (remindToSave && readSources.size >= 3) {
+      remindToSave = false;
+      messages.push({ role: 'system', content: `Review the sources already read before searching again. If an official page verifies a qualifying opportunity and who may apply, call ${SAVE_GRANT_TOOL} now using only verified details. Otherwise leave it unsaved. Avoid revisiting the same pages.` });
     }
 
     for (const png of images) {
