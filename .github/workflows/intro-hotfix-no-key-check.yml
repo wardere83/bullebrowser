@@ -1,0 +1,31 @@
+name: Intro hotfix live built-in search
+on:
+  push:
+    branches: [bulle/check-intro-built-in-search]
+    paths: [.github/workflows/intro-hotfix-no-key-check.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8c4decc7553e6eca2bd197282ad02275f4366c56
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = 8c4decc7553e6eca2bd197282ad02275f4366c56
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22', cache: 'pnpm' }
+      - run: pnpm install --frozen-lockfile
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: pnpm --filter @bullebrowser/desktop build
+      - name: Check clean keyless profile and live public funding sources
+        working-directory: apps/desktop
+        env:
+          BULLEBROWSER_LIVE_SEARCH: '1'
+          ANTHROPIC_API_KEY: ''
+          OPENAI_API_KEY: ''
+          BRAVE_SEARCH_API_KEY: ''
+        run: xvfb-run -a --server-args="-screen 0 1280x800x24" pnpm exec playwright test e2e/browsing.spec.ts --grep 'live Bing search|no search key searches Startpage' --workers=1
