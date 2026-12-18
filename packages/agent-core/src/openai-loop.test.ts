@@ -173,6 +173,24 @@ describe('runAgent with ChatGPT', () => {
     expect(save).not.toHaveBeenCalled();
   });
 
+  it('offers only inspected click refs and drops stale ones after navigation', async () => {
+    const context = makeContext();
+    context.runtime.findElements = vi.fn(async () => ({ elements: ['@3 link Details', '@4.2 button Next'] }));
+    fetchMock.mockResolvedValueOnce(reply(assistantToolCall('inspect', 'find_elements', {})))
+      .mockResolvedValueOnce(reply(assistantToolCall('nav', 'navigate', { url: 'https://example.com/next' })))
+      .mockResolvedValueOnce(reply(assistantToolCall('stale', 'click', { target: '@3' })))
+      .mockResolvedValueOnce(reply(assistantText('No click performed.')));
+    await runAgent({ apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [],
+      userMessage: 'Examine the links', context, onStep: () => {} });
+    const clicks = fetchMock.mock.calls.map(([, init]) => {
+      const body = JSON.parse(init.body as string);
+      return body.tools.find((t: { function: { name: string } }) => t.function.name === 'click')
+        ?.function.parameters.properties.target.enum;
+    });
+    expect(clicks).toEqual([undefined, ['@3', '@4.2'], undefined, undefined]);
+    expect(context.runtime.click).not.toHaveBeenCalled();
+  });
+
   it('drives the browser tools and returns a grounded answer', async () => {
     fetchMock
       .mockResolvedValueOnce(reply(assistantToolCall('c1', 'navigate', { url: 'https://example.com' })))
