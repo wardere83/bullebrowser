@@ -117,35 +117,27 @@ function nativeRect(element: HTMLElement) {
   const scale = viewport?.scale ?? 1;
   const left = viewport?.offsetLeft ?? 0;
   const top = viewport?.offsetTop ?? 0;
-  if (isIOS) {
-    const assistant = element.nextElementSibling?.getBoundingClientRect();
-    // The native browser sits above the web UI. Keep its frame out of the
-    // assistant on stacked layouts, including while the keyboard resizes the page.
-    const stacked =
-      assistant &&
-      assistant.top > rect.top &&
-      assistant.left < rect.right &&
-      assistant.right > rect.left;
-    const x = Math.max(rect.left, left);
-    const y = Math.max(rect.top, top);
-    const right = Math.min(rect.right, left + (viewport?.width ?? window.innerWidth));
-    const bottom = Math.min(
-      rect.bottom,
-      top + (viewport?.height ?? window.innerHeight),
-      stacked ? assistant.top : rect.bottom,
-    );
-    return {
-      x: (x - left) * scale,
-      y: (y - top) * scale,
-      width: Math.max(0, right - x) * scale,
-      height: Math.max(0, bottom - y) * scale,
-    };
-  }
+  const assistant = element.nextElementSibling?.getBoundingClientRect();
+  // The native browser sits above the web UI. Keep its frame out of the
+  // assistant on stacked layouts, including while the keyboard resizes the page.
+  const stacked =
+    assistant &&
+    assistant.top > rect.top &&
+    assistant.left < rect.right &&
+    assistant.right > rect.left;
+  const x = Math.max(rect.left, left);
+  const y = Math.max(rect.top, top);
+  const right = Math.min(rect.right, left + (viewport?.width ?? window.innerWidth));
+  const bottom = Math.min(
+    rect.bottom,
+    top + (viewport?.height ?? window.innerHeight),
+    stacked ? assistant.top : rect.bottom,
+  );
   return {
-    x: (rect.x - left) * scale,
-    y: (rect.y - top) * scale,
-    width: rect.width * scale,
-    height: rect.height * scale,
+    x: (x - left) * scale,
+    y: (y - top) * scale,
+    width: Math.max(0, right - x) * scale,
+    height: Math.max(0, bottom - y) * scale,
   };
 }
 interface Message {
@@ -159,6 +151,7 @@ export function App() {
   const ageAllowed = useRef(false);
   const ageRevision = useRef(0);
   const [page, setPage] = useState<'assistant' | 'settings' | 'grants'>('assistant');
+  const [websiteExpanded, setWebsiteExpanded] = useState(false);
   const [grants, setGrants] = useState<GrantOpportunity[]>(() => loadGrants());
   const [freshGrants, setFreshGrants] = useState<ReadonlySet<string>>(new Set());
   const [activity, setActivity] = useState<string[]>([]);
@@ -177,6 +170,7 @@ export function App() {
   const starting = useRef(false);
   const stopEpoch = useRef(0);
   const browserSlot = useRef<HTMLDivElement>(null);
+  const unobscuredViewport = useRef({ width: 0, height: 0 });
   const denyButton = useRef<HTMLButtonElement>(null);
   const approvalTitle = useRef<HTMLHeadingElement>(null);
   const [model, setModelState] = useState<ModelId>(savedModel);
@@ -268,11 +262,25 @@ export function App() {
     const shell = element?.closest<HTMLElement>('.mobile-shell');
     const layout = () => {
       const viewport = window.visualViewport;
-      if (isIOS && shell && viewport && viewport.scale === 1) {
+      if (shell && viewport && viewport.scale === 1) {
+        // Android adjustResize shrinks innerHeight along with visualViewport.
+        // Retain the full height at this width so the keyboard is detected on
+        // both platforms, without collapsing the page just on input focus.
+        const fullHeight = Math.max(window.innerHeight, viewport.height);
+        const previous = unobscuredViewport.current;
+        unobscuredViewport.current = {
+          width: window.innerWidth,
+          height:
+            previous.width === window.innerWidth
+              ? Math.max(previous.height, fullHeight)
+              : // Rotation swaps the former width into the unobscured height,
+                // even when adjustResize keeps the keyboard open throughout.
+                Math.max(previous.width, fullHeight),
+        };
         shell.style.setProperty('--visible-height', `${viewport.height}px`);
         shell.toggleAttribute(
           'data-short-keyboard',
-          viewport.height < 460 && viewport.height < window.innerHeight * 0.8,
+          viewport.height < 460 && viewport.height < unobscuredViewport.current.height * 0.8,
         );
       }
       const rect = element ? nativeRect(element) : undefined;
@@ -281,7 +289,12 @@ export function App() {
         y: rect?.y ?? 0,
         width: rect?.width ?? 0,
         height: rect?.height ?? 0,
-        visible: ageAllowed.current && page === 'assistant' && !approval && tabs.length > 0,
+        visible:
+          ageAllowed.current &&
+          page === 'assistant' &&
+          !approval &&
+          tabs.length > 0 &&
+          Boolean(rect && rect.width > 0 && rect.height > 0),
       }).catch((err: Error) => setError(err.message));
     };
     const observer = new ResizeObserver(layout);
@@ -302,7 +315,7 @@ export function App() {
       shell?.removeAttribute('data-short-keyboard');
     };
     // `hasState`: the browser slot only exists once the workspace has loaded.
-  }, [page, approval, tabs.length, ageEligibility, hasState]);
+  }, [page, approval, tabs.length, ageEligibility, hasState, websiteExpanded]);
   async function checkAge(declaration?: boolean) {
     if (checkingAge) return;
     const revision = ageRevision.current;
@@ -403,7 +416,7 @@ export function App() {
         y: rect.y,
         width: rect.width,
         height: rect.height,
-        visible: true,
+        visible: rect.width > 0 && rect.height > 0,
       });
   }
   async function loadTabs() {
@@ -622,6 +635,10 @@ export function App() {
     <main
       className="mobile-shell"
       data-layout={isIOS && page === 'assistant' ? 'ios-assistant' : undefined}
+      data-browsing={page === 'assistant' && tabs.length > 0 ? '' : undefined}
+      data-browser-expanded={
+        page === 'assistant' && tabs.length > 0 && websiteExpanded ? '' : undefined
+      }
     >
       <header>
         <span className="brand">BulleBrowser</span>
@@ -813,7 +830,11 @@ export function App() {
             onError={setError}
           />
           {tabs.length > 0 && (
-            <nav className="tab-strip" aria-label="Browser tabs">
+            <nav
+              className="tab-strip"
+              aria-label="Browser tabs"
+              data-single-tab={tabs.length === 1 ? '' : undefined}
+            >
               {tabs.map((tab) => (
                 <button
                   key={tab.id}
@@ -830,14 +851,37 @@ export function App() {
               ))}
             </nav>
           )}
+          {tabs.length > 0 && (
+            <div className="browser-view-controls">
+              <p className="browser-progress" role="status" aria-live="polite">
+                {running && <span className="pulse" aria-hidden="true" />}
+                <span>
+                  {running ? (activity.at(-1) ?? 'Working on this page') : 'Website view'}
+                </span>
+              </p>
+              <button
+                type="button"
+                aria-controls="mobile-assistant live-browser"
+                aria-pressed={websiteExpanded}
+                onClick={() => setWebsiteExpanded((expanded) => !expanded)}
+              >
+                {websiteExpanded ? 'Show assistant' : 'Expand website'}
+              </button>
+            </div>
+          )}
           <div
+            id="live-browser"
             ref={browserSlot}
             className={`browser-slot ${tabs.length ? 'has-tabs' : 'has-welcome-video'}`}
             aria-label="Live browser"
           >
             {tabs.length ? <p>The active tab appears here.</p> : <WelcomeVideo />}
           </div>
-          <section className="chat">
+          <section
+            id="mobile-assistant"
+            className="chat"
+            hidden={tabs.length > 0 && websiteExpanded}
+          >
             <div className="chat-content">
               <h1>Your Assistant</h1>
               <p className={`activity ${running ? 'live' : ''}`} role="status" aria-live="polite">

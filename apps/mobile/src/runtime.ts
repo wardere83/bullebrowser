@@ -19,6 +19,7 @@ import {
   PREVIEW_FN,
 } from '../../desktop/src/main/agent/browser/page-scripts';
 import type { NativeMobile } from './native';
+import { MOBILE_CURSOR } from './cursor';
 
 export type Ask = (message: string, preview?: ActionPreview) => Promise<boolean>;
 export class MobileRuntime implements ToolRuntime {
@@ -77,7 +78,7 @@ export class MobileRuntime implements ToolRuntime {
       refs = { seq: 0, fps: {}, url: tab.url };
       this.refs.set(tabId, refs);
     }
-    const script = `${PAGE_HELPERS}; __bb.RefSeq=${refs.seq}; __bb.Refs=${JSON.stringify(refs.fps)}; ${AGENT_CURSOR}; return await (${expression.trim().replace(/;$/, '')});`;
+    const script = `${PAGE_HELPERS}; __bb.RefSeq=${refs.seq}; __bb.Refs=${JSON.stringify(refs.fps)}; ${AGENT_CURSOR}; ${MOBILE_CURSOR}; return await (${expression.trim().replace(/;$/, '')});`;
     this.signal.throwIfAborted();
     const result = await this.native.browser({ action: 'evaluate', tabId, script });
     this.signal.throwIfAborted();
@@ -88,20 +89,8 @@ export class MobileRuntime implements ToolRuntime {
     await this.switchTab(tabId);
     await this.evaluate(
       tabId,
-      `(() => { const target=document.querySelector('main h1,article h1,h1,main p'); if(target) window.__bbCursor(target,{halo:true}); else window.__bbCursorTo(innerWidth*.35,innerHeight*.35); return true; })()`,
+      `(async () => { if(document.getElementById('__bb_agent_cursor__')) { window.__bbCursor(null,{stay:true}); return true; } const view=window.visualViewport; const left=view?.offsetLeft??0, top=view?.offsetTop??0, width=view?.width??innerWidth, height=view?.height??innerHeight; const target=document.querySelector('main h1,article h1,h1,main p'); const rect=target?.getBoundingClientRect(); if(rect&&rect.right>left&&rect.left<left+width&&rect.bottom>top&&rect.top<top+height) window.__bbCursor(target,{halo:true}); else window.__bbCursorTo(left+width*.35,top+height*.35); await new Promise(resolve=>setTimeout(resolve,window.__bbDwell())); return true; })()`,
     );
-    await new Promise<void>((resolve, reject) => {
-      const abort = () => {
-        clearTimeout(timer);
-        reject(new DOMException('Task stopped', 'AbortError'));
-      };
-      const timer = setTimeout(() => {
-        this.signal.removeEventListener('abort', abort);
-        resolve();
-      }, 400);
-      this.signal.addEventListener('abort', abort, { once: true });
-      if (this.signal.aborted) abort();
-    });
   }
   async readPage(tabId: string) {
     const data = await this.evaluate<{ text?: string; error?: string }>(
@@ -166,6 +155,11 @@ export class MobileRuntime implements ToolRuntime {
     return { matched: result.matched };
   }
   async selectOption(tabId: string, target: string, option: string) {
+    await this.switchTab(tabId);
+    await this.evaluate(
+      tabId,
+      `(async () => { const el=__bb.FindField(${JSON.stringify(target)}); await window.__bbBringIntoView(el); window.__bbCursor(el,{click:true,label:'Choose option'}); await new Promise(resolve=>setTimeout(resolve,window.__bbDwell())); return true; })()`,
+    );
     return this.evaluate<{ matched: string }>(
       tabId,
       `({matched: __bb.Select(__bb.FindField(${JSON.stringify(target)}), ${JSON.stringify(option)})})`,
@@ -191,6 +185,7 @@ export class MobileRuntime implements ToolRuntime {
     tabId: string,
     options: { direction: 'up' | 'down' | 'top' | 'bottom'; amount?: number },
   ) {
+    await this.switchTab(tabId);
     const scrolledTo = await this.evaluate<number>(
       tabId,
       `(${SCROLL_FN.toString()})(${JSON.stringify(options.direction)}, ${JSON.stringify(options.amount ?? 600)})`,
@@ -200,9 +195,15 @@ export class MobileRuntime implements ToolRuntime {
   async pressKey(tabId: string, key: KeyName) {
     if (key !== 'Enter' && key !== 'Space')
       throw new Error('Use the mobile keyboard for this key.');
+    await this.switchTab(tabId);
+    const marker = `bb-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    await this.evaluate(
+      tabId,
+      `(async () => { const el=__bb.Focused(); el.setAttribute('data-bb-mobile-focus',${JSON.stringify(marker)}); await window.__bbBringIntoView(el); window.__bbCursor(el,{click:true,label:${JSON.stringify(`Press ${key}`)}}); await new Promise(resolve=>setTimeout(resolve,window.__bbDwell())); return true; })()`,
+    );
     return this.evaluate<{ pressed: string }>(
       tabId,
-      `(() => { const el=__bb.Focused(); if(el.form && ${JSON.stringify(key)}==='Enter') el.form.requestSubmit(); else if(el.matches('button,a,[role=button]')) el.click(); else throw Error('Use the mobile keyboard for this field.'); return {pressed:${JSON.stringify(key)}}; })()`,
+      `(() => { const el=__bb.Focused(); if(el.getAttribute('data-bb-mobile-focus')!==${JSON.stringify(marker)}) throw Error('The focused control changed. Try the action again.'); el.removeAttribute('data-bb-mobile-focus'); if(el.form && ${JSON.stringify(key)}==='Enter') el.form.requestSubmit(); else if(el.matches('button,a,[role=button]')) el.click(); else throw Error('Use the mobile keyboard for this field.'); return {pressed:${JSON.stringify(key)}}; })()`,
     );
   }
   async waitFor(
