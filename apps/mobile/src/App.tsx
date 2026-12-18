@@ -467,6 +467,8 @@ export function App() {
     const runtime = new MobileRuntime(Mobile, ask, abort.signal, showBrowser);
     let lastText = '';
     let taskStarted = false;
+    // Set when a task is handed back unchanged so the user can start it again.
+    let restored = false;
     try {
       if (!consent.current.allows(provider, route))
         setStatus('Review AI data sharing before starting.');
@@ -592,8 +594,18 @@ export function App() {
             // The earlier approval was for direct sending; included access shows its own notice.
             consent.current.revoke(provider);
             setState(await Mobile.getState());
+            // Hand the task back as it was, so Start retries it with included access.
+            setMessages((previous) =>
+              previous[previous.length - 1]?.role === 'user' &&
+              previous[previous.length - 1]?.content === text
+                ? previous.slice(0, -1)
+                : previous,
+            );
+            setPrompt(text);
+            setQuestion(selected);
+            restored = true;
             setError(
-              `${name} did not accept the saved API key, so BulleBrowser removed it. Tap Run again to continue with BulleBrowser’s included access, or add a new ${name} key in Settings → AI provider keys.`,
+              `${name} did not accept the saved API key, so BulleBrowser removed it. Tap Start to run the same task with BulleBrowser’s included access, or add a new ${name} key in Settings → AI provider keys.`,
             );
           } catch {
             setError(friendlyTaskError(message, provider));
@@ -608,7 +620,7 @@ export function App() {
     } finally {
       setRunning(false);
       controller.current = null;
-      if (taskStarted) setFiles([]);
+      if (taskStarted && !restored) setFiles([]);
       await loadTabs();
     }
   }
