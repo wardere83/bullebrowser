@@ -5,6 +5,8 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import android.webkit.WebView;
+import android.view.View;
+import android.view.ViewGroup;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 import org.junit.Test;
@@ -39,6 +41,38 @@ public class MobileAgentInstrumentedTest {
     private JSONObject success(WebView view, String expression) throws Exception {
         JSONObject result=invoke(view,expression); assertFalse("Native action failed: "+result.optString("error"),result.has("error")); return result.optJSONObject("value");
     }
+    private WebView findSiteView(View root, WebView bridge) {
+        if (root instanceof WebView && root != bridge) return (WebView) root;
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int index = 0; index < group.getChildCount(); index++) {
+                WebView found = findSiteView(group.getChildAt(index), bridge);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+    private JSONObject loadLayoutFixture(WebView site, String name, boolean responsive) throws Exception {
+        String html = "<!doctype html><html><head>" + (responsive ? "<meta name='viewport' content='width=device-width,initial-scale=1'>" : "") +
+            "<style>body{margin:0;font-size:16px}main{box-sizing:border-box;padding:16px;" + (responsive ? "width:100%" : "width:980px") +
+            "}</style></head><body><main id='layout-fixture' data-name='" + name + "'>A readable website without a clipped right edge.</main></body></html>";
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> site.loadDataWithBaseURL("https://example.com/", html, "text/html", "UTF-8", null));
+        long deadline = System.currentTimeMillis() + 10000;
+        double previous = -1;
+        int stable = 0;
+        while (System.currentTimeMillis() < deadline) {
+            String raw = evaluate(site, "JSON.stringify({name:document.getElementById('layout-fixture')?.dataset.name,ready:document.readyState,width:visualViewport.width,scale:visualViewport.scale,right:document.getElementById('layout-fixture')?.getBoundingClientRect().right})");
+            JSONObject geometry = new JSONObject((String) new JSONTokener(raw).nextValue());
+            double width = geometry.optDouble("width", 0);
+            if (name.equals(geometry.optString("name")) && "complete".equals(geometry.optString("ready")) && width > 0) {
+                stable = Math.abs(width - previous) < 0.5 ? stable + 1 : 0;
+                if (stable >= 2) return geometry;
+                previous = width;
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("Website layout did not settle");
+    }
     @Test public void nativeAccessBrowserIsolationAndCredentialLifecycle() throws Exception {
         assertEquals("com.bullebrowser.mobile", InstrumentationRegistry.getInstrumentation().getTargetContext().getPackageName());
         // Start from a fresh install: no saved age result or access choices.
@@ -61,6 +95,22 @@ public class MobileAgentInstrumentedTest {
             String script=JSONObject.quote("return {title:document.title,hasBridge:!!window.Capacitor||!!window.androidBridge};");
             JSONObject page=success(view,api+".browser({action:'evaluate',tabId:"+tab+",script:"+script+"})").getJSONObject("value");
             assertEquals("Example Domain",page.getString("title")); assertFalse(page.getBoolean("hasBridge"));
+            AtomicReference<WebView> siteHolder = new AtomicReference<>();
+            AtomicReference<Double> frameCssWidth = new AtomicReference<>();
+            scenario.onActivity(activity -> {
+                WebView site = findSiteView((View) view.getParent(), view);
+                siteHolder.set(site);
+                if (site != null) frameCssWidth.set((double) site.getWidth() / activity.getResources().getDisplayMetrics().density);
+            });
+            assertNotNull("The native website view is missing", siteHolder.get());
+            assertTrue("The website must have usable space", frameCssWidth.get() > 0);
+            JSONObject responsive = loadLayoutFixture(siteHolder.get(), "responsive", true);
+            assertEquals("Responsive sites use the native frame width", frameCssWidth.get(), responsive.getDouble("width"), 2);
+            assertEquals("Responsive sites keep text at normal scale", 1, responsive.getDouble("scale"), 0.02);
+            JSONObject wide = loadLayoutFixture(siteHolder.get(), "legacy-wide", false);
+            assertTrue("A fixed-width site must fit in overview instead of cutting off its right edge", wide.getDouble("width") + 2 >= wide.getDouble("right"));
+            JSONObject restored = loadLayoutFixture(siteHolder.get(), "responsive-again", true);
+            assertEquals("Navigating back to a responsive site restores normal readable scale", 1, restored.getDouble("scale"), 0.02);
             success(view,api+".setKey({provider:'anthropic',key:'qa-placeholder-not-a-real-provider-key'})");
             assertTrue(success(view,api+".getState()").getBoolean("hasKeyAnthropic"));
             assertEquals("AI connection changed. Start the task again to review sharing.",

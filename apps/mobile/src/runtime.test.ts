@@ -74,4 +74,24 @@ describe('mobile action authority', () => {
     );
     expect(browser.mock.calls.filter(([input]) => input.action === 'evaluate')).toHaveLength(1);
   });
+  it('does not select an option when Stop arrives while presenting its target', async () => {
+    const controller = new AbortController();
+    const browser = vi.fn(async (input: { action: string }) => {
+      if (input.action === 'list')
+        return { tabs: [{ id: 'tab', active: true, title: 'Form', url: 'https://example.com' }] };
+      if (input.action === 'switch') return { tab: { id: 'tab' } };
+      controller.abort();
+      return { value: true };
+    });
+    const runtime = new MobileRuntime(
+      { browser } as unknown as NativeMobile,
+      async () => true,
+      controller.signal,
+      async () => {},
+    );
+    await expect(runtime.selectOption('tab', 'Program', 'Health')).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(browser.mock.calls.filter(([input]) => input.action === 'evaluate')).toHaveLength(1);
+  });
 });

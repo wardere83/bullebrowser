@@ -301,6 +301,10 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
                     let config = WKWebViewConfiguration(); config.websiteDataStore = .default()
                     let isPhone = UIDevice.current.userInterfaceIdiom == .phone
                     if isPhone { config.defaultWebpagePreferences.preferredContentMode = .mobile }
+                    // Let the user enlarge text even when a destination disables zoom.
+                    // WebKit keeps each site's viewport and fits legacy pages without one;
+                    // forcing device-width would crop fixed-width desktop layouts instead.
+                    config.ignoresViewportScaleLimits = true
                     // The rule list only adds sub-resource blocking. Every page and frame load
                     // is still checked in decidePolicyFor, so a compile failure must not stop
                     // the browser from working.
@@ -311,7 +315,7 @@ public class MobileAgentPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegat
                     view.clipsToBounds = true
                     if isPhone {
                         view.scrollView.contentInsetAdjustmentBehavior = .never
-                        view.pageZoom = 0.94
+                        view.pageZoom = 1
                     }
                     self.tabs[newId] = view; self.order.append(newId); self.bridge?.viewController?.view.addSubview(view)
                     self.select(newId); self.load(view, id: newId, url: url, call: call); self.notifyTabs()

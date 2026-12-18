@@ -28,6 +28,16 @@ Capacitor is a new **native mobile host**, justified because Electron does not t
 
 ## Supported mobile access and current limits
 
+- An open website fills the available phone workspace, with a compact assistant
+  below it. **Expand website** gives the page more space; **Show assistant**
+  restores the conversation and preserves the draft and running task. The task's
+  progress and Stop control remain available in website mode. Landscape phones
+  and larger iPads can place the website beside the assistant.
+- Native browser views honor responsive layouts, fit older wide pages in
+  overview, and support pinch zoom. The mobile cursor marks the destination and
+  travels visibly before an action, with bounded highlights and reduced-motion
+  support. A long page still scrolls normally; fitting the width does not shrink
+  all of its text into a single screen.
 - Browsing is opt-in in Settings and checked again natively for every browser command. Ordinary HTML navigation, reading, links, tab management, form inputs, target inspection and previewed consequential confirmations use the shared policy. Basic keyless browsing remains available; written model analysis uses a user-connected assistant.
 - File access opens the system picker only after the user enables it. This version attaches one selected TXT/Markdown/CSV file under 100 KB to one task, clears it afterward, and never scans the phone. PDF/DOCX extraction on mobile is not implemented.
 - External-app handoff uses reviewed HTTPS universal/app links and the operating system chooser. A setting does not authorize arbitrary control of other apps, their private files, contacts, photos, messages or payments. Native app APIs/App Intents/Android intents and separate permission flows are required for each additional capability.

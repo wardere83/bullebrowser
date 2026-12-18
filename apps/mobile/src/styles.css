@@ -404,7 +404,7 @@ footer a {
 .browser-toolbar input {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: 16px;
 }
 
 /* Keep task controls reachable while the browser and chat scroll independently. */
@@ -855,4 +855,212 @@ label.attach:focus-within {
 .error .error-action {
   margin: 8px 8px 0 0;
   border-color: #ffb4bd;
+}
+
+/* Reserve the remaining screen for the real native website, rather than a
+   fixed, short preview. Keep the assistant independently scrollable below it. */
+.mobile-shell[data-browsing] {
+  height: min(100dvh, var(--visible-height, 100dvh));
+}
+.browser-view-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 4px 12px;
+  border-bottom: 1px solid #2a313b;
+}
+.browser-view-controls button {
+  flex-shrink: 0;
+  padding-inline: 12px;
+  font-size: 13px;
+}
+.browser-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: #d5dbe3;
+  font-size: 12px;
+}
+.browser-progress > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat[hidden] {
+  display: none !important;
+}
+[data-browsing] > .browser-slot.has-tabs {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 80px;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 759px), (max-height: 559px) {
+  [data-browsing] > header {
+    padding: 6px 12px;
+  }
+  [data-browsing] > header .brand {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 18px;
+  }
+  [data-browsing] > header button {
+    padding-inline: 10px;
+  }
+  [data-browsing] > .browser-toolbar {
+    padding: 6px 10px;
+  }
+  [data-browsing] .browser-actions {
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+  [data-browsing] > .tab-strip {
+    min-height: 52px;
+    padding-block: 4px;
+  }
+  [data-browsing] > .tab-strip[data-single-tab] {
+    display: none;
+  }
+  [data-browsing] > .browser-slot.has-tabs {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 80px;
+    margin: 0;
+  }
+  [data-browsing] > .chat {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 170px;
+    min-height: 130px;
+    gap: 8px;
+    padding: 8px 12px;
+    overflow: hidden;
+  }
+  [data-browsing] .chat-content {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  [data-browsing] .chat-content h1 {
+    margin: 0 0 6px;
+    font-size: 16px;
+  }
+  [data-browsing] .chat-content > .activity {
+    margin-block: 6px;
+  }
+  [data-browsing] .composer {
+    flex: none;
+    margin-top: 0;
+  }
+  [data-browsing] .composer textarea {
+    height: 52px;
+    padding-block: 5px;
+  }
+  /* Website mode keeps navigation, progress and Stop available while giving
+     the website almost the entire phone screen. It never restarts the task. */
+  [data-browser-expanded] > :is(.tab-strip, footer),
+  [data-browser-expanded] .browser-actions {
+    display: none;
+  }
+  [data-browsing][data-short-keyboard]:has(.composer textarea:focus)
+    > :is(header, .browser-toolbar, .tab-strip, .browser-view-controls, .browser-slot, footer) {
+    display: none;
+  }
+  [data-browsing][data-short-keyboard]:has(.composer textarea:focus) > .chat {
+    flex: 1;
+    min-height: 0;
+  }
+}
+
+@media (max-width: 559px) and (max-height: 640px) {
+  [data-browsing] > .chat {
+    flex-basis: 130px;
+    min-height: 110px;
+  }
+}
+
+@media (min-width: 560px) and (max-height: 559px) {
+  .mobile-shell[data-browsing] {
+    display: grid;
+    grid-template:
+      'header header' auto
+      'toolbar toolbar' auto
+      'tabs tabs' auto
+      'view-controls view-controls' auto
+      'browser assistant' minmax(0, 1fr)
+      'footer footer' auto
+      / minmax(0, 1fr) minmax(270px, 38%);
+  }
+  [data-browsing] > header {
+    grid-area: header;
+  }
+  [data-browsing] > .browser-toolbar {
+    grid-area: toolbar;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  [data-browsing] .browser-toolbar form {
+    flex: 1;
+  }
+  [data-browsing] .browser-actions {
+    margin: 0;
+  }
+  [data-browsing] > .tab-strip {
+    grid-area: tabs;
+  }
+  [data-browsing] > .browser-view-controls {
+    grid-area: view-controls;
+  }
+  [data-browsing] > .browser-slot.has-tabs {
+    grid-area: browser;
+    min-height: 0;
+  }
+  [data-browsing] > .chat {
+    grid-area: assistant;
+    min-width: 0;
+    min-height: 0;
+    border-inline-start: 1px solid #2a313b;
+  }
+  [data-browsing] > footer {
+    grid-area: footer;
+  }
+  .mobile-shell[data-browser-expanded] {
+    grid-template-columns: minmax(0, 1fr) 0;
+  }
+  /* A short on-screen keyboard needs the whole remaining window for input. */
+  .mobile-shell[data-browsing][data-short-keyboard]:has(.composer textarea:focus) {
+    display: flex;
+  }
+}
+
+@media (min-width: 760px) and (min-height: 560px) {
+  .mobile-shell[data-layout='ios-assistant'] {
+    grid-template-areas:
+      'header header'
+      'toolbar toolbar'
+      'tabs tabs'
+      'view-controls view-controls'
+      'browser assistant'
+      'footer footer';
+    grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+  }
+  [data-layout='ios-assistant'] > .browser-view-controls {
+    grid-area: view-controls;
+  }
+  [data-layout='ios-assistant'][data-browser-expanded] {
+    grid-template-columns: minmax(0, 1fr) 0;
+  }
 }

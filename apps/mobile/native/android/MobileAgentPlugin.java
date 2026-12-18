@@ -373,6 +373,13 @@ public class MobileAgentPlugin extends Plugin {
                 id = UUID.randomUUID().toString(); final String tabId = id;
                 WebView view = new WebView(getContext());
                 view.getSettings().setJavaScriptEnabled(true); view.getSettings().setDomStorageEnabled(true);
+                // Honor responsive viewport metadata and fit legacy wide pages in overview.
+                // Do not force a viewport meta tag: fixed-width sites would be cut off.
+                view.getSettings().setUseWideViewPort(true);
+                view.getSettings().setLoadWithOverviewMode(true);
+                view.getSettings().setSupportZoom(true);
+                view.getSettings().setBuiltInZoomControls(true);
+                view.getSettings().setDisplayZoomControls(false);
                 view.getSettings().setAllowFileAccess(false); view.getSettings().setAllowContentAccess(false);
                 view.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
                 // No addJavascriptInterface and no Capacitor bridge on untrusted pages.
