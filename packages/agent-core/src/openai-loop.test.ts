@@ -156,7 +156,7 @@ describe('runAgent with ChatGPT', () => {
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
-  it('reviews distinct grant sources once without adding a turn or forcing a save', async () => {
+  it('reviews the first grant source once without adding a turn or forcing a save', async () => {
     const save = vi.fn();
     const context = makeContext();
     let index = 0;
@@ -169,7 +169,7 @@ describe('runAgent with ChatGPT', () => {
       const messages = JSON.parse(init.body as string).messages as Array<{ role: string; content: string }>;
       return messages.filter(m => m.role === 'system' && m.content.includes(SAVE_GRANT_TOOL)).length;
     });
-    expect(counts).toEqual([0, 0, 0, 1, 1]);
+    expect(counts).toEqual([0, 1, 1, 1, 1]);
     expect(save).not.toHaveBeenCalled();
   });
 
@@ -199,7 +199,8 @@ describe('runAgent with ChatGPT', () => {
     const lastBody = JSON.parse(fetchMock.mock.calls.at(-1)?.[1].body as string) as {
       messages: Array<{ role: string; tool_call_id?: string }>;
     };
-    expect(lastBody).toMatchObject({ tools: expect.arrayContaining([
+    expect(lastBody).toMatchObject({ parallel_tool_calls: false, tools: expect.arrayContaining([
+      expect.objectContaining({ function: expect.objectContaining({ name: 'navigate', description: expect.stringContaining('including its query string') }) }),
       expect.objectContaining({ function: expect.objectContaining({ name: 'click', description: expect.stringContaining('use listLinks') }) }),
     ]) });
     const toolReplies = lastBody.messages.filter((m) => m.role === 'tool');
