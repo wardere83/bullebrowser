@@ -156,8 +156,10 @@ jobs:
                   text = stream.read().decode('utf-8', errors='replace')
           except OSError:
               text = ''
-          # Only fixed labels and instructions leave this function. Neither
-          # matching text nor identifiers, paths or profile details are printed.
+          # Fixed labels and instructions leave this function, plus at most
+          # six error lines reduced to plain words and placeholders, so the
+          # cause can be read without publishing names, paths, profile
+          # details or credentials.
           categories = [
               ('api-authentication', [
                   r'authentication credentials are missing or invalid',
@@ -213,6 +215,29 @@ jobs:
           # cause can be narrowed without publishing any log text.
           suffix = f' (rule {rule})' if rule else ''
           print(f'::error::Signing diagnostic: {category}{suffix}. {advice}')
+
+          def sanitize(line):
+              # Quoted values go first, then every word that is not plain
+              # letters (paths, dotted names, identifiers, numbers, addresses)
+              # is replaced, so only ordinary words and placeholders remain.
+              line = re.sub(r'"[^"]*"|(?<![A-Za-z])\'[^\']*\'(?![A-Za-z])|“[^”]*”|‘[^’]*’', '[value]', line)
+              words = []
+              for token in line.split():
+                  match = re.fullmatch(r'([(\[]*)(.*?)([)\].,:;!?]*)', token)
+                  lead, core, trail = match.groups()
+                  if core and not re.fullmatch(r"\[value\]|[A-Za-z]{1,24}(?:'[a-z]{1,3})?", core):
+                      core = '[x]'
+                  words.append(lead + core + trail)
+              return ' '.join(words)[:300]
+
+          seen = []
+          for raw in text.splitlines():
+              if re.search(r'\berror\b', raw, re.IGNORECASE):
+                  cleaned = sanitize(raw)
+                  if cleaned and cleaned not in seen:
+                      seen.append(cleaned)
+          for cleaned in seen[-6:]:
+              print(f'::notice::Signing error line: {cleaned}')
           try:
               with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
                   stream.write(f'{stage}_failure_category={category}\n')
@@ -223,7 +248,7 @@ jobs:
 
           # Xcode and SDK versions are public runner facts and help explain
           # signing changes between runner image updates.
-          xcode_version=$(xcodebuild -version 2>/dev/null | awk '/^Xcode / { print $2; exit }') || xcode_version=''
+          xcode_version=$(xcodebuild -version 2>/dev/null | awk '/^Xcode / && !v { v = $2 } END { print v }') || xcode_version=''
           sdk_version=$(xcrun --sdk iphoneos --show-sdk-version 2>/dev/null) || sdk_version=''
           echo "::notice::Xcode ${xcode_version:-unavailable}, iOS SDK ${sdk_version:-unavailable}"
           # Keep signing output private on this temporary runner. The release
