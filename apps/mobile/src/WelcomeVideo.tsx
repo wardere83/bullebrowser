@@ -27,7 +27,9 @@ export function WelcomeVideo() {
       className="welcome-video"
       src={filmUrl}
       poster={posterUrl}
-      controls
+      controls={false}
+      disablePictureInPicture
+      disableRemotePlayback
       muted
       loop
       playsInline

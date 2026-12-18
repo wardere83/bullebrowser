@@ -84,10 +84,17 @@ test('mobile Settings permission and connector controls (native bridge fixture, 
   await expect(walkthrough).toBeVisible();
   await expect(walkthrough).toHaveAttribute('src', /bullebrowser-film\.mp4/);
   await expect(walkthrough).toHaveAttribute('playsinline', '');
+  await expect(walkthrough).toHaveJSProperty('controls', false);
+  await expect(walkthrough).toHaveJSProperty('muted', true);
+  await expect(emptyBrowser.getByRole('button')).toHaveCount(0);
   await expect(emptyBrowser.getByText(/^(Candid|Grants\.gov|SBA)$/i)).toHaveCount(0);
   await expect
     .poll(() => walkthrough.evaluate((video: HTMLVideoElement) => video.currentTime))
     .toBeGreaterThan(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(walkthrough).toHaveJSProperty('paused', true);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(walkthrough).toHaveJSProperty('paused', false);
   await page.screenshot({ path: evidence('mobile-assistant-fixture.png'), fullPage: true });
   await page.getByRole('button', { name: 'Open Settings' }).click();
   const browsing = page.getByRole('checkbox', { name: /Browse websites/ });
