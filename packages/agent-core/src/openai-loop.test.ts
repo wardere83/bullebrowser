@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { parseToolArguments, toOpenAiTools } from './openai-loop.js';
 import type { AgentStep, ToolContext } from './types.js';
+import { grantTools, SAVE_GRANT_TOOL } from './grants.js';
 import { runAgent } from './agent-loop.js';
 
 function makeContext(): ToolContext {
@@ -155,6 +156,23 @@ describe('runAgent with ChatGPT', () => {
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
+  it('reviews distinct grant sources once without adding a turn or forcing a save', async () => {
+    const save = vi.fn();
+    const context = makeContext();
+    let index = 0;
+    context.runtime.readPage = vi.fn(async () => ({ title: 'Source', url: `https://agency.gov/grant-${index++}`, text: 'No eligible program.' }));
+    for (let i = 0; i < 4; i++) fetchMock.mockResolvedValueOnce(reply(assistantToolCall('r' + i, 'read_page', {})));
+    fetchMock.mockResolvedValueOnce(reply(assistantText('No eligible program.')));
+    await runAgent({ apiKey: 'test', model: 'gpt-4o-mini', browserTask: 'find_grants', systemPrompt: '', history: [],
+      userMessage: 'Find education grants', context, onStep: () => {}, extraTools: grantTools({ save }) });
+    const counts = fetchMock.mock.calls.map(([, init]) => {
+      const messages = JSON.parse(init.body as string).messages as Array<{ role: string; content: string }>;
+      return messages.filter(m => m.role === 'system' && m.content.includes(SAVE_GRANT_TOOL)).length;
+    });
+    expect(counts).toEqual([0, 0, 0, 1, 1]);
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('drives the browser tools and returns a grounded answer', async () => {
     fetchMock
       .mockResolvedValueOnce(reply(assistantToolCall('c1', 'navigate', { url: 'https://example.com' })))
@@ -181,6 +199,9 @@ describe('runAgent with ChatGPT', () => {
     const lastBody = JSON.parse(fetchMock.mock.calls.at(-1)?.[1].body as string) as {
       messages: Array<{ role: string; tool_call_id?: string }>;
     };
+    expect(lastBody).toMatchObject({ tools: expect.arrayContaining([
+      expect.objectContaining({ function: expect.objectContaining({ name: 'click', description: expect.stringContaining('use listLinks') }) }),
+    ]) });
     const toolReplies = lastBody.messages.filter((m) => m.role === 'tool');
     expect(toolReplies.map((m) => m.tool_call_id)).toEqual(['c1', 'c2']);
   });
