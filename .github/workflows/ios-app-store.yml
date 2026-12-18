@@ -223,7 +223,9 @@ jobs:
 
           # Xcode and SDK versions are public runner facts and help explain
           # signing changes between runner image updates.
-          echo "::notice::$(xcodebuild -version | tr '\n' ' ')iOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
+          xcode_version=$(xcodebuild -version 2>/dev/null | awk '/^Xcode / { print $2; exit }') || xcode_version=''
+          sdk_version=$(xcrun --sdk iphoneos --show-sdk-version 2>/dev/null) || sdk_version=''
+          echo "::notice::Xcode ${xcode_version:-unavailable}, iOS SDK ${sdk_version:-unavailable}"
           # Keep signing output private on this temporary runner. The release
           # script verifies the bundle, version, build, signature and team.
           if ! bash apps/mobile/scripts/ios-app-store.sh "$BUILD_NUMBER" --archive-only > "$SIGNING_DIR/archive-operation.log" 2>&1; then
