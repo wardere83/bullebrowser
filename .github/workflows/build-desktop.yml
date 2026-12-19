@@ -33,6 +33,8 @@ jobs:
     # Skipped only by the manual owner override; every tag release runs it.
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_benchmark) }}
     uses: ./.github/workflows/agent-benchmark.yml
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
   build:
     name: Build ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
