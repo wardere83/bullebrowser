@@ -174,10 +174,11 @@ async function run(input) {
         return {
           id,
           document: 'doc-' + (group.findIndex((item) => item.id === id) + 1),
-          facts: review.recommendationTerms ?? current,
+          facts: review.recommendationTerms ? { ...review.recommendationTerms, url: review.url, edition: current.edition } : current,
           checks: review.recommendationTerms ? undefined : review.checks,
         };
       });
+      assert(records.every(r => typeof r.facts.url === 'string' && r.facts.edition === 'current'));
       const userMessage =
         prompt +
         ' ' +
