@@ -22,6 +22,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   evaluate:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/grants-and-procurement' && inputs.provider == 'openai') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 35
     permissions:
@@ -71,3 +72,35 @@ jobs:
           path: benchmark-results/*.json
           retention-days: 30
           if-no-files-found: error
+
+  paired-funding:
+    name: Funding decisions on mobile and desktop
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/grants-and-procurement' && inputs.provider == 'openai' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Offline gate and transport checks
+        run: |
+          node scripts/funding-400.mjs --test
+          node scripts/funding-platform.mjs --smoke
+      - name: Evaluate paired source records with OpenAI only
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$OPENAI_API_KEY"
+          export FUNDING_400_ADAPTER="$RUNNER_TEMP/funding-adapter"
+          printf '%s\n' '#!/bin/sh' 'exec node scripts/funding-platform.mjs' > "$FUNDING_400_ADAPTER"
+          chmod 700 "$FUNDING_400_ADAPTER"
+          node scripts/funding-400.mjs --release | tee "$GITHUB_STEP_SUMMARY"
