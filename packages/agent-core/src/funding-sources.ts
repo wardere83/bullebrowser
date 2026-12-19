@@ -143,10 +143,10 @@ function grantOffered(text: string): boolean {
 
 const FAILED = String.raw`(?:fail\w*|not (?:met|satisfied|completed|maintained|retained|fulfilled)|default\w*|breach\w*|terminat\w*|sell\w*|sold|leave\w*|moves?|moved|ceases?|withdraw\w*|violat\w*)`;
 const WHEN = String.raw`(?:if|unless|should|in the event (?:of|that)|upon|when)`;
-const OBLIGATION = String.raw`(?:(?:must|will|shall|is to|has to)\s+(?:also\s+)?be\s+repaid|(?:cannot|can't|will not|won't|is not|isn't|may not)\s+be\s+(?:\w+\s+)?forgiven(?:\s+in full)?)`;
+const OBLIGATION = String.raw`(?:(?:must|will|shall|is to|has to)\s+(?:also\s+)?be\s+repaid|(?:must|will|shall|has to|have to)\s+(?:also\s+)?repay\b|(?:cannot|can't|will not|won't|is not|isn't|may not)\s+be\s+(?:\w+\s+)?forgiven(?:\s+in full)?)`;
 const CONDITIONAL_OBLIGATIONS = [
   // "…must be repaid if residency, income, and employment requirements are not met"
-  new RegExp(String.raw`(?:\b(?:the\s+)?(?:principal|loan|balance|funds?|amount|it|this|award)\b[^.;,]{0,30}?)?\b${OBLIGATION}(?:\s+\w+){0,3}?\s+${WHEN}\b[^.;]*?\b${FAILED}\b[^.;,]*`, 'gi'),
+  new RegExp(String.raw`(?:\b(?:the\s+)?(?:principal|loan|balance|funds?|amount|it|this|award|borrowers?|recipients?|applicants?|owners?|they)\b[^.;,]{0,30}?)?\b${OBLIGATION}(?:\s+\w+){0,3}?\s+${WHEN}\b[^.;]*?\b${FAILED}\b[^.;,]*`, 'gi'),
   // "If inspection fails, the principal and interest must be repaid"; "Upon default, …"
   new RegExp(String.raw`^\s*(?:(?:if|unless|should|in the event(?: of| that)?)\b[^,.;]*\b${FAILED}\b|(?:upon|on)\s+(?:default|failure|breach|sale|termination)\b)[^,.;]*,\s*[^,.;]{0,40}?\b${OBLIGATION}\b[^,.;]*`, 'gi'),
 ];

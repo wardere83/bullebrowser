@@ -235,3 +235,17 @@ it('reports evidence for a standalone fully forgivable loan', async () => {
     extraTools: [{ name: 'web_search' }], budget: 100, context: { activeTabId: 't1', signal: new AbortController().signal, runtime: {} as never }, onStep: () => {} } as never, call as never);
   expect(reply).toContain('Eligible employers may apply by June 1, 2027.');
 });
+
+it('reports a spelled-out Request for Proposals as an opportunity', async () => {
+  let current = '';
+  const page = 'Request for Proposals: school transport. Eligible vendors must submit by March 1, 2027.';
+  const call = async (name: string, args: Record<string, unknown>) => {
+    if (name === 'new_tab') current = String(args.url);
+    const data = name === 'web_search' ? { results: [{ url: 'https://district.example.gov/transport', title: 'Transport' }] }
+      : name === 'read_page' ? { url: current, title: 'Transport', text: page } : { id: current, url: current };
+    return { text: JSON.stringify(data), isError: false };
+  };
+  const reply = await runLocalAgent({ userMessage: 'Find school transport RFPs', history: [], systemPrompt: '', apiKey: '', model: 'local', researchMode: true,
+    extraTools: [{ name: 'web_search' }], budget: 100, context: { activeTabId: 't1', signal: new AbortController().signal, runtime: {} as never }, onStep: () => {} } as never, call as never);
+  expect(reply).toContain('Eligible vendors must submit by March 1, 2027.');
+});

@@ -412,7 +412,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
                 // A grant packaged with a loan is listed only when the page says the grant stands alone.
                 (/\bgrants?\b/i.test(content) && hasFinancing(content) && !separateGrant(content) && !fullyForgivable(content)))) continue;
             // Evidence only from a page that offers funding or a procurement; a library-card page does not.
-            const offers = /\b(?:grants?|funding|awards?|fellowships?|rf[pqi]s?|solicitations?|bids?|tenders?|procurement|forgivable|nofos?)\b/i.test(content);
+            const offers = /\b(?:grants?|funding|awards?|fellowships?|rf[pqi]s?|solicitations?|bids?|tenders?|procurement|forgivable|nofos?|requests? for (?:proposals?|quotations?|qualifications?|information|bids?)|invitations? (?:to|for) bid|sources sought|notices? of funding)\b/i.test(content);
             const evidence = discovery && offers ? content.split(/\n+|(?<=[.!?])\s+/)
               .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
                 /\b(?:apply|application|deadline|eligible|eligibility|closes?|matching funds|award|submit by)\b/i.test(line) &&
