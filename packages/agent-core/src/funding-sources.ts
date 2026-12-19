@@ -1,3 +1,5 @@
+import { taskGoal } from './task-goal.js';
+
 /** Discovery exclusions, not a global browser/network block list. */
 export const GRANT_SEARCH_SERVICES = [
   'instrumentl.com', 'grantable.co', 'grantwatch.com', 'grantstation.com',
@@ -21,7 +23,10 @@ const charity = /\b(?:philanthrop\w*|charitable|foundations?|corporate giving)\b
 
 export function opportunityScope(request: string): 'bids' | 'grants' | 'both' {
   const topic = request.replace(/\b(?:no|without|exclude|excluding)\s+(?:public |commercial )?(?:bids?|contracts?|loans?|grants?|procurement)\b/gi, '');
-  const procurement = bids.test(topic);
+  const grantQualifiedRfp = /\bgrants?\b/i.test(topic)
+    && /\b(?:rfps?|rfqs?|rfis?|solicitations?|grant solicitations?|requests?\s+for\s+proposals?)\b/i.test(topic)
+    && !/\b(?:purchase|procurement|contract|construction|supplies|hardware|services|bids?|commercial|government contracts?)\b/i.test(topic);
+  const procurement = bids.test(topic) && !grantQualifiedRfp;
   const grants = /\b(?:grants?|nofos?)\b/i.test(topic) || charity.test(topic);
   if (procurement && !grants) return 'bids';
   if (grants && !procurement) return 'grants';
@@ -67,7 +72,9 @@ const REPAYMENT_TERMS = /\brepayable\b|\bmust (?:be )?repa(?:id|y)\b|\brepayment
 export function ordinaryFinancing(text: string): boolean {
   const value = plain(text);
   if (bids.test(value) || !hasFinancing(value) || fullyForgivable(value)) return false;
-  if (/\bgrants?\b/i.test(value)) return false;
+  if (/\bgrants?\b/i.test(value)) {
+    return NO_SEPARATE_GRANT.test(value);
+  }
   return REPAYMENT_TERMS.test(value) || NOT_FULL.some((pattern) => pattern.test(value));
 }
 
@@ -113,13 +120,17 @@ export function forgivenessCondition(text: string): string | undefined {
 }
 
 const INDEPENDENT = String.raw`(?:stand[- ]alone|independent|separate|grant[- ]only)`;
-const NO_SEPARATE_GRANT = new RegExp(String.raw`\b(?:no ${INDEPENDENT} grants?|no grant[- ]only (?:option|track|application)|${INDEPENDENT} grants? (?:is |are )?(?:unavailable|not (?:available|offered)|no longer (?:available|offered))|grant[- ]only (?:option|track|application) (?:is |are )?(?:unavailable|not (?:available|offered))|(?:loan|borrowing) (?:is )?(?:mandatory|required)|requires? borrowing|mandatory (?:borrowing|loans?)|requires? (?:a |an? matching )?loan|must (?:also )?(?:borrow|take out)|only with (?:a )?loan|cannot (?:be )?(?:apply|applied for) separately)\b`, 'i');
+const NO_SEPARATE_GRANT = new RegExp(String.raw`\b(?:no ${INDEPENDENT} grants?|no grant[- ]only (?:option|track|application)|${INDEPENDENT} grants? (?:is |are )?(?:unavailable|not (?:available|offered)|no longer (?:available|offered))|grant[- ]only (?:option|track|application) (?:is |are )?(?:unavailable|not (?:available|offered))|(?:loan|borrowing) (?:is )?(?:mandatory|required)|requires? borrowing|mandatory (?:borrowing|loans?|financing)|requires? (?:a |an? |the )?(?:(?:interest[- ]free|zero[- ]interest|no[- ]interest|qualified|matching|minimum) )?(?:loan|loans?|financing)|must (?:also )?(?:borrow|take out)|only with (?:a |an? )?(?:(?:interest[- ]free|qualified) )?loan|cannot (?:be )?(?:apply|applied for) separately)\b`, 'i');
 const SEPARATE_GRANT = new RegExp(String.raw`\b(?:grants? (?:may be|can be|is|are) (?:awarded|available|requested|applied for) (?:separately|independently)|apply (?:separately )?for (?:the |a )?grants? (?:separately|independently|alone|without borrowing)|${INDEPENDENT} grants?|grant[- ]only (?:option|track|application))\b`, 'i');
 
 export function separateGrant(text: string): boolean {
   const value = plain(text);
   if (NO_SEPARATE_GRANT.test(value)) return false;
   return SEPARATE_GRANT.test(value);
+}
+
+export function isFundingDiscoveryTask(request: string): boolean {
+  return isFundingDiscoveryRequest(request) && taskGoal(request) === 'discover';
 }
 
 export function isFundingDiscoveryRequest(request: string): boolean {
@@ -172,6 +183,7 @@ export function rankFundingResults<T extends { url: string; title?: string }>(re
 export function fundingTopic(request: string): string {
   return request
     .replace(/\S+@\S+|https?:\/\/\S+|\b\d{2}-\d{7}\b|(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}/gi, ' ')
+    .replace(/\b(?:my |our )?(?:phone(?: number)?|telephone(?: number)?|mobile(?: number)?|account(?: number)?|credit card(?: number)?|social security(?: number)?|tax id|ein)\b(?:\s*(?:is|:|=)\s*|\s+)?(?:\+\d[\d\s().-]*|\d[\d\s().-]*\d)\b/gi, ' ')
     .replace(/\b(?:my |our )?(?:email|e-mail|phone|ein|tax id|password|account number)\s*(?:address\s*)?(?:is|:|=)?\s*\S*/gi, ' ')
     .replace(/\b(?:and |then )?(?:show|give|tell|list|include|provide|save|summari[sz]e|draft|write|rank|explain|return|send)\s+(?:me |us )?(?:the |a |their )?(?:application links?|deadlines?|links?|results?|proposals?|summary|table|next steps?|them|these|how to apply)(?:\s+(?:and|with)\s+(?:the |their )?(?:application links?|deadlines?|links?|amounts?|eligibility|summary))?\b/gi, ' ')
     .replace(/^\s*(?:(?:please|hi|hello|hey)[,\s]+)?(?:(?:could|can|would|will) you\s+(?:please\s+)?)?(?:help (?:me|us)\s+(?:to\s+)?)?(?:please\s+)?(?:find|search(?: the web)?(?: for)?|look for|show me|get me|locate|identify|i(?:'m| am) looking for|i (?:need|want)(?: to find)?|we (?:need|want)(?: to find)?)\s+(?:me |us )?/i, '')

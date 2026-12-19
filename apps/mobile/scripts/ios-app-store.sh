@@ -145,6 +145,22 @@ run_xcodebuild() {
   xcodebuild "$@" 2>&1 | redact_output | tee "$log_file"
 }
 
+# The declared capabilities must survive signing and re-signing.
+verify_entitlements() {
+  local app=$1 signed
+  signed=$(codesign -d --entitlements :- "$app" 2>/dev/null) || die 'The application signature has no readable entitlements.'
+  python3 - "$MOBILE_ROOT/native/ios/App.entitlements" "$signed" <<'PY'
+import plistlib
+import sys
+with open(sys.argv[1], "rb") as stream:
+    declared = plistlib.load(stream)
+signed = plistlib.loads(sys.argv[2].encode())
+missing = [key for key, value in declared.items() if signed.get(key) != value]
+if missing:
+    raise SystemExit("Error: The signature is missing declared entitlements: " + ", ".join(missing))
+PY
+}
+
 verify_archive() {
   [[ -d "$ARCHIVE" ]] || die 'Expected archive is missing; build it first.'
   local applications=("$ARCHIVE"/Products/Applications/*.app)
@@ -167,9 +183,7 @@ if "iPhoneOS" not in info.get("CFBundleSupportedPlatforms", []):
 PY
   if [[ "$MODE" != '--unsigned' ]]; then
     codesign --verify --deep --strict "$ARCHIVED_APP"
-    local archive_team
-    archive_team=$(codesign -d --verbose=4 "$ARCHIVED_APP" 2>&1 | awk -F= '/^TeamIdentifier=/ { print $2 }')
-    [[ "$archive_team" == "$TEAM_ID" ]] || die 'Archive signature belongs to a different team or is unsigned.'
+    verify_entitlements "$ARCHIVED_APP"
   fi
 }
 
@@ -188,7 +202,7 @@ record = {
     "version": info["CFBundleShortVersionString"],
     "build_number": info["CFBundleVersion"],
     "platform": "iPhoneOS",
-    "archive_validation": "unsigned-compilation-only" if sys.argv[3] == "--unsigned" else "signature-and-team-verified",
+    "archive_validation": "unsigned-compilation-only" if sys.argv[3] == "--unsigned" else "ad-hoc-signature-and-entitlements-verified; team verified on the exported IPA",
     "xcode_version": sys.argv[4],
     "ios_sdk_version": sys.argv[5],
     "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
@@ -225,16 +239,26 @@ if [[ "$MODE" == '--export' || "$MODE" == '--archive-only' || "$MODE" == '--unsi
     /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$SOURCE_INFO"
   plutil -lint "$SOURCE_INFO"
 
+  # Compiled unsigned, then signed ad hoc below with App.entitlements: no Apple
+  # Development certificate is needed. Automatic development signing created a
+  # new certificate on every fresh CI runner until the account hit Apple's
+  # limit. The App Store export re-signs with the team's distribution
+  # certificate and profile, and the exported IPA is verified.
   SIGNING_ARGS=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM=)
-  if [[ "$MODE" != '--unsigned' ]]; then
-    SIGNING_ARGS=("${AUTH_ARGS[@]}" "DEVELOPMENT_TEAM=$TEAM_ID" CODE_SIGN_STYLE=Automatic)
-  fi
   run_xcodebuild "$BUILD_DIR/archive.log" \
     -project "$PROJECT" -scheme App -configuration Release \
     -sdk iphoneos -destination 'generic/platform=iOS' \
     -archivePath "$ARCHIVE" -derivedDataPath "$BUILD_DIR/DerivedData" \
     "MARKETING_VERSION=$VERSION" "CURRENT_PROJECT_VERSION=$BUILD_NUMBER" \
     "${SIGNING_ARGS[@]}" archive
+  if [[ "$MODE" != '--unsigned' ]]; then
+    applications=("$ARCHIVE"/Products/Applications/*.app)
+    [[ ${#applications[@]} -eq 1 && -d "${applications[0]}" ]] || die 'The archive must contain exactly one iOS application.'
+    # Inner code first, then the app with its declared entitlements.
+    while IFS= read -r -d '' nested; do codesign --force --sign - --timestamp=none "$nested"; done \
+      < <(find "${applications[0]}" -mindepth 1 \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) -print0)
+    codesign --force --sign - --timestamp=none --entitlements "$MOBILE_ROOT/native/ios/App.entitlements" "${applications[0]}"
+  fi
   verify_archive
   write_archive_record
   printf 'Verified archive: %s\n' "$ARCHIVE"
@@ -258,10 +282,8 @@ if "teamID" in options:
     raise SystemExit("Error: Keep the signing team identifier outside the checked-in export options.")
 PY
 
-DESTINATION='export'
-[[ "$MODE" != '--upload' ]] || DESTINATION='upload'
-RUNTIME_EXPORT_OPTIONS="$BUILD_DIR/ExportOptions-$DESTINATION.plist"
-python3 - "$EXPORT_OPTIONS" "$RUNTIME_EXPORT_OPTIONS" "$DESTINATION" <<'PY'
+export_options() {
+  python3 - "$EXPORT_OPTIONS" "$BUILD_DIR/ExportOptions-$1.plist" "$1" <<'PY'
 import os
 import plistlib
 import sys
@@ -272,17 +294,18 @@ options["teamID"] = os.environ["BULLE_APPLE_TEAM_ID"]
 with open(sys.argv[2], "wb") as stream:
     plistlib.dump(options, stream)
 PY
+  printf '%s\n' "$BUILD_DIR/ExportOptions-$1.plist"
+}
 
-if [[ "$MODE" == '--upload' ]]; then
-  UPLOAD_DIR="$BUILD_DIR/upload-$(date -u +%Y%m%dT%H%M%SZ)"
-  run_xcodebuild "$BUILD_DIR/upload.log" -exportArchive -archivePath "$ARCHIVE" \
-    -exportOptionsPlist "$RUNTIME_EXPORT_OPTIONS" -exportPath "$UPLOAD_DIR" "${AUTH_ARGS[@]}"
-  printf 'Upload command completed. Verify build %s (%s) has finished processing in App Store Connect before selecting it for App Review.\n' "$VERSION" "$BUILD_NUMBER"
-else
-  [[ ! -e "$EXPORT_DIR" ]] || die 'The local export directory already exists; preserve or remove it before exporting again.'
-  run_xcodebuild "$BUILD_DIR/export.log" -exportArchive -archivePath "$ARCHIVE" \
-    -exportOptionsPlist "$RUNTIME_EXPORT_OPTIONS" -exportPath "$EXPORT_DIR" "${AUTH_ARGS[@]}"
-  python3 - "$EXPORT_DIR" "$VERSION" "$BUILD_NUMBER" "$BUNDLE_ID" <<'PY'
+# Exports an IPA and verifies its release identity, team, App Store
+# distribution signature and entitlements. Every upload passes this first.
+export_and_verify() {
+  local destination_dir=$1 log_file=$2 options
+  [[ ! -e "$destination_dir" ]] || die 'The local export directory already exists; preserve or remove it before exporting again.'
+  options=$(export_options export)
+  run_xcodebuild "$log_file" -exportArchive -archivePath "$ARCHIVE" \
+    -exportOptionsPlist "$options" -exportPath "$destination_dir" "${AUTH_ARGS[@]}"
+  python3 - "$destination_dir" "$VERSION" "$BUILD_NUMBER" "$BUNDLE_ID" <<'PY'
 from pathlib import Path
 import plistlib
 import sys
@@ -298,7 +321,30 @@ with zipfile.ZipFile(files[0]) as archive:
 for key, expected in zip(("CFBundleShortVersionString", "CFBundleVersion", "CFBundleIdentifier"), sys.argv[2:]):
     if info.get(key) != expected:
         raise SystemExit(f"Error: Exported {key} does not match the requested release.")
-print(f"Verified local IPA: {files[0]}")
 PY
+  # The archive is signed ad hoc, so the exported IPA must carry the team's signature.
+  local check="$BUILD_DIR/ipa-check" exported_team
+  rm -rf -- "$check" && mkdir -p "$check"
+  (cd "$check" && unzip -q "$(ls "$destination_dir"/*.ipa)")
+  local exported_app=("$check"/Payload/*.app)
+  codesign --verify --deep --strict "${exported_app[0]}"
+  exported_team=$(codesign -d --verbose=4 "${exported_app[0]}" 2>&1 | awk -F= '/^TeamIdentifier=/ { print $2 }')
+  [[ "$exported_team" == "$TEAM_ID" ]] || die 'The exported IPA is signed by a different team or is unsigned.'
+  codesign -d --verbose=2 "${exported_app[0]}" 2>&1 | grep -q '^Authority=Apple Distribution' || die 'The exported IPA is not signed for App Store distribution.'
+  verify_entitlements "${exported_app[0]}"
+  rm -rf -- "$check"
+  printf 'Verified local IPA: %s\n' "$(ls "$destination_dir"/*.ipa)"
+}
+
+if [[ "$MODE" == '--upload' ]]; then
+  STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+  # The same archive, signing settings and team as the upload that follows.
+  export_and_verify "$BUILD_DIR/preupload-$STAMP" "$BUILD_DIR/preupload-export.log"
+  UPLOAD_DIR="$BUILD_DIR/upload-$STAMP"
+  run_xcodebuild "$BUILD_DIR/upload.log" -exportArchive -archivePath "$ARCHIVE" \
+    -exportOptionsPlist "$(export_options upload)" -exportPath "$UPLOAD_DIR" "${AUTH_ARGS[@]}"
+  printf 'Upload command completed. Verify build %s (%s) has finished processing in App Store Connect before selecting it for App Review.\n' "$VERSION" "$BUILD_NUMBER"
+else
+  export_and_verify "$EXPORT_DIR" "$BUILD_DIR/export.log"
   printf 'Local export complete. Upload only when ready by rerunning this script with the same build number and --upload.\n'
 fi

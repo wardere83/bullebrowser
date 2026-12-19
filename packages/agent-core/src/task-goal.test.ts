@@ -1,0 +1,187 @@
+import { describe, expect, it, vi } from 'vitest';
+import { focusedSearchQuery, goalInstructions, taskGoal } from './task-goal.js';
+import { isFundingDiscoveryTask } from './funding-sources.js';
+import { researchSourceMinimum } from './research.js';
+import { requestIntent } from './intent.js';
+import { explainFundingPage } from './local-agent.js';
+import { webSearchTool } from './search.js';
+import { runLocalAgent } from './local-agent.js';
+import { TaskOutcomeTracker } from './task-outcome.js';
+
+describe('what the user is trying to get done', () => {
+  it.each([
+    ['help me understand this grant', 'understand'],
+    ['Can you explain the NSF CAREER grant to me?', 'understand'],
+    ['What does this RFP require?', 'understand'],
+    ['Are we eligible for the Gates Foundation grant?', 'understand'],
+    ['What is the deadline for this grant?', 'understand'],
+    ['Help me apply for this grant', 'prepare'],
+    ['Draft a letter of intent for the Smith Foundation grant', 'prepare'],
+    ['What do I need to submit for this RFP?', 'prepare'],
+    ['Find grants for youth programs in Seattle', 'discover'],
+    ['Are there any grants for rural clinics?', 'discover'],
+    ['Find grants for youth programs and help me apply', 'discover'],
+    ['Find grants for our youth programs', 'discover'],
+    ['Find the latest grants for rural clinics', 'discover'],
+    ['Find grants on https://www.grants.gov', 'discover'],
+    ['Find grants like this RFP', 'discover'],
+    ['Find all grants on this page', 'discover'],
+    ['Explain binary search', 'understand'],
+    ['Open grants.gov', 'operate'],
+    ['Click "Apply now"', 'operate'],
+  ] as const)('%s → %s', (request, goal) => {
+    expect(taskGoal(request)).toBe(goal);
+  });
+
+  it('treats explaining one grant as reading that grant, not discovering three more', () => {
+    expect(isFundingDiscoveryTask('help me understand this grant')).toBe(false);
+    expect(isFundingDiscoveryTask('Find grants for youth programs in Seattle')).toBe(true);
+    expect(researchSourceMinimum(undefined, 'help me understand this grant')).toBe(1);
+    expect(researchSourceMinimum(undefined, 'Help me apply for the NSF CAREER grant')).toBe(1);
+    expect(researchSourceMinimum(undefined, 'Find grants for youth programs in Seattle')).toBe(3);
+    expect(researchSourceMinimum(undefined, 'Help me compare these two grants')).toBe(3);
+  });
+
+  it('answers work on an attachment from the attachment', () => {
+    expect(requestIntent('Help me understand the attached RFP')).toBe('question');
+    expect(requestIntent('help me understand this grant')).toBe('browse');
+  });
+
+  it('asks the model for the explanation or the deliverable, never a pasted search', () => {
+    const understand = goalInstructions('help me understand this grant');
+    expect(understand).toMatch(/Never type or paste the user's message into a search engine/);
+    expect(understand).toMatch(/start with the page open in the browser/);
+    expect(understand).toMatch(/who may apply, the amount, the deadline/);
+    expect(understand).toMatch(/Opening pages is a means, not the answer/);
+    expect(goalInstructions('Help me apply for this grant')).toMatch(/produce the deliverable itself in the chat/);
+    // Only funding questions get the funding checklist.
+    expect(goalInstructions('Explain binary search')).not.toMatch(/who may apply|amount|deadline/);
+  });
+});
+
+describe('search queries', () => {
+  it.each([
+    ['Can you help me understand the NSF CAREER grant?', 'NSF CAREER grant'],
+    ['help me understand this grant', 'grant'],
+    ['Please search the web for Seattle youth grants', 'Seattle youth grants'],
+    ['I want you to find grants for rural clinics in Ohio', 'grants for rural clinics in Ohio'],
+    ['Tell me about the Gates Foundation education grants please', 'Gates Foundation education grants'],
+  ])('%s → %s', (request, query) => {
+    expect(focusedSearchQuery(request)).toBe(query);
+  });
+
+  it('drops a greeting only before a request', () => {
+    expect(focusedSearchQuery('Hi, can you find grants for rural clinics?')).toBe('grants for rural clinics');
+  });
+
+  it('leaves real queries alone', () => {
+    for (const query of ['Hello World JavaScript', 'Hey Jude lyrics', 'find my iphone', 'Washington youth workforce grants', 'NSF CAREER deadline 2027', 'What Is Life book']) expect(focusedSearchQuery(query)).toBe(query);
+  });
+
+  it('never sends the conversation to the search engine', async () => {
+    const browserSearch = vi.fn(async () => ({ results: [] }));
+    await webSearchTool({ browserSearch }).execute({ query: 'Can you help me understand the NSF CAREER grant?' });
+    expect(browserSearch).toHaveBeenCalledWith('NSF CAREER grant', 5);
+  });
+});
+
+describe('explaining a grant page without a connected assistant', () => {
+  it('lays out the page\'s own facts', () => {
+    const reply = explainFundingPage({
+      title: 'Youth Futures Fund',
+      url: 'https://foundation.example.org/youth-futures',
+      text: 'Youth Futures Fund\nThe fund supports after-school programs for teens.\nAwards of up to $25,000 are available.\nEligible applicants are nonprofit organizations in Washington.\nNo matching funds are required.\nApplications are due March 15, 2027.\nApplicants must submit a project narrative and a budget through the online portal.',
+    }, new Date('2026-12-19T12:00:00Z'))!;
+    expect(reply).toContain('**Youth Futures Fund**');
+    expect(reply).toContain('**What it funds:** The fund supports after-school programs for teens.');
+    expect(reply).toContain('**Amount:** Awards of up to $25,000 are available.');
+    expect(reply).toContain('**Who can apply:** Eligible applicants are nonprofit organizations in Washington.');
+    expect(reply).toContain('**Status:** Open; the stated deadline is 2027-03-15.');
+    expect(reply).toContain('**What to prepare:** Project narrative; Budget and budget justification.');
+    expect(reply).toContain('Source: https://foundation.example.org/youth-futures');
+    expect(reply).not.toMatch(/out of credit/i);
+  });
+
+  it('quotes the governing deadline, not the superseded one', () => {
+    const reply = explainFundingPage({ title: 'Arts Fund', text: 'The program supports community arts projects.\nAwards of up to $10,000 are available.\nApplications are due February 1, 2027.\nThe deadline is extended to March 1, 2027.\nEligible applicants are nonprofit arts organizations.' }, new Date('2026-12-19T12:00:00Z'))!;
+    expect(reply).toContain('**Deadline:** The deadline is extended to March 1, 2027.');
+    expect(reply).toContain('2027-03-01');
+    expect(reply).not.toContain('February 1');
+  });
+
+  it('returns nothing for a page that is not a funding opportunity', () => {
+    expect(explainFundingPage({ text: 'Welcome to our bakery. Fresh bread daily.' })).toBeNull();
+  });
+});
+
+describe('review findings', () => {
+  it('opens a link the user gave before explaining it', async () => {
+    const calls: Array<[string, Record<string, unknown>]> = [];
+    const text = 'The fund supports rural clinics.\nAwards of up to $50,000 are available.\nEligible applicants are nonprofit clinics.\nApplications are due March 1, 2027.';
+    const call = async (name: string, args: Record<string, unknown>) => {
+      calls.push([name, args]);
+      const data = name === 'read_page' ? { url: 'https://foundation.example.org/requested-grant', title: 'Clinic Fund', text } : { url: 'https://foundation.example.org/requested-grant', title: 'Clinic Fund' };
+      return { text: JSON.stringify(data), isError: false };
+    };
+    const reply = await runLocalAgent({ userMessage: 'Help me understand the grant on this page: https://foundation.example.org/requested-grant', history: [], systemPrompt: '', apiKey: '', model: 'local',
+      context: { activeTabId: 't1', signal: new AbortController().signal, runtime: {} as never }, onStep: () => {} } as never, call as never);
+    expect(calls[0]).toEqual(['navigate', { url: 'https://foundation.example.org/requested-grant' }]);
+    expect(reply).toContain('Clinic Fund');
+  });
+
+  it('owes no live sources for a question about an attachment', () => {
+    const tracker = new TaskOutcomeTracker({ userMessage: 'Help me understand the attached grant', researchMode: true, history: [], systemPrompt: '', apiKey: '', model: 'gpt-4o',
+      context: { activeTabId: 't1', signal: new AbortController().signal, runtime: {} as never }, onStep: () => {} } as never);
+    expect(tracker.research.enabled).toBe(false);
+  });
+
+  const localRun = async (userMessage: string, pages: Record<string, string>, extra: Record<string, unknown> = {}) => {
+    const calls: Array<[string, Record<string, unknown>]> = [];
+    let current = 'https://open.example.org/';
+    const call = async (name: string, args: Record<string, unknown>) => {
+      calls.push([name, args]);
+      if (name === 'navigate') current = String(args.url);
+      const data = name === 'read_page' ? { url: current, title: 'Page', text: pages[current] ?? '' }
+        : name === 'summarizePage' ? { summary: 'A plain page summary.' }
+          : name === 'web_search' ? { results: [] } : name === 'listLinks' ? { links: [] } : { url: current, title: 'Page', id: 't2' };
+      return { text: JSON.stringify(data), isError: false };
+    };
+    const reply = await runLocalAgent({ userMessage, history: [], systemPrompt: '', apiKey: '', model: 'local', ...extra,
+      context: { activeTabId: 't1', signal: new AbortController().signal, runtime: {} as never }, onStep: () => {} } as never, call as never);
+    return { calls, reply };
+  };
+
+  it('keeps comparisons of several links on the research path', async () => {
+    const { calls } = await localRun('Compare the grants at https://foundation.example.org/grant-a and https://foundation.example.org/grant-b', { 'https://foundation.example.org/grant-a': 'Grant A page.' }, { researchMode: true });
+    expect(calls.some(([name, args]) => name === 'new_tab' && args.url === 'https://foundation.example.org/grant-b')).toBe(true);
+    const { calls: task } = await localRun('Help me understand https://foundation.example.org/grant-a', {}, { browserTask: 'compare_grants' });
+    expect(task.some(([name]) => name === 'web_search' || name === 'new_tab' || name === 'navigate')).toBe(true);
+  });
+
+  it('quotes the award, not a fee or the applicant match', () => {
+    const fee = explainFundingPage({ title: 'Fund', text: 'The fund supports community clinics.\nThe application fee is $50 per applicant.\nAwards range from $10,000 to $50,000.\nApplications are due March 1, 2027.' }, new Date('2026-12-01'))!;
+    expect(fee).toContain('**Amount:** Awards range from $10,000 to $50,000.');
+    const match = explainFundingPage({ title: 'Fund', text: 'The program supports youth grants for applicants.\nApplicants must provide $10,000 in matching funds.\nGrants of up to $50,000 are available.\nApplications are due March 1, 2027.' }, new Date('2026-12-01'))!;
+    expect(match).toContain('**Amount:** Grants of up to $50,000 are available.');
+  });
+
+  it('summarizes a page that is not a funding opportunity instead of presenting it as a grant', async () => {
+    const { reply } = await localRun('Help me understand this page', { 'https://open.example.org/': 'This laptop supports fast charging. It costs $1,299 and ships in two days. Order online today.' });
+    expect(reply).toContain('A plain page summary.');
+    expect(reply).not.toContain('What it funds');
+  });
+
+  it('does not browse for a question about an attachment in research mode', async () => {
+    const { calls } = await localRun('Help me understand the attached grant', {}, { researchMode: true, extraTools: [{ name: 'web_search' }] });
+    expect(calls.some(([name]) => name === 'web_search' || name === 'new_tab')).toBe(false);
+  });
+
+  it.each(['What is a 501(c)(3)?', 'How do I write a strong mission statement?'])('answers %s instead of searching for options', (request) => {
+    expect(taskGoal(request)).toBe('understand');
+    expect(goalInstructions(request)).not.toContain('Find options');
+  });
+
+  it.each(['What grants are available for rural clinics?', 'Which programs fund youth mentoring in Ohio?', 'Do not browse outside government websites.'])('still discovers for %s', (request) => {
+    expect(taskGoal(request)).toBe('discover');
+  });
+});

@@ -7,7 +7,9 @@ import { FUNDING_SCREENS, applyTerminology } from './terminology.js';
 import { isBlockedDestination } from './destinations.js';
 import { sourceDisplayUrl } from './source-display-url.js';
 import { fundingTopic, hasFinancing, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService } from './funding-sources.js';
-import { requestIntent } from './intent.js';
+import { asksAboutSuppliedText, requestIntent } from './intent.js';
+import { focusedSearchQuery, taskGoal } from './task-goal.js';
+import { assessDeadline, assessMatch, dateValues, preparationChecklist, trustedEvidence } from './funding-verify.js';
 
 type Call = (name: string, input: Record<string, unknown>) => Promise<ToolCallOutcome>;
 
@@ -148,6 +150,8 @@ function localRequest(input: AgentInput): string {
 
 // "this page", "the current tab", "what I'm looking at": the tab in front of
 // the user. "The page limits in this RFP" is not a reference to it.
+// Two or more items side by side need the research path, not one page explained.
+const COMPARE = /\b(?:compare|comparison|versus|vs\.?|side by side|which (?:is|one is) better)\b/i;
 const CURRENT_PAGE =
   /\b(?:this|current|open|active)\s+(?:web\s?)?(?:page|tab|site|website|window)\b|\bthe\s+(?:web\s?)?(?:page|tab)(?=\s*(?:[?.!,;:]|$)|\s+(?:please|for|and|in|i|that|which|here|now|again|briefly|quickly)\b)|\bon\s+(?:my\s+|the\s+)?screen\b|\b(?:i'?m|i\s+am|we'?re|we\s+are)\s+(?:looking\s+at|viewing|reading)\b/i;
 
@@ -220,6 +224,56 @@ function fundingWork(request: string): FundingWork | null {
   return null;
 }
 
+/**
+ * Without a connected assistant, "help me understand this grant" still gets
+ * an answer: the page's own statements about what it funds, the amount, the
+ * deadline, who may apply, any match and what to submit, each quoted.
+ */
+export function explainFundingPage(page: { title?: string; url?: string; text: string }, today = new Date()): string | null {
+  const { text } = trustedEvidence(page.text);
+  // A product page with a price is not a grant: explain only funding opportunities.
+  if ((text.match(/\b(?:grants?|fund(?:s|ing|ed|ers?)?|awards?|rf[pq]s?|nofos?|solicitations?|fellowships?|applicants?|applications?|eligib\w*|proposals?)\b/gi) ?? []).length < 3) return null;
+  const lines = text.split(/(?<=[.!?])\s+|\n+/).map((line) => line.trim()).filter((line) => line.length > 3 && line.length < 400);
+  // A statement, not a heading: a title such as "Youth Futures Fund" is not what it funds.
+  const first = (pattern: RegExp) => lines.find((line) => pattern.test(line) && line.split(/\s+/).length >= 4 && line !== page.title?.trim());
+  const deadline = assessDeadline(text, today);
+  const match = assessMatch(text);
+  const procurement = /\b(?:rf[pq]s?|ifbs?|solicitation|bids?|tender|offerors?|proposals? (?:are )?due)\b/i.test(text) && !/\bgrants?\b/i.test(text);
+  const facts: Array<[string, string | undefined]> = [
+    ['What it funds', first(/\b(?:supports?|funds|purpose|designed to|to help|invests? in|scope of work|seeks?)\b/i)],
+    // The funding offered, not a fee or the applicant's own match.
+    ['Amount', (() => {
+      const money = /[$€£]\s?\d|\b\d[\d,.]*\s?(?:million|thousand)\b|\b(?:award|grant|contract) (?:amount|value|ceiling)\b/i;
+      const cost = /\b(?:fees?|match\w*|cost[- ]shar\w*|applicants? (?:must )?(?:provide|contribute|pay)|contribution|in-kind|charge)\b/i;
+      const offered = /\b(?:awards?|grants?|funding|up to|range|ranging|maximum|minimum|ceiling|available|budget|provides?|receive|of \$)\b/i;
+      return first(new RegExp(`(?=.*(?:${money.source}))(?=.*(?:${offered.source}))(?!.*(?:${cost.source}))`, 'i'))
+        ?? first(new RegExp(`(?=.*(?:${money.source}))(?!.*(?:${cost.source}))`, 'i'));
+    })()],
+    // The statement of the governing date: an extension or amendment, not the original.
+    ['Deadline', (deadline.date ? lines.find((line) => dateValues(line).includes(deadline.date!) && /\b(?:deadline|due|closes?|closing|extended|amend\w*|until|through)\b/i.test(line)) : undefined)
+      ?? first(/\b(?:deadline|due|closes?|closing|rolling|accepted (?:until|through))\b/i)],
+    ['Who can apply', first(/\beligib\w*|\bmay apply\b|\bopen to\b|\bapplicants? must\b|\blimited to\b/i)],
+    ['Match', first(/\b(?:match\w*|cost[- ]shar\w*)\b/i)],
+    ['How to apply', first(/\b(?:apply|submit\w*|application portal|submission)\b/i)],
+  ];
+  const found = facts.filter((fact): fact is [string, string] => !!fact[1]);
+  if (found.length < 2) return null;
+  const status = { open: deadline.date ? `Open; the stated deadline is ${deadline.date}.` : 'Open.', rolling: 'Accepts applications on a rolling basis.', forecast: 'Forecast: not open yet.', recurring: 'The latest round has closed; the page says it repeats.', closed: 'The deadline on this page has passed.', cancelled: 'The page says this was cancelled.', unverified: '' }[deadline.status];
+  const checklist = preparationChecklist(text, procurement ? 'procurement' : 'grant', match).map((item) => item.item);
+  const quote = (value: string) => plainMarkdown(value);
+  return [
+    `Here's what ${page.title ? `**${plainMarkdown(page.title)}**` : 'this page'} says, in its own words:`,
+    '',
+    ...found.map(([label, value]) => `- **${label}:** ${quote(value)}`),
+    ...(status ? [`- **Status:** ${status}`] : []),
+    ...(match.required === false && !found.some(([label]) => label === 'Match') ? ['- **Match:** No match is required.'] : []),
+    ...(checklist.length ? [`- **What to prepare:** ${checklist.join('; ')}.`] : []),
+    '',
+    page.url ? `Source: ${page.url}` : '',
+    'Check these against the full page before applying. With a connected assistant I can also explain how it fits your organization and help draft the application.',
+  ].filter((line, index, all) => line || all[index - 1]).join('\n').trim();
+}
+
 // The original local-first assistant used explicit commands and extractive
 // summaries. Keep that capability without pretending to be a cloud model.
 export async function runLocalAgent(input: AgentInput, call: Call): Promise<string> {
@@ -281,11 +335,29 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
   } else if (type) {
     await run('type', { target: type[2], text: type[1] });
     report = `Entered text into "${type[2]}".`;
+  } else if (!summaryRequested && !input.browserTask && ['understand', 'prepare'].includes(taskGoal(message)) && !COMPARE.test(message)
+    && (message.match(/https?:\/\//g) ?? []).length <= 1 && (CURRENT_PAGE.test(message) || /https?:\/\//.test(message))) {
+    // Explain the opportunity on screen instead of searching for the user's sentence.
+    // Only when the user plainly means the page: "this RFP" may be a document
+    // they have not opened, and an answer about the wrong page looks right.
+    // A link the user gave names the page; the active tab may be another grant.
+    const link = message.match(/https?:\/\/[^\s<>]+/)?.[0]?.replace(/[),.;!?]+$/, '');
+    if (link) await run('navigate', { url: link });
+    const page = await run('read_page');
+    const text = String(page.text ?? '').trim();
+    const explained = text ? explainFundingPage({ title: String(page.title ?? ''), url: String(page.url ?? ''), text }) : null;
+    if (explained) report = explained;
+    else if (!text) report = 'There is no readable page open. Open the page, or paste its link, and ask again.';
+    else {
+      // Not a funding opportunity, or too little stated: summarize the page itself.
+      const result = await run('summarizePage', { text, sourceUrl: String(page.url ?? '') });
+      report = result.summary ? `${String(result.summary)}\n\nSource: ${String(page.url ?? '')}` : `${FUNDING_REPLIES.priorities}${PAGE_SUMMARY_HINT}`;
+    }
   } else if (summarizeOpenPage) {
     const page = await run('read_page');
     const result = await run('summarizePage', { text: String(page.text ?? ''), sourceUrl: String(page.url ?? '') });
     report = result.summary ? `${String(result.summary)}\n\nSource: ${String(page.url ?? '')}` : 'This page has no readable text to summarize.';
-  } else if (input.browserTask || (input.researchMode && isResearchRequest(message))) {
+  } else if (input.browserTask || (input.researchMode && isResearchRequest(message) && !asksAboutSuppliedText(message))) {
     input.onStep({ type: 'thinking', detail: 'Opening relevant options in the browser…' });
     // A sentence's own punctuation after an address is not part of it.
     const explicitUrls = (message.match(/https?:\/\/[^\s<>]+/g) ?? []).map((url) => url.replace(/[),.;!?]+$/, ''));
@@ -294,7 +366,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     const topic = discovery ? fundingTopic(message) || 'funding opportunities' : message;
     const query = input.browserTask === 'find_grants' ? `open grants funding ${topic}`
       : input.browserTask === 'research_funder' ? `${topic} official grants programs eligibility`
-      : input.browserTask === 'compare_grants' ? `grants funding eligibility ${topic}` : topic;
+      : input.browserTask === 'compare_grants' ? `grants funding eligibility ${topic}` : discovery ? focusedSearchQuery(topic) : focusedSearchQuery(message);
     if (exploring && explicitUrls[0]) await run('navigate', { url: explicitUrls[0] });
     const search = !exploring ? await run('web_search', { query, count: 10 }) : null;
     const firstPage = exploring ? await run('read_page') : { url: '', text: '' };
@@ -318,51 +390,39 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
           candidates.set(url.href, Math.max(candidates.get(url.href) ?? 0, score));
         } catch { /* Ignore unusable links. */ }
       }
-      const options: Array<{ id: string; url: string; evidence: string[] }> = [];
+      const options: Array<{ id: string; url: string; title: string; text: string; evidence: string[] }> = [];
       const readUrls = new Set<string>();
-      let firstReadTab: string | undefined;
       const ranked = [...candidates].sort((a, b) => b[1] - a[1]).slice(0, 10);
       for (const [url] of ranked) {
-        if (readUrls.size >= 6 || budget.used + 3.5 > budget.total) break;
+        if (options.length >= 6 || budget.used + 3.5 > budget.total) break;
         try {
           const tab = await run('new_tab', { url });
           const page = await run('read_page', { tabId: String(tab.id) });
           const sourceUrl = String(page.url ?? url).replace(/#.*$/, '');
           if (String(page.text ?? '').trim() && !readUrls.has(sourceUrl)) {
-            // Reading a page and qualifying it as funding evidence are separate events.
-            // Keep the progress count even for insecure or ineligible sources.
             readUrls.add(sourceUrl);
-            firstReadTab ??= String(tab.id);
             const content = String(page.text);
             if (discovery && (isGrantSearchService(sourceUrl) || !sourceUrl.startsWith('https://') || sourceDisplayUrl(sourceUrl)?.href !== sourceUrl ||
                 ordinaryFinancing(content))) continue;
-            const evidence=discovery ? content.split(/\n+|(?<=[.!?])\s+/)
-              .map(line=>line.trim()).filter(line=>line.length>8 && line.length<300 &&
+            const evidence = discovery ? content.split(/\n+|(?<=[.!?])\s+/)
+              .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
                 /\b(?:apply|application|deadline|eligible|eligibility|closes?|matching funds|award|submit by)\b/i.test(line) &&
                 !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) &&
-                !hasFinancing(line) && (!hasFinancing(content) || /\bgrants?\b/i.test(line))).slice(0,3) : [];
-            options.push({ id: String(tab.id), url: sourceUrl, evidence });
+                !hasFinancing(line) && (!hasFinancing(content) || /\bgrants?\b/i.test(line))).slice(0, 3) : [];
+            options.push({ id: String(tab.id), url: sourceUrl, title: String(page.title ?? ''), text: String(page.text ?? ''), evidence });
           }
         } catch (error) {
           if (input.context.signal.aborted || /USER_DECLINED|cancelled|budget/i.test(String(error))) throw error;
           // A blocked source must not prevent checking the remaining results.
         }
       }
-      if (discovery) options.sort((a,b)=>b.evidence.length-a.evidence.length);
-      const selected = options[0]?.id ?? firstReadTab;
-      if (selected) await run('switch_tab', { tabId: selected });
-      const progress = `I opened and read ${readUrls.size} source pages in browser tabs.`;
-      report = options.length
-        ? `${progress} The top result is selected on the left. Review those options there; eligibility and deadlines still need verification.`
-        : readUrls.size ? `${progress} None qualified as a verified opportunity. Check the issuer’s current HTTPS notice before applying.`
+      if (options[0]) await run('switch_tab', { tabId: options[0].id });
+      // Asked to explain one grant: explain the best page, not just list the tabs.
+      const explained = options[0] && !input.browserTask && ['understand', 'prepare'].includes(taskGoal(message)) ? explainFundingPage(options[0]) : null;
+      report = explained ? `${explained}${options.length > 1 ? `\n\nI also opened ${options.length - 1} related ${options.length === 2 ? 'page' : 'pages'} in tabs on the left.` : ''}` : options.length
+        ? `I opened and read ${options.length} source pages in browser tabs. The top result is selected on the left. Review those options there; eligibility and deadlines still need verification.`
         : exploring ? 'I checked this page but found no readable linked options. The page remains open on the left.'
           : 'Search returned no readable verified source pages. Try a more specific funding goal or an official website URL.';
-      if (discovery && options.some(option=>option.evidence.length)) {
-        report = [progress, 'Potential opportunities from the pages I read. Eligibility is unverified.',
-          ...options.filter(option=>option.evidence.length).map(option=>
-            [plainMarkdown(option.url), ...option.evidence.map(line=>'> '+plainMarkdown(line))].join('\n')),
-          'Start with the selected notice. Check applicant requirements and the current deadline before preparing documents.'].join('\n\n');
-      }
     }
   } else if (intent === 'chat') {
     report = chatReply(message);
@@ -386,7 +446,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     const found: Array<{ id: string; url: string; title: string; passages: string[] }> = [];
     let declined = false;
     try {
-      const search = await run('web_search', { query: message, count: 8 });
+      const search = await run('web_search', { query: focusedSearchQuery(message), count: 8 });
       const results = (Array.isArray(search.results) ? search.results : []) as Array<{ url?: string; title?: string }>;
       for (const result of results) {
         if (found.length >= 2 || budget.used + 3.5 > budget.total) break;

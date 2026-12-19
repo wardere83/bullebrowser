@@ -5,7 +5,9 @@ import { sanitizeAssistantText, sanitizeAssistantValue } from './presentation.js
 import { browserTask } from './browser-tasks.js';
 import type { ResearchProgress } from './research.js';
 import { SAVE_GRANT_TOOL } from './grants.js';
-import { isFundingDiscoveryRequest } from './funding-sources.js';
+import { isFundingDiscoveryTask } from './funding-sources.js';
+import { goalInstructions, taskGoal } from './task-goal.js';
+import { requestIntent } from './intent.js';
 import { runLocalAgent } from './local-agent.js';
 import { anthropicAuth, hasModelAccess } from './anthropic-auth.js';
 import { assertAllowedToolDestination } from './destinations.js';
@@ -903,7 +905,7 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
   const referenceNote = referenceBlocks.length > 0 ? `\n\n${REFERENCE_NOTE}` : '';
 
   const system =
-    `${input.systemPrompt}\n\n${research.enabled ? research.instructions : ''}\n\n${browserTask(input.browserTask)?.instruction ?? ''}\n${input.browserTask ? 'The user has already answered the short clarifying question. Begin real browsing now. Browse visibly, as a person would: click through each site in the current tab so the user can follow the cursor, and keep the strongest match open and selected. Limit the final chat response to a short outcome and essential caveats, without pasted page text.' : ''}\n\n${PRODUCT_IDENTITY_INSTRUCTIONS}\n\n${TERMINOLOGY_INSTRUCTIONS}\n\n` +
+    `${input.systemPrompt}\n\n${research.enabled ? research.instructions : ''}\n\n${browserTask(input.browserTask)?.instruction ?? ''}\n${input.browserTask ? `The user has already answered the short clarifying question. Begin real browsing now. Browse visibly, as a person would: click through each site in the current tab so the user can follow the cursor, and keep the strongest match open and selected. ${['understand', 'prepare'].includes(taskGoal(input.userRequest ?? input.userMessage)) ? 'Then give the full explanation or deliverable the user asked for in the chat, without pasting raw page text.' : 'Limit the final chat response to a short outcome and essential caveats, without pasted page text.'}` : ''}\n${requestIntent(input.userRequest ?? input.userMessage) === 'chat' ? '' : goalInstructions(input.userRequest ?? input.userMessage)}\n\n${PRODUCT_IDENTITY_INSTRUCTIONS}\n\n${TERMINOLOGY_INSTRUCTIONS}\n\n` +
     'Respect destination policy blocks. Never bypass them through alternate URLs, redirects or fallbacks, ' +
     'even if earlier conversation history did so. Use web_search for discovery. ' +
     'If search is unavailable, explain the failure or inspect an allowed source supplied by the user.\n\n' +
@@ -1330,7 +1332,7 @@ async function runOpenAiTurns(args: {
     click: 'For interactive controls or explicit clicks, use a current find_elements ref. Never guess a target or reuse a ref after navigation. ' + navigation,
   };
   const discovering = extraTools.has(SAVE_GRANT_TOOL) &&
-    (input.browserTask === 'find_grants' || isFundingDiscoveryRequest(input.userRequest ?? input.userMessage));
+    (input.browserTask === 'find_grants' || isFundingDiscoveryTask(input.userRequest ?? input.userMessage));
   let remindToSave = discovering;
   const readSources = new Set<string>();
 

@@ -30,6 +30,13 @@ it('preserves grant and philanthropy requests separately from bids', () => {
   expect(fundingSearchQuery('Compare software', false)).toBe('Compare software');
 });
 
+it('distinguishes grant-qualified RFPs from procurement purchases', () => {
+  expect(opportunityScope('grant RFPs for housing')).toBe('grants');
+  expect(fundingSearchQuery('grant RFPs for housing', true)).not.toContain('procurement');
+  expect(opportunityScope('grant RFPs and construction bids')).toBe('both');
+  expect(opportunityScope('grants and city bids')).toBe('both');
+});
+
 it.each(['grant', 'procurement', 'forgivable_loan'] as const)('saves a %s with its stated terms', async category => {
   const saved: Array<{ category?: string; amount: string }> = [];
   const tool = grantTools({ save: grant => { saved.push(grant); } })[0]!;
@@ -51,7 +58,7 @@ it.each(['This grant is not a loan', 'The award does not have to be repaid', 'Gr
 it('requires explicit independent availability of a grant on a mixed source', () => {
   for (const text of ['Applicants can apply for the grant separately.', 'A stand-alone grant is offered.', 'Independent grants of $5,000 are available.'])
     expect(separateGrant(text), text).toBe(true);
-  for (const text of ['This grant requires a loan.', 'No grant-only option.', 'Independent grants are not available; this is a loan.',
+  for (const text of ['This grant requires a loan.', 'This grant requires an interest-free loan.', 'No grant-only option.', 'Independent grants are not available; this is a loan.',
     'Stand-alone grants are no longer offered.', 'The grant cannot be applied for separately.', 'Grants and loans.'])
     expect(separateGrant(text), text).toBe(false);
 });
@@ -79,6 +86,8 @@ it('takes the forgiveness condition from the forgiveness clause only', () => {
 it('drops only financing that is settled without reading the page', () => {
   for (const text of ['Loan at 4% interest, repayable over five years', 'Small business microloan program', 'Up to 50% forgivable loan', 'Business line of credit'])
     expect(ordinaryFinancing(text), text).toBe(true);
+  expect(ordinaryFinancing('This grant requires a loan. Grant award: $50,000.')).toBe(true);
+  expect(ordinaryFinancing('A grant-only application is available, but the grant requires an interest-free loan')).toBe(true);
   for (const text of ['Community Service Loan Program', 'RFP for a loan management system', 'Grants and loans for housing', 'Fully forgivable loan after inspection', 'Youth grants'])
     expect(ordinaryFinancing(text), text).toBe(false);
 });
@@ -129,6 +138,16 @@ it('never sends the original text when sanitizing leaves no topic', () => {
   expect(q).not.toContain('portal.example.org');
   expect(q).toMatch(/^official grant program eligibility/);
   expect(fundingSearchQuery('my email is a@b.org', true)).not.toContain('a@b.org');
+});
+
+it('removes complete labeled phone and account numbers before public searches', () => {
+  const phone = fundingSearchQuery('Find grants for youth mentoring. My phone number is 4155550123', true);
+  expect(phone).toMatch(/^grants for youth mentoring.? official grant/);
+  expect(phone).not.toContain('4155550123');
+
+  const account = fundingSearchQuery('Find grants for nonprofit housing. Our account number is 1234 5678 9012 3456', true);
+  expect(account).toMatch(/^grants for nonprofit housing.? official grant/);
+  expect(account).not.toMatch(/1234|5678|9012|3456/);
 });
 
 it('keeps a bid-only search on procurement guidance when grants are excluded', () => {

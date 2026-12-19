@@ -22,6 +22,12 @@ app releases, searches or talks to people.
 ## Releases
 - The owner approves publishing every build without the benchmark gate. See
   "Publishing without the benchmark gate" in docs/RELEASING.md.
+  The override skips only the agent benchmark (no evaluator exists yet for
+  WebArena, VisualWebArena, Mind2Web or telemetry); the funding gate always
+  runs. Never point AGENT_EVAL_CONFIG at placeholder adapters or a made-up
+  baseline.
+- iPhone archives are signed ad hoc and re-signed with the distribution
+  certificate at export, so CI never creates Apple Development certificates.
 - Users update with the green **Update App** button. v0.2.84's updater could
   not install updates (fixed in #84); a full disk also stops macOS installs.
 
