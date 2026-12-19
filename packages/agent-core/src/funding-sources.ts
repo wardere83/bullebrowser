@@ -57,8 +57,8 @@ const NOT_AN_OFFER = [
 // An opportunity requiring repayment is excluded even when described as an award.
 // A mixed source can support a separate grant, never a combined financial offer.
 export function hasFinancing(text: string): boolean {
-  let normalized = plain(text);
-  for (const pattern of NOT_AN_OFFER) normalized = normalized.replace(pattern, ' ');
+  const normalized = plain(text);
+  if (NOT_AN_OFFER.some((pattern) => pattern.test(normalized))) return false;
   return /\b(?:loans?|microloans?|microcredit|borrowing|borrowers?|must (?:also )?borrow|credit (?:line|facility|facilities)|lines? of credit|repayable|must (?:be repaid|repay)|repayment required|debt financing|venture capital|equity (?:investment|financing)|commercial sponsorships?)\b/i.test(normalized);
 }
 
@@ -180,10 +180,28 @@ export function rankFundingResults<T extends { url: string; title?: string }>(re
  * command prefix, output instructions and the user's contact details are left
  * out; the goal's own words stay in order so the engine sees the real topic.
  */
+function removeLabeledPrivateValues(text: string): string {
+  const label = /\b(?:my |our )?(?:phone(?: number)?|telephone(?: number)?|mobile(?: number)?|account(?: number)?|credit card(?: number)?|social security(?: number)?|tax id|ein)\b/gi;
+  let value = text;
+  let match: RegExpExecArray | null;
+  while ((match = label.exec(value))) {
+    let end = label.lastIndex;
+    while (end < value.length && /\s|:|=/.test(value[end]!)) end++;
+    if (end < value.length && /^is\b/i.test(value.slice(end))) {
+      end += 2;
+      while (end < value.length && /\s/.test(value[end]!)) end++;
+    }
+    const numberStart = end;
+    while (end < value.length && /[\d\s+().-]/.test(value[end]!)) end++;
+    if (end > numberStart) value = `${value.slice(0, match.index)}${value.slice(end)}`;
+    label.lastIndex = 0;
+  }
+  return value;
+}
+
 export function fundingTopic(request: string): string {
-  return request
+  return removeLabeledPrivateValues(request)
     .replace(/\S+@\S+|https?:\/\/\S+|\b\d{2}-\d{7}\b|(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}/gi, ' ')
-    .replace(/\b(?:my |our )?(?:phone(?: number)?|telephone(?: number)?|mobile(?: number)?|account(?: number)?|credit card(?: number)?|social security(?: number)?|tax id|ein)\b(?:\s*(?:is|:|=)\s*|\s+)?(?:\+\d[\d\s().-]*|\d[\d\s().-]*\d)\b/gi, ' ')
     .replace(/\b(?:my |our )?(?:email|e-mail|phone|ein|tax id|password|account number)\s*(?:address\s*)?(?:is|:|=)?\s*\S*/gi, ' ')
     .replace(/\b(?:and |then )?(?:show|give|tell|list|include|provide|save|summari[sz]e|draft|write|rank|explain|return|send)\s+(?:me |us )?(?:the |a |their )?(?:application links?|deadlines?|links?|results?|proposals?|summary|table|next steps?|them|these|how to apply)(?:\s+(?:and|with)\s+(?:the |their )?(?:application links?|deadlines?|links?|amounts?|eligibility|summary))?\b/gi, ' ')
     .replace(/^\s*(?:(?:please|hi|hello|hey)[,\s]+)?(?:(?:could|can|would|will) you\s+(?:please\s+)?)?(?:help (?:me|us)\s+(?:to\s+)?)?(?:please\s+)?(?:find|search(?: the web)?(?: for)?|look for|show me|get me|locate|identify|i(?:'m| am) looking for|i (?:need|want)(?: to find)?|we (?:need|want)(?: to find)?)\s+(?:me |us )?/i, '')
