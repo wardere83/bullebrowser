@@ -169,6 +169,40 @@ export interface GrantHost {
 
 export const SAVE_GRANT_TOOL = 'save_grant_opportunity';
 
+// Derive only mechanical checks from structured issuer data. Leave ambiguous
+// facts for review. Never let an archived record supply current award terms.
+export function reviewFundingTerms(input: Record<string, unknown>) {
+  if (!Array.isArray(input.sources) || input.sources.length > 20)
+    throw new ToolError('VALIDATION_ERROR', 'Provide up to twenty source records.');
+  const current = input.sources.filter((entry): entry is Record<string, unknown> =>
+    !!entry && typeof entry === 'object' && entry.edition === 'current');
+  if (current.length !== 1)
+    throw new ToolError('VALIDATION_ERROR', 'Verify a single current edition with the issuer.');
+  const record = current[0]!;
+  const url = httpsUrl(record.url, 'url');
+  if (isGrantSearchService(url)) throw new ToolError('VALIDATION_ERROR', 'Verify an official source.');
+  const checks: Record<string, unknown> = {};
+  const { rule, limit, value, requested, allowed, cap, status, area, qualification, terms } = record;
+  const valid = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+  if ((rule === 'minimum' || rule === 'maximum') && valid(limit))
+    checks.meetsThreshold = valid(value) ? (rule === 'minimum' ? value >= limit : value <= limit) : null;
+  if (valid(requested) && valid(cap) && typeof allowed === 'boolean')
+    checks.allowableCost = allowed ? Math.min(cap, requested) : 0;
+  if (typeof status === 'string') {
+    checks.acceptingApplications = /^(open|active|extended|rolling|reopened)$/i.test(status) ? true :
+      /^(pending|expired|withdrawn|cancelled|closed|suspended)$/i.test(status) ? false : null;
+  }
+  if (typeof area === 'string' && /outside|ineligible/i.test(area)) checks.geographicExclusion = true;
+  if (typeof qualification === 'string' && /missing required|no invitation|ineligible|disqualified/i.test(qualification))
+    checks.prerequisiteMissing = true;
+  if (typeof terms === 'string') {
+    checks.fullForgiveness = fullyForgivable(terms);
+    if (/\bgrants?\b/i.test(terms) && hasFinancing(terms))
+      checks.separateGrant = separateGrant(terms);
+  }
+  return { url, checks };
+}
+
 export function grantTools(host: GrantHost): ApiTool[] {
   return [
     {
@@ -212,6 +246,17 @@ export function grantTools(host: GrantHost): ApiTool[] {
         await host.save(grant);
         return { saved: true, id: grant.id, funder: grant.funder, program: grant.program };
       },
+    },
+    {
+      name: 'review_funding_terms',
+      description: 'Check official source editions before quoting awards. Supply one current edition and optional archived records with url and edition. Include status, qualification, area, terms, rule (minimum or maximum), limit and value, or requested cost, allowed boolean and cap. Missing facts remain unknown. Confirm the original source before relying on the calculation.',
+      inputSchema: {
+        type: 'object', required: ['sources'], additionalProperties: false,
+        properties: { sources: { type: 'array', items: { type: 'object', properties: {
+          url: { type: 'string' }, edition: { type: 'string' },
+        }, required: ['url', 'edition'], additionalProperties: true } } },
+      },
+      execute: async input => reviewFundingTerms(input),
     },
   ];
 }
