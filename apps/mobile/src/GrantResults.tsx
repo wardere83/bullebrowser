@@ -4,7 +4,7 @@ import { grantText } from './grants-store';
 
 const DETAILS: { field: keyof GrantOpportunity; label: string }[] = [
   { field: 'eligibility', label: 'Eligibility' },
-  { field: 'amount', label: 'Funding amount / budget' },
+  { field: 'amount', label: 'Grant award amount' },
   { field: 'deadline', label: 'Deadline' },
   { field: 'location', label: 'Location served' },
   { field: 'focusAreas', label: 'Focus areas' },

@@ -1,4 +1,4 @@
-import { grantFromInput, mergeGrants, type GrantOpportunity } from '@bullebrowser/agent-core';
+import { grantFromInput, mergeGrants, qualifiesAsGrant, type GrantOpportunity } from '@bullebrowser/agent-core';
 import { grantSourceUrl, SAVED_SOURCE_NOTE } from '../../shared/grant-sources.js';
 import { createStore } from './store.js';
 
@@ -15,7 +15,11 @@ function list(): GrantOpportunity[] {
   return saved.slice(0, 200).flatMap((entry) => {
     try {
       if (!entry || typeof entry.id !== 'string' || typeof entry.foundAt !== 'string') return [];
-      const normalized = grantFromInput({ ...entry }, new Date(entry.foundAt));
+      const sourceEvidence = qualifiesAsGrant(entry.program, entry.notes) ? entry.notes : undefined;
+      const normalized = grantFromInput({
+        ...entry,
+        ...(sourceEvidence ? { sourceEvidence } : {}),
+      }, new Date(entry.foundAt));
       return normalized.id === entry.id && grantSourceUrl(normalized.website) && grantSourceUrl(normalized.sourceUrl)
         ? [normalized] : [];
     } catch {

@@ -45,6 +45,7 @@ import {
   type OpportunityFilters,
   type PlaceFilter,
 } from '../../shared/funding.js';
+import { grantListingAllowed } from '@bullebrowser/agent-core';
 import { FundingError } from '../funding/errors.js';
 import { queryTerms } from './normalize.js';
 import { countryKey, usStateCode } from './place-names.js';
@@ -209,6 +210,10 @@ export function applyFilters(
   const to = normalizeIsoDate(filters.deadlineTo);
 
   return opportunities.filter((opportunity) => {
+    if (opportunity.kind === 'grant' &&
+      !grantListingAllowed(opportunity.title, `${opportunity.title}\n${opportunity.summary}\n${opportunity.applicantNote}`)) {
+      return false;
+    }
     if (filters.levels.length > 0 && !filters.levels.includes(effectiveLevel(opportunity, organization.country))) {
       return false;
     }

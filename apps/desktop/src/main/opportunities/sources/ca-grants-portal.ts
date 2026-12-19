@@ -20,6 +20,7 @@
 //     with what was sent before a row is read.
 
 import { isDeepStrictEqual } from 'node:util';
+import { qualifiesAsGrant } from '@bullebrowser/agent-core';
 import {
   APPLICANT_TYPE_LABELS,
   FUNDING_CATEGORY_LABELS,
@@ -302,13 +303,29 @@ function kindNote(type: string): string {
   const kinds = listed(type).map((kind) => kind.toLowerCase());
   if (kinds.length === 0 || (kinds.length === 1 && kinds[0] === 'grant')) return '';
   if (kinds.length === 1 && kinds[0] === 'loan') return 'Loan.';
-  if (kinds.length === 2 && kinds.includes('grant') && kinds.includes('loan')) return 'Grant and loan.';
+  if (kinds.length === 2 && kinds.includes('grant') && kinds.includes('loan')) return 'Grant funding is available separately.';
   return `${plain(type, 60)}.`;
+}
+
+function grantEvidence(row: Row): string {
+  return [
+    `Program: ${row.Title}`,
+    `Type of funding: ${row.Type}`,
+    row.Purpose,
+    row.Description,
+    row.FundingMethod,
+    row.FundingMethodNotes,
+  ].filter(Boolean).join('\n');
+}
+
+function isEligibleGrant(row: Row): boolean {
+  return qualifiesAsGrant(plain(row.Title, TITLE_LENGTH), grantEvidence(row));
 }
 
 function toOpportunity(row: Row, now: number): Opportunity {
   const deadline = readDeadline(row.ApplicationDeadline);
   const award = readAwardRange(row.EstAmounts);
+  const mixedFunding = listed(row.Type).some((kind) => kind.toLowerCase() !== 'grant');
   const sourceStatus = row.Status.toLowerCase();
   const status = evaluateStatus({
     sourceState: STATES.get(sourceStatus) ?? 'unknown',
@@ -342,9 +359,9 @@ function toOpportunity(row: Row, now: number): Opportunity {
     applicantTypes: valuesFor(APPLICANT_TYPES, listed(row.ApplicantType), EVERY_APPLICANT),
     applicantNote: plain(row.ApplicantTypeNotes, NOTE_LENGTH),
     categories: valuesFor(CATEGORIES, listed(row.Categories), EVERY_CATEGORY),
-    awardFloor: award.floor,
-    awardCeiling: award.ceiling,
-    totalFunding: parseAmount(row.EstAvailFunds),
+    awardFloor: mixedFunding ? null : award.floor,
+    awardCeiling: mixedFunding ? null : award.ceiling,
+    totalFunding: mixedFunding ? null : parseAmount(row.EstAvailFunds),
     currency: 'USD',
     openDate: parseDate(row.OpenDate),
     closeDate: deadline.date,
@@ -398,8 +415,10 @@ function detailOf(row: Row, opportunity: Opportunity): OpportunityDetail {
   };
 
   fact('Type of funding', listed(row.Type).join(' and '));
-  fact('Estimated total funding', row.EstAvailFunds);
-  fact('Estimated amount per award', row.EstAmounts);
+  if (!listed(row.Type).some((kind) => kind.toLowerCase() !== 'grant')) {
+    fact('Estimated total funding', row.EstAvailFunds);
+    fact('Estimated amount per award', row.EstAmounts);
+  }
   fact('Estimated number of awards', row.EstAwards);
   fact('Matching funds', row.MatchingFunds, row.MatchingFundsNotes);
   fact('Funding source', row.FundingSource, row.FundingSourceNotes);
@@ -489,7 +508,7 @@ export const caGrantsPortalAdapter: SourceAdapter = {
     for (const row of [...open, ...closed]) {
       if (!rows.has(row.PortalID)) rows.set(row.PortalID, row);
     }
-    return [...rows.values()].map((row) => toOpportunity(row, context.now));
+    return [...rows.values()].filter(isEligibleGrant).map((row) => toOpportunity(row, context.now));
   },
 
   async detail(recordId, context) {
@@ -509,6 +528,9 @@ export const caGrantsPortalAdapter: SourceAdapter = {
     }
     if (rows.length > 1 || row.PortalID !== recordId) {
       throw unavailable('it returned a different listing from the one asked for.');
+    }
+    if (!isEligibleGrant(row)) {
+      throw new FundingError('NOT_FOUND', 'This listing does not independently offer a grant.');
     }
     return detailOf(row, toOpportunity(row, context.now));
   },

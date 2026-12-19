@@ -27,7 +27,7 @@ import { sessionFileStore } from './storage/session-files.js';
 import { projectStore } from './storage/projects.js';
 import { feedbackStore } from './storage/feedback.js';
 import { createFeedbackSyncer } from './feedback-sync.js';
-import { readFundingSources, SAVED_SOURCE_NOTE } from '../shared/grant-sources.js';
+import { readFundingSources } from '../shared/grant-sources.js';
 import { savedGrants } from './storage/grants.js';
 import { assistantNotes } from './storage/assistant-notes.js';
 import { feedbackExport, feedbackMailto, normalizeFeedbackInput } from '../shared/feedback.js';
@@ -138,7 +138,8 @@ export function registerIpc(win: BrowserWindow, getWindow: () => BrowserWindow |
     if (!source) throw new Error('Only funding pages read in this chat can be saved here.');
     if (savedGrants.list().some((entry) => entry.website === url || entry.sourceUrl === url)) return;
     savedGrants.save(grantFromInput({
-      funder: new URL(source.url).hostname, program: source.title, website: source.url, notes: SAVED_SOURCE_NOTE,
+      funder: new URL(source.url).hostname, program: source.title, website: source.url,
+      sourceUrl: source.url, sourceEvidence: source.evidence, notes: source.evidence,
     }));
     win.webContents.send(IPC.GRANTS_CHANGED, null);
   });

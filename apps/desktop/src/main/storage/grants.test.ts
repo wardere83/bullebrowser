@@ -35,3 +35,17 @@ it('replaces a manual source with its verified opportunity and drops unsafe save
   db.entries.push({ ...manual, website: 'javascript:alert(1)' });
   expect(savedGrants.list()).toEqual([verified]);
 });
+
+it('retains independently verified mixed-grant evidence when reloading saved entries', () => {
+  const sourceEvidence = 'Youth Opportunity Fund offers grant funding separately from its loan program.';
+  const mixed = grantFromInput({
+    funder: 'Seattle Foundation',
+    program: 'Youth Opportunity Fund',
+    website: 'https://www.seattlefoundation.org/youth',
+    sourceUrl: 'https://www.seattlefoundation.org/youth',
+    sourceEvidence,
+    notes: sourceEvidence,
+  });
+  savedGrants.save(mixed);
+  expect(savedGrants.list()).toEqual([mixed]);
+});

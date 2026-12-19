@@ -1,5 +1,5 @@
 import { TaskControl, type TaskCommand } from './task-control.js';
-import { type StrategyPlaybook, calculatorTool, notesTools, browserSearch, normalizeModelId, connectorTools, webSearchTool, isFundingDiscoveryRequest, isGrantSearchService, ToolError, type ApiTool } from '@bullebrowser/agent-core';
+import { type StrategyPlaybook, calculatorTool, notesTools, browserSearch, normalizeModelId, connectorTools, webSearchTool, isFundingDiscoveryRequest, isGrantSearchService, sourceEvidenceMatches, normalizeGrantSourceUrl, ToolError, type ApiTool } from '@bullebrowser/agent-core';
 import { connectorCatalog, enabledConnectors } from '../connectors/service.js';
 // Coordinates one user-initiated agent task: builds the system prompt
 // (skill-aware), wires the ToolContext to the active tab, runs the loop,
@@ -290,7 +290,7 @@ export async function startAgentRun(
   const priorRequest = [...history].reverse().find((turn) => turn.role === 'user' && !isContinuation(turn.content))?.content ?? '';
   const discoveryRequest = isContinuation(req.userMessage) ? priorRequest : req.userMessage;
   const fundingOnly = ['find_grants', 'research_funder', 'compare_grants'].includes(req.browserTask ?? '') || isFundingDiscoveryRequest(discoveryRequest);
-  const readGrantSources = new Set<string>();
+  const readGrantSources = new Map<string, string>();
   const discoveryTools = fundingOnly ? grantTools({
     save: (grant) => {
       if (controller.signal.aborted) throw new Error('cancelled');
@@ -300,6 +300,11 @@ export async function startAgentRun(
       }
       savedGrants.save(grant);
       send(IPC.GRANTS_CHANGED, null);
+    },
+    verifyEvidence: (sourceUrl, evidence) => {
+      const source = grantSourceUrl(normalizeGrantSourceUrl(sourceUrl));
+      const pageText = source ? readGrantSources.get(source) : undefined;
+      return !!pageText && sourceEvidenceMatches(pageText, evidence);
     },
   }) : [];
   const systemPrompt = [...systemInstructions, discoveryTools.length ? GRANT_RESULTS_INSTRUCTION : '']
@@ -386,7 +391,7 @@ export async function startAgentRun(
           if (fundingOnly && step.type === 'tool_result' && step.toolName === 'read_page') {
             const page = step.data as { url?: unknown; text?: unknown } | undefined;
             const source = grantSourceUrl(page?.url);
-            if (source && typeof page?.text === 'string' && page.text.trim()) readGrantSources.add(source);
+            if (source && typeof page?.text === 'string' && page.text.trim()) readGrantSources.set(source, page.text);
           }
           // Keep the model's own prose as it streams. If the run later dies
           // (context limit, network drop), the finally block can still persist

@@ -162,8 +162,8 @@ describe('California Grants Portal search', () => {
       filters: '{"Status":["active"]}',
       limit: '1000',
     });
-    // Every active listing comes back; the service applies the other filters on the device.
-    expect(found).toHaveLength(6);
+    // Financing-only and ambiguous mixed rows are removed after the source query.
+    expect(found).toHaveLength(4);
   });
 
   it('adds forecasts when unverified listings are wanted and closed ones when expired are', async () => {
@@ -259,8 +259,7 @@ describe('California Grants Portal search', () => {
       closeDateText: 'December 3, 2026',
       status: 'active',
     });
-    // A loan with no total stated.
-    expect(byId(found, '3300')).toMatchObject({ totalFunding: null, awardFloor: null, awardCeiling: null });
+    expect(found.some((listing) => listing.id === 'ca-grants-portal:3300')).toBe(false);
   });
 
   it('reads amounts as the funder means them, and never as zero', async () => {
@@ -278,20 +277,22 @@ describe('California Grants Portal search', () => {
     }
   });
 
-  it('says when a listing is a loan, since the app has no separate kind for one', async () => {
+  it('excludes loan-only and mixed listings unless the official record separates a grant', async () => {
     const found = await find([active]);
-    expect(byId(found, '3300').summary).toMatch(/^Loan\. The Recycling Market Development Zone \(RMDZ\) program/);
-    expect(byId(found, '117471').summary).toMatch(/^Grant and loan\. The California Drought, Water, Parks/);
+    expect(found.some((listing) => listing.id === 'ca-grants-portal:3300')).toBe(false);
+    expect(found.some((listing) => listing.id === 'ca-grants-portal:117471')).toBe(false);
     expect(byId(found, '191046').summary).toMatch(/^The purpose of/);
     expect(found.every((listing) => listing.kind === 'grant')).toBe(true);
-    expect(byId(found, '3300').applicantTypes).toEqual([
-      'nonprofit',
-      'small_business',
-      'for_profit',
-      'local_government',
-      'state_government',
-      'education',
+
+    const separated = await find([
+      withField('117471', 'FundingMethodNotes', 'The grant is offered separately from the loan.'),
     ]);
+    expect(byId(separated, '117471')).toMatchObject({
+      summary: expect.stringMatching(/^Grant funding is available separately\./),
+      awardFloor: null,
+      awardCeiling: null,
+      totalFunding: null,
+    });
   });
 
   it('gives each listing the status the rule allows', async () => {
@@ -309,7 +310,10 @@ describe('California Grants Portal search', () => {
     });
 
     // "Ongoing" is the source saying there is no closing date.
-    const ongoing = byId(current, '117471');
+    const ongoing = byId(
+      await find([withField('191046', 'ApplicationDeadline', 'Ongoing')]),
+      '191046',
+    );
     expect(ongoing).toMatchObject({ status: 'active', closeDate: null, closeDateText: 'Ongoing', unverifiedReason: null });
     expect(ongoing.statusReason).toMatch(/with no closing date\.$/);
 
@@ -371,14 +375,29 @@ describe('California Grants Portal search', () => {
         const record = result.records.find((item) => item.PortalID === '191046')!;
         record.Categories = 'Education; Space Exploration';
         record.ApplicantType = 'Nonprofit; Special District';
-        record.Type = 'Tax Credit';
+        record.Type = 'Grant';
       }),
     ]);
     expect(byId(found, '191046')).toMatchObject({
       categories: ['education', 'other'],
       applicantTypes: ['nonprofit', 'other'],
     });
-    expect(byId(found, '191046').summary).toMatch(/^Tax Credit\. The purpose of/);
+    expect(byId(found, '191046').summary).toMatch(/^The purpose of/);
+  });
+
+  it.each(['Loan', 'Forgivable loan', 'Zero-interest loan', 'Credit', 'Equity', 'Private financing', 'Tax Credit', 'Grant; Loan'])(
+    'does not discover an ambiguously financed program (%s)',
+    async (type) => {
+      const found = await find([withField('191046', 'Type', type)]);
+      expect(found.some((listing) => listing.id === 'ca-grants-portal:191046')).toBe(false);
+    },
+  );
+
+  it('rejects a mixed grant that requires borrowing even when grant terms are otherwise separated', async () => {
+    const found = await find([
+      withField('117471', 'FundingMethodNotes', 'The grant is offered separately from the loan; applicants must borrow to qualify.'),
+    ]);
+    expect(found.some((listing) => listing.id === 'ca-grants-portal:117471')).toBe(false);
   });
 
   it('removes markup and invisible characters from what the funder wrote', async () => {
@@ -455,8 +474,8 @@ describe('California Grants Portal search', () => {
     const found = await caGrantsPortalAdapter.search(filters(), context(source.http));
     expect(source.calls.map((call) => call.url)).toEqual([active.request.url, `${active.request.url}&offset=1000`]);
     // The recorded listing 191046 is on both pages under its own id only once.
-    expect(found).toHaveLength(1006);
-    expect(new Set(found.map((listing) => listing.id)).size).toBe(1006);
+    expect(found).toHaveLength(1004);
+    expect(new Set(found.map((listing) => listing.id)).size).toBe(1004);
 
     // Changed: the source counts more listings than three pages can hold.
     const endless = changed(firstPage, (result) => (result.total = 9000));

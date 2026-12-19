@@ -1,4 +1,4 @@
-import { mergeGrants, type GrantOpportunity } from '@bullebrowser/agent-core';
+import { hasFinancingTerms, mergeGrants, type GrantOpportunity } from '@bullebrowser/agent-core';
 
 const KEY = 'bullebrowser.mobile.grants.v1';
 const FIELDS = [
@@ -26,7 +26,11 @@ function valid(entry: unknown): entry is GrantOpportunity {
   return (
     FIELDS.every((field) => typeof record[field] === 'string') &&
     /^https:\/\//.test(record.website as string) &&
-    /^https:\/\//.test(record.sourceUrl as string)
+    /^https:\/\//.test(record.sourceUrl as string) &&
+    !hasFinancingTerms([
+      'funder', 'program', 'eligibility', 'amount', 'deadline', 'location',
+      'focusAreas', 'howToApply', 'contact', 'notes',
+    ].map((field) => record[field] as string).join('\n'))
   );
 }
 
@@ -69,7 +73,7 @@ export function grantText(grant: GrantOpportunity): string {
     `${grant.funder}${grant.program !== grant.funder ? ` — ${grant.program}` : ''}`,
     `Website: ${grant.website}`,
     `Eligibility: ${grant.eligibility}`,
-    `Funding amount / budget: ${grant.amount}`,
+    `Grant award amount: ${grant.amount}`,
     `Deadline: ${grant.deadline}`,
     `Location: ${grant.location}`,
     `Focus areas: ${grant.focusAreas}`,

@@ -96,6 +96,30 @@ describe('saved listings', () => {
     await expect(saved.setNote(ORG_A, 'grants-gov:1', 5 as unknown as string)).rejects.toMatchObject({ code: 'INVALID_INPUT' });
   });
 
+  it('refuses financing and ambiguous grant listings at save and drops legacy saved rows', async () => {
+    const saved = store();
+    const loan = listing('ca-grants-portal:loan', {
+      kind: 'grant',
+      title: 'Recycling Program',
+      summary: 'Loan.',
+    });
+    await expect(saved.save(ORG_A, loan)).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    const mixed = listing('ca-grants-portal:mixed', {
+      kind: 'grant',
+      title: 'Community Water Program',
+      summary: 'Grant and loan.',
+    });
+    await writeJson(orgPath(ORG_A, 'opportunities', 'saved.json'), {
+      schemaVersion: 1,
+      saved: [{ organizationId: ORG_A, opportunity: mixed, savedAt: NOW, note: '', recheckedAt: NOW }],
+    });
+    expect(await saved.list(ORG_A)).toEqual([]);
+    await expect(saved.save(ORG_A, {
+      ...mixed,
+      summary: 'Grant funding is available separately from loans.',
+    })).resolves.toHaveLength(1);
+  });
+
   it('strips hidden characters from notes and caps their length', async () => {
     const saved = store();
     await saved.save(ORG_A, listing('grants-gov:101'));

@@ -12,7 +12,9 @@ import {
   GRANT_RESULTS_INSTRUCTION,
   browserSearch,
   grantTools,
+  normalizeGrantSourceUrl,
   runAgent,
+  sourceEvidenceMatches,
   webSearchTool,
   type AgentStep,
   type GrantOpportunity,
@@ -257,6 +259,7 @@ describe.skipIf(!live)('live iPhone rehearsal', () => {
       const abort = new AbortController();
       let searches = 0;
       const grants: GrantOpportunity[] = [];
+      const readGrantSources = new Map<string, string>();
       try {
         const runtime = new MobileRuntime(
           native,
@@ -318,10 +321,32 @@ describe.skipIf(!live)('live iPhone rehearsal', () => {
                 };
               },
             }),
-            ...grantTools({ save: (grant) => void grants.push(grant) }),
+            ...grantTools({
+              save: (grant) => void grants.push(grant),
+              verifyEvidence: (sourceUrl, evidence) => {
+                let source: string;
+                try {
+                  source = normalizeGrantSourceUrl(sourceUrl);
+                } catch {
+                  return false;
+                }
+                const pageText = readGrantSources.get(source);
+                return !!pageText && sourceEvidenceMatches(pageText, evidence);
+              },
+            }),
           ],
           onStep: (step: AgentStep) => {
             if (step.type === 'tool_call' && String(step.toolName) === 'web_search') searches++;
+            if (step.type === 'tool_result' && step.toolName === 'read_page') {
+              const page = step.data as { url?: unknown; text?: unknown } | undefined;
+              if (typeof page?.url === 'string' && typeof page.text === 'string') {
+                try {
+                  readGrantSources.set(normalizeGrantSourceUrl(page.url), page.text);
+                } catch {
+                  // Non-HTTPS, blocked, or aggregator pages cannot verify a saved grant.
+                }
+              }
+            }
           },
         });
         expect(searches).toBeGreaterThan(0);

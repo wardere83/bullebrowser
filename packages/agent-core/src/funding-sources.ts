@@ -15,7 +15,7 @@ export function isFundingDiscoveryRequest(request: string): boolean {
   // Comparing software is ordinary research, not finding an actual award.
   if (/\b(?:compare|review|what is|alternatives to)\b/i.test(request)
     && /\b(?:grant[- ](?:search|writing|management)\s+(?:software|platforms?|tools?)|instrumentl|grantable)\b/i.test(request)) return false;
-  return /\b(?:grants?|funding|funders?|rfps?|nofos?)\b/i.test(request);
+  return /\b(?:grants?|funding|funders?|rfps?|rfqs?|bids?|solicitations?|procurement|b2g|b2b|nofos?)\b/i.test(request);
 }
 
 /**
@@ -30,6 +30,10 @@ export function fundingSearchQuery(query: string, fundingOnly: boolean, { siteEx
   // Keep ordinary product/title searches untouched (for example Find My).
   const topic = fundingOnly ? query.trim().replace(/^(?:(?:please|can you|could you)\s+)*(?:find|search(?: the web)?(?: for)?|look for)\s+/i, '') : query;
   if (!fundingOnly) return query;
+  const procurement = /\b(?:rfps?|rfqs?|bids?|solicitations?|procurement|b2g|b2b)\b/i.test(topic);
+  const scope = procurement
+    ? 'official procurement contract solicitation bid RFP RFQ'
+    : 'official grant program eligibility nonprofit community organization eligible business foundation';
   const exclusions = siteExclusions ? ' -site:instrumentl.com -site:grantable.co -site:grantwatch.com -site:grantstation.com -site:grantforward.com -site:fundsforngos.org' : '';
-  return `${topic} official grant program eligibility${exclusions}`;
+  return `${topic} ${scope}${exclusions}`;
 }

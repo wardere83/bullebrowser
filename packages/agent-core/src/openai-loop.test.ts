@@ -175,7 +175,7 @@ describe('runAgent with ChatGPT', () => {
     for (let i = 0; i < 4; i++) fetchMock.mockResolvedValueOnce(reply(assistantToolCall('r' + i, 'read_page', {})));
     fetchMock.mockResolvedValueOnce(reply(assistantText('No eligible program.')));
     await runAgent({ apiKey: 'test', model: 'gpt-4o-mini', browserTask: 'find_grants', systemPrompt: '', history: [],
-      userMessage: 'Find education grants', context, onStep: () => {}, extraTools: grantTools({ save }) });
+      userMessage: 'Find education grants', context, onStep: () => {}, extraTools: grantTools({ save, verifyEvidence: () => false }) });
     const counts = fetchMock.mock.calls.map(([, init]) => {
       const messages = JSON.parse(init.body as string).messages as Array<{ role: string; content: string }>;
       return messages.filter(m => m.role === 'system' && m.content.includes(SAVE_GRANT_TOOL)).length;

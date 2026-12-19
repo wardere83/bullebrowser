@@ -5,7 +5,7 @@ import { readFundingSources, SAVED_SOURCE_NOTE } from '../../shared/grant-source
 
 const fieldLabels = {
   eligibility: 'Who can apply',
-  amount: 'Funding amount',
+  amount: 'Grant award amount',
   deadline: 'Deadline',
   location: 'Location',
   focusAreas: 'Focus areas',

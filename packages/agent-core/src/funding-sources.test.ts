@@ -20,8 +20,15 @@ it('scopes source exclusions to funding, not ordinary software comparisons', () 
   expect(isFundingDiscoveryRequest('Find workforce grants in California')).toBe(true);
   expect(isFundingDiscoveryRequest('Compare grants for youth programs')).toBe(true);
   expect(isFundingDiscoveryRequest('Compare grant search software')).toBe(false);
+  expect(isFundingDiscoveryRequest('Find grants from family, community and corporate foundations')).toBe(true);
+  expect(isFundingDiscoveryRequest('Find funding for eligible small businesses')).toBe(true);
+  for (const request of ['Find a public B2G contract', 'Find commercial B2B bids', 'Search open RFPs and RFQs']) {
+    expect(isFundingDiscoveryRequest(request)).toBe(true);
+  }
   expect(fundingSearchQuery('California youth', true)).toContain('-site:grantable.co');
   expect(fundingSearchQuery('Compare software', false)).toBe('Compare software');
+  expect(fundingSearchQuery('Small business grants', true)).toContain('eligible business foundation');
+  expect(fundingSearchQuery('Find B2B RFPs', true)).toContain('official procurement contract solicitation bid RFP RFQ');
 });
 
 it('turns a funding instruction into a topic query without changing ordinary titles', () => {

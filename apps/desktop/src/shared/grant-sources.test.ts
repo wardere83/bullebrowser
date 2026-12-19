@@ -19,8 +19,15 @@ describe('grant source evidence', () => {
       result('navigate', 'https://agency.gov/grants/nav', 'Funding', 'No read'),
       result('read_page', 'https://agency.gov/grants/empty', 'Funding', '  '),
       result('read_page', 'https://agency.gov/contact', 'Contact us', 'Staff directory.'),
-      result('read_page', 'https://agency.gov/youth-grants#dates', 'Youth Awards', 'Funding details.'),
-      result('read_page', 'https://agency.gov/youth-grants', 'Youth Awards', 'Funding details.'),
-    ])).toEqual([{ url: 'https://agency.gov/youth-grants', title: 'Youth Awards' }]);
+      result('read_page', 'https://agency.gov/youth-grants#dates', 'Youth Awards', 'The Youth Awards grant supports local programs.'),
+      result('read_page', 'https://agency.gov/youth-grants', 'Youth Awards', 'The Youth Awards grant supports local programs.'),
+      result('read_page', 'https://agency.gov/loans', 'Youth Awards', 'The Youth Awards is a forgivable loan.'),
+      result('read_page', 'https://agency.gov/rfp', 'Youth Awards RFP', 'Submit a bid for the Youth Awards procurement.'),
+      result('read_page', 'https://agency.gov/mixed', 'Community Fund', 'The Community Fund grant is only available with a mandatory loan.'),
+    ])).toEqual([{
+      url: 'https://agency.gov/youth-grants',
+      title: 'Youth Awards',
+      evidence: 'Youth Awards\nThe Youth Awards grant supports local programs.',
+    }]);
   });
 });

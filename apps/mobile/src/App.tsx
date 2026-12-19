@@ -10,9 +10,11 @@ import {
   CONNECTORS,
   GRANT_RESULTS_INSTRUCTION,
   grantTools,
+  normalizeGrantSourceUrl,
   normalizeModelId,
   runAgent,
   sanitizeAssistantText,
+  sourceEvidenceMatches,
   providerFor,
   type ActionPreview,
   type AgentStep,
@@ -508,6 +510,7 @@ export function App() {
       runtime.activeTabId =
         (await runtime.listTabs()).find((entry) => entry.active)?.id ?? (await runtime.newTab()).id;
       let completionIssue = '';
+      const readGrantSources = new Map<string, string>();
       const result = await runAgent({
         model: taskModel,
         apiKey: 'native-vault-managed',
@@ -571,6 +574,16 @@ export function App() {
               setGrants(addGrant(grant));
               setFreshGrants((previous) => new Set(previous).add(grant.id));
             },
+            verifyEvidence: (sourceUrl, evidence) => {
+              let source: string;
+              try {
+                source = normalizeGrantSourceUrl(sourceUrl);
+              } catch {
+                return false;
+              }
+              const pageText = readGrantSources.get(source);
+              return !!pageText && sourceEvidenceMatches(pageText, evidence);
+            },
           }),
         ],
         onCompletion: (outcome) => {
@@ -579,6 +592,16 @@ export function App() {
         },
         onStep: (step: AgentStep) => {
           // Never mirror raw tool arguments/results (which may contain form values).
+          if (step.type === 'tool_result' && step.toolName === 'read_page') {
+            const page = step.data as { url?: unknown; text?: unknown } | undefined;
+            if (typeof page?.url === 'string' && typeof page.text === 'string') {
+              try {
+                readGrantSources.set(normalizeGrantSourceUrl(page.url), page.text);
+              } catch {
+                // Non-HTTPS, blocked, or aggregator pages cannot verify a saved grant.
+              }
+            }
+          }
           const label = stepLabel(step);
           if (label) {
             setStatus(`${label}…`);

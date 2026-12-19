@@ -3,8 +3,10 @@ import {
   DEFAULT_MODEL,
   GRANT_RESULTS_INSTRUCTION,
   grantTools,
+  normalizeGrantSourceUrl,
   runAgent,
   SAVE_GRANT_TOOL,
+  sourceEvidenceMatches,
   type GrantOpportunity,
 } from '@bullebrowser/agent-core';
 import { nativeModelFetch } from './transport';
@@ -121,7 +123,11 @@ describe('grant results through the real agent loop and native transport', () =>
   });
 
   it('saves a grant the model reports, with every stated detail, then finishes', async () => {
+    const source = 'https://www.seattlefoundation.org/youth';
+    const sourceEvidence = 'Youth Opportunity Fund is a grant. King County nonprofits serving youth. Grant award: $25,000–$75,000. Deadline: March 15, 2027.';
     const replies = [
+      turn([{ type: 'tool_use', id: 'navigate_1', name: 'navigate', input: { url: source } }], 'tool_use'),
+      turn([{ type: 'tool_use', id: 'read_1', name: 'read_page', input: {} }], 'tool_use'),
       turn(
         [
           {
@@ -131,7 +137,9 @@ describe('grant results through the real agent loop and native transport', () =>
             input: {
               funder: 'Seattle Foundation',
               program: 'Youth Opportunity Fund',
-              website: 'https://www.seattlefoundation.org/youth',
+              website: source,
+              sourceUrl: source,
+              sourceEvidence,
               eligibility: 'King County nonprofits serving youth.',
               amount: '$25,000–$75,000',
               deadline: 'March 15, 2027',
@@ -143,9 +151,28 @@ describe('grant results through the real agent loop and native transport', () =>
       turn([{ type: 'text', text: 'I saved 1 grant to your Grants list.' }], 'end_turn'),
     ];
     const requestModel = vi.fn(async () => replies.shift()!);
-    const native = { requestModel, cancelModel: vi.fn() } as unknown as NativeMobile;
+    const native = {
+      requestModel,
+      cancelModel: vi.fn(),
+      browser: vi.fn(async ({ action }: { action: string }) => {
+        if (action === 'list') {
+          return { tabs: [{ id: 'tab', url: source, title: 'Youth Opportunity Fund' }] };
+        }
+        if (action === 'evaluate') return { value: { text: sourceEvidence } };
+        return {};
+      }),
+    } as unknown as NativeMobile;
     const saved: GrantOpportunity[] = [];
     const signal = new AbortController().signal;
+    const runtime = new MobileRuntime(
+      native,
+      async () => false,
+      signal,
+      async () => {},
+    );
+    runtime.activeTabId = 'tab';
+    vi.spyOn(runtime, 'navigate').mockResolvedValue({ url: source, title: 'Youth Opportunity Fund' });
+    const readGrantSources = new Map<string, string>();
     const result = await runAgent({
       model: DEFAULT_MODEL,
       apiKey: 'native-vault-managed',
@@ -155,18 +182,33 @@ describe('grant results through the real agent loop and native transport', () =>
       userMessage: 'Save the grant you already verified.',
       pageContext: false,
       strategyPanel: false,
-      extraTools: grantTools({ save: (grant) => void saved.push(grant) }),
+      extraTools: grantTools({
+        save: (grant) => void saved.push(grant),
+        verifyEvidence: (sourceUrl, evidence) => {
+          let canonical: string;
+          try {
+            canonical = normalizeGrantSourceUrl(sourceUrl);
+          } catch {
+            return false;
+          }
+          const pageText = readGrantSources.get(canonical);
+          return !!pageText && sourceEvidenceMatches(pageText, evidence);
+        },
+      }),
       context: {
-        activeTabId: '',
+        activeTabId: 'tab',
         signal,
-        runtime: new MobileRuntime(
-          native,
-          async () => false,
-          signal,
-          async () => {},
-        ),
+        runtime,
       },
-      onStep: () => {},
+      requestBrowseAccess: async () => true,
+      onStep: (step) => {
+        if (step.type === 'tool_result' && step.toolName === 'read_page') {
+          const page = step.data as { url?: unknown; text?: unknown } | undefined;
+          if (typeof page?.url === 'string' && typeof page.text === 'string') {
+            readGrantSources.set(normalizeGrantSourceUrl(page.url), page.text);
+          }
+        }
+      },
     });
     expect(result).toContain('Grants list');
     expect(saved).toHaveLength(1);

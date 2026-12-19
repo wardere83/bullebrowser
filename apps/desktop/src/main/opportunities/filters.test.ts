@@ -128,6 +128,18 @@ describe('applyFilters', () => {
     expect(everywhere).toEqual(before);
   });
 
+  it('excludes financing and ambiguous mixed grants while retaining independently offered grants and bids', () => {
+    const financing = [
+      listing('loan program', { summary: 'Loan.' }),
+      listing('forgivable loan', { summary: 'Forgivable loan; no repayment if eligible.' }),
+      listing('grant and loan', { summary: 'Grant and loan.' }),
+      listing('private financing', { summary: 'Private financing and equity.' }),
+      listing('independent grant', { summary: 'Grant funding is available separately from loans.' }),
+      listing('commercial B2B bid', { kind: 'contract_solicitation', summary: 'Open request for quotation.' }),
+    ];
+    expect(kept(financing, {})).toEqual(['independent grant', 'commercial B2B bid']);
+  });
+
   it('levels: keeps a listing whose level, as the organization sees it, was chosen', () => {
     expect(kept(everywhere, { levels: ['federal'] })).toEqual(['federal']);
     expect(kept(everywhere, { levels: ['state', 'county'] })).toEqual([

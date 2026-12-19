@@ -1,4 +1,4 @@
-import { isGrantSearchService } from '@bullebrowser/agent-core';
+import { isGrantSearchService, qualifiesAsGrant } from '@bullebrowser/agent-core';
 import { cleanUrl } from './report-url.js';
 import type { AgentStepEvent } from './agent-events.js';
 
@@ -19,15 +19,17 @@ export function grantSourceUrl(value: unknown): string | null {
 
 
 export function readFundingSources(steps: readonly AgentStepEvent[]) {
-  const sources = new Map<string, { url: string; title: string }>();
+  const sources = new Map<string, { url: string; title: string; evidence: string }>();
   for (const step of steps) {
     if (step.kind !== 'tool_result' || step.toolName !== 'read_page') continue;
     const page = step.output as { url?: unknown; title?: unknown; text?: unknown } | undefined;
     const url = grantSourceUrl(page?.url);
     if (!url || typeof page?.text !== 'string' || !page.text.trim()) continue;
     const title = typeof page.title === 'string' ? page.title.trim().slice(0, 200) : '';
-    if (!/\b(?:grants?|funding|rf[apq]|solicitation|notice of funding)\b/i.test(title + ' ' + url.replace(/[-_/]/g, ' '))) continue;
-    sources.set(url, { url, title: title || new URL(url).hostname });
+    const evidence = `${title}\n${page.text.trim().slice(0, 400)}`.trim();
+    const program = title || new URL(url).hostname;
+    if (!qualifiesAsGrant(program, evidence)) continue;
+    sources.set(url, { url, title: program, evidence });
   }
   return [...sources.values()];
 }

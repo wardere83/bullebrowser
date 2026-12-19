@@ -39,11 +39,23 @@ describe('saved grants', () => {
     storage.setItem('bullebrowser.mobile.grants.v1', '{oops');
     expect(loadGrants(storage)).toEqual([]);
   });
+  it('does not display legacy saved loan or mixed-financing records', () => {
+    const storage = memory();
+    storage.setItem(
+      'bullebrowser.mobile.grants.v1',
+      JSON.stringify([
+        grant,
+        { ...grant, id: 'loan', program: 'Forgivable loan', amount: '$25,000' },
+        { ...grant, id: 'mixed', notes: 'Grant and loan; repayment required.' },
+      ]),
+    );
+    expect(loadGrants(storage).map((entry) => entry.id)).toEqual([grant.id]);
+  });
   it('shares every detail as plain text', () => {
     const text = grantText(grant);
     expect(text).toContain('Seattle Foundation — Youth Opportunity Fund');
     expect(text).toContain('Website: https://www.seattlefoundation.org/youth');
-    expect(text).toContain('Funding amount / budget: $25,000');
+    expect(text).toContain('Grant award amount: $25,000');
     expect(text).toContain('Eligibility: Not stated on the source page');
   });
 });

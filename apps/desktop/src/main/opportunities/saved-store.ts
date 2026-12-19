@@ -4,6 +4,7 @@
 // re-checked. Kept per organization, like everything else it holds.
 
 import type { Opportunity, SavedOpportunity } from '../../shared/funding.js';
+import { grantListingAllowed } from '@bullebrowser/agent-core';
 import { FundingError } from '../funding/errors.js';
 import { orgPath, readJson, writeJson } from '../funding/org-store.js';
 import { refreshStatus } from './status.js';
@@ -40,7 +41,11 @@ export class SavedOpportunityStore {
   private async read(organizationId: string): Promise<SavedOpportunity[]> {
     const stored = await readJson<Partial<SavedFile>>(this.file(organizationId), {});
     const saved = Array.isArray(stored.saved) ? stored.saved : [];
-    return saved.filter((entry) => entry && entry.organizationId === organizationId && entry.opportunity);
+    return saved.filter((entry) => entry && entry.organizationId === organizationId && entry.opportunity &&
+      (entry.opportunity.kind !== 'grant' || grantListingAllowed(
+        entry.opportunity.title,
+        `${entry.opportunity.title}\n${entry.opportunity.summary}\n${entry.opportunity.applicantNote}`,
+      )));
   }
 
   private change<T>(organizationId: string, apply: (saved: SavedOpportunity[]) => { saved: SavedOpportunity[]; result: T }): Promise<T> {
@@ -75,6 +80,12 @@ export class SavedOpportunityStore {
 
   async save(organizationId: string, opportunity: Opportunity): Promise<SavedOpportunity[]> {
     assertOpportunityId(opportunity.id);
+    if (opportunity.kind === 'grant' && !grantListingAllowed(
+      opportunity.title,
+      `${opportunity.title}\n${opportunity.summary}\n${opportunity.applicantNote}`,
+    )) {
+      throw new FundingError('INVALID_INPUT', 'Only grants independently available without financing can be saved.');
+    }
     await this.change(organizationId, (saved) => {
       const existing = saved.find((entry) => entry.opportunity.id === opportunity.id);
       if (existing) {
