@@ -73,3 +73,18 @@ it('omits loan-only discovery hits but keeps mixed sources for grant verificatio
   const result = await search.execute({ query: 'Find grants and bids' });
   expect(result).toMatchObject({ results: records.slice(1) });
 });
+
+it('checks the current issuer terms and refuses ambiguous editions', async () => {
+  const tool = grantTools({save() { throw Error('Read-only review'); }}).find(t=>t.name==='review_funding_terms')!;
+  const record = { url:'https://example.org/current', edition:'current', rule:'maximum', limit:12,
+    value:12, requested:300, cap:250, allowed:true, status:'withdrawn', terms:'Independent grant plus loan' };
+  const archive = { ...record, edition:'superseded', value:50, cap:900 };
+  await expect(tool.execute({sources:[archive,record]})).resolves.toMatchObject({
+    url:record.url, checks:{meetsThreshold:true, allowableCost:250, acceptingApplications:false, separateGrant:true},
+  });
+  await expect(tool.execute({sources:[record,record]})).rejects.toThrow();
+  await expect(tool.execute({sources:[archive]})).rejects.toThrow();
+  await expect(tool.execute({sources:[{...record,value:null,allowed:false}]})).resolves.toMatchObject({
+    checks:{meetsThreshold:null,allowableCost:0},
+  });
+});
