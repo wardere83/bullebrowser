@@ -39,8 +39,8 @@ export function fullyForgivable(text: string): boolean {
 }
 
 export function separateGrant(text: string): boolean {
-  if (/\b(?:no (?:stand[- ]alone grants?|grant[- ]only)|(?:stand[- ]alone grants?|grant[- ]only (?:option|track|application)) (?:is |are )?(?:unavailable|not available)|(?:loan|borrowing) (?:is )?(?:mandatory|required)|mandatory (?:borrowing|loans?)|requires? (?:a |an? matching )?loan|must (?:also )?(?:borrow|take out)|only with (?:a )?loan|cannot (?:be )?(?:apply|applied for) separately)\b/i.test(text)) return false;
-  return /\b(?:grants? (?:may be|can be|is|are) (?:awarded|available|requested|applied for) (?:separately|independently)|apply (?:separately )?for (?:the |a )?grants? (?:separately|independently|alone|without borrowing)|stand[- ]alone grants?|grant[- ]only (?:option|track|application))\b/i.test(text);
+  if (/\b(?:no (?:stand[- ]alone grants?|grant[- ]only)|(?:stand[- ]alone grants?|grant[- ]only (?:option|track|application)) (?:is |are )?(?:unavailable|not available)|(?:loan|borrowing) (?:is )?(?:mandatory|required)|no independent grants?|requires? borrowing|mandatory (?:borrowing|loans?)|requires? (?:a |an? matching )?loan|must (?:also )?(?:borrow|take out)|only with (?:a )?loan|cannot (?:be )?(?:apply|applied for) separately)\b/i.test(text)) return false;
+  return /\b(?:grants? (?:may be|can be|is|are) (?:awarded|available|requested|applied for) (?:separately|independently)|apply (?:separately )?for (?:the |a )?grants? (?:separately|independently|alone|without borrowing)|stand[- ]alone grants?|independent grants?|grant[- ]only (?:option|track|application))\b/i.test(text);
 }
 
 export function isFundingDiscoveryRequest(request: string): boolean {
