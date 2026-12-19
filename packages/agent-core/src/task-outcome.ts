@@ -138,7 +138,8 @@ export class TaskOutcomeTracker {
     }
     if (!reason && !this.intents.length && !this.research.enabled) {
       // A call rejected for its input never ran, so a later successful call of the same tool recovers it.
-      const failed = this.records.find((record, index) => !succeeded(record) && !this.records.slice(index + 1).some((later) => later.name === record.name && (record.errorCode === 'VALIDATION_ERROR' || JSON.stringify(later.input) === JSON.stringify(record.input)) && succeeded(later)));
+      // Plan bookkeeping is not a browser operation; the planner enforces its own order.
+      const failed = this.records.find((record, index) => record.name !== PLAN_STEP_TOOL && !succeeded(record) && !this.records.slice(index + 1).some((later) => later.name === record.name && (record.errorCode === 'VALIDATION_ERROR' || JSON.stringify(later.input) === JSON.stringify(record.input)) && succeeded(later)));
       if (failed) reason = 'An attempted operation failed and no matching recovery was verified.';
     }
     return { status: reason ? 'incomplete' : 'completed', ...(reason ? { reason } : {}), verifiedSourceCount: this.research.sources.size };

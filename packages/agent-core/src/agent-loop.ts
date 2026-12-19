@@ -400,6 +400,11 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+const READ_ONLY_TAB_TOOLS = new Set([
+  'read_page', 'getPageText', 'getPageMetadata', 'getSelection', 'listLinks', 'queryDom', 'summarizePage',
+  'extractStructuredData', 'extract', 'screenshot', 'find_elements',
+]);
+
 export async function executeToolCall(
   callId: string,
   rawName: string,
@@ -450,6 +455,15 @@ export async function executeToolCall(
       errorMessage: err.message,
     });
   };
+
+  // A tab ID that names no open tab was made up by the model. A read-only tool
+  // then reads the current tab; anything that acts on a tab still fails.
+  if (typeof input.tabId === 'string' && READ_ONLY_TAB_TOOLS.has(name)) {
+    try {
+      const tabs = await context.runtime.listTabs();
+      if (tabs.length && !tabs.some((tab) => tab.id === input.tabId)) delete input.tabId;
+    } catch { /* the tool reports its own error */ }
+  }
 
   // Reject prohibited destinations before announcing a browser action, asking
   // for consent, inspecting page controls, or invoking a runtime adapter.

@@ -270,6 +270,16 @@ describe('runAgent with ChatGPT', () => {
     expect(readPage).toHaveBeenCalledTimes(2);
   });
 
+  it('reads the current tab when the model invents a tab ID for a read-only tool', async () => {
+    const context = makeContext();
+    fetchMock.mockResolvedValueOnce(reply(assistantToolCall('c1', 'read_page', { tabId: '1' })))
+      .mockResolvedValueOnce(reply(assistantText('Read it.')));
+    await runAgent({ apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [], userMessage: 'What does this page say?', context, onStep: () => {} });
+    const calls = (context.runtime.readPage as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    expect(calls.every((call) => call[0] === 't1')).toBe(true);
+  });
+
   it('drives the browser tools and returns a grounded answer', async () => {
     fetchMock
       .mockResolvedValueOnce(reply(assistantToolCall('c1', 'navigate', { url: 'https://example.com' })))
