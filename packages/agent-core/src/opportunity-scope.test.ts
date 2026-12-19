@@ -263,3 +263,15 @@ it('settles the third review round on forgiveness, identifiers and areas', async
     area:'This applicant is outside California and cannot apply; California nonprofits are eligible.'}]}) as {checks:Record<string,unknown>};
   expect(review.checks).toMatchObject({ geographicExclusion: true, disqualified: true });
 });
+
+it('settles the #162 review round on clauses and grant nouns', async () => {
+  expect(fullyForgivable('Fully forgivable loan after inspection, bundled with state grants.')).toBe(false);
+  expect(fullyForgivable('Fully forgivable loan after inspection. Principal must be repaid if residency and employment requirements are not met.')).toBe(true);
+  expect(fullyForgivable('Fully forgivable loan if the city grants occupancy approval.')).toBe(true);
+  const tool = grantTools({save() {}}).find(t=>t.name==='review_funding_terms')!;
+  const checks = async (extra: Record<string, unknown>) => ((await tool.execute({sources:[{url:'https://example.org/notice',edition:'current',status:'open',...extra}]})) as {checks:Record<string,unknown>}).checks;
+  expect(await checks({qualification:'No invitation required, but applicant is missing required certification.'})).toMatchObject({ prerequisiteMissing: true, disqualified: true });
+  const inside = await checks({area:'Applicants inside and outside California, including nonprofits, are eligible.'});
+  expect(inside.geographicExclusion).toBeUndefined();
+  expect(inside.disqualified).toBeUndefined();
+});

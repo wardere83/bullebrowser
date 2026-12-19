@@ -111,7 +111,8 @@ export function fullyForgivable(text: string): boolean {
   // Only a repayment clause that itself depends on the failed condition is set
   // aside: "…repaid in monthly installments, and penalties apply if inspection
   // fails" still owes the principal.
-  const clauses = value.split(/(?<=[.!?;])\s+|,\s*|\s+(?:and|but)\s+/);
+  // Independent clauses only: "if residency and employment requirements are not met" stays whole.
+  const clauses = value.split(/(?<=[.!?;])\s+|,\s*(?:and|but)\s+|\s+but\s+|,\s+(?=(?:the\s+)?(?:principal|loan|balance|borrower|recipient)\b)/i);
   const terms = clauses.filter((clause, index) => {
     const repays = /\brepa(?:id|y\w*)\b/i;
     if (repays.test(clause) && CONDITIONAL_REPAYMENT.test(clause)) return false;
@@ -134,8 +135,8 @@ function grantOffered(text: string): boolean {
   const rest = text
     .replace(/\bconverts? (?:in)?to a grant\b|\b(?:is|are) not a grant\b|\bnot a grant\b/gi, ' ')
     .replace(/\bno grants? (?:is |are )?(?:offered|available|provided|included|awarded)\b|\bno grants?\b|\bgrants? (?:is |are )?not (?:offered|available|provided|included)\b/gi, ' ')
-    .replace(/\b(?:city|county|state|agency|department|board|council|lender|issuer|authority|office|it|which|that|who|inspector|landlord|owner)\s+grants\b/gi, ' ')
-    .replace(/\bgrants?\s+(?:approval|occupancy|permission|access|waivers?|extensions?|exemptions?|rights?|consent|variances?)\b/gi, ' ');
+    // A verb takes an object ("grants occupancy approval"); "state grants" stays a grant.
+    .replace(/\bgrants?\s+(?:(?:an?|the|its|their)\s+)?(?:approval|occupancy|permission|access|waivers?|extensions?|exemptions?|rights?|consent|variances?)\b/gi, ' ');
   return /\bgrants?\b/i.test(rest);
 }
 
