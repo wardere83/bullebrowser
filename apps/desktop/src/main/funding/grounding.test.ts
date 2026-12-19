@@ -202,7 +202,7 @@ describe('grounding a chat in the active organization', () => {
           query: 'workforce',
           levels: ['federal'],
           statuses: ['active'],
-          kinds: ['grant'],
+          kinds: ['grant', 'contract_solicitation', 'fully_forgivable_loan'],
           place: { country: 'US', region: 'NJ', county: 'Essex', city: 'Newark' },
         }),
         organization: { country: 'US', region: 'NJ', county: 'Essex', city: 'Newark' },
@@ -211,7 +211,7 @@ describe('grounding a chat in the active organization', () => {
     );
   });
 
-  it('searches contract solicitations only when asked for them', async () => {
+  it('respects a contract-only search', async () => {
     const parts = sources();
     const grounding = await ground(parts, identity(organization({ documentAnalysisAt: 5, liveFundingSearchAt: 6 })));
     await tool(grounding, 'funding_search_opportunities').execute({ query: 'janitorial', kinds: ['contract_solicitation'] });
