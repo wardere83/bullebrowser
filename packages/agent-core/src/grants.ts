@@ -1,5 +1,6 @@
 import type { ApiTool } from './types.js';
 import { assertAllowedDestination } from './destinations.js';
+import { fullyForgivable, hasFinancing, isGrantSearchService, separateGrant } from './funding-sources.js';
 import { ToolError } from './errors.js';
 
 /**
@@ -79,6 +80,30 @@ export function grantFromInput(input: Record<string, unknown>, now = new Date())
   const website = httpsUrl(input.website, 'website');
   const sourceUrl = input.sourceUrl ? httpsUrl(input.sourceUrl, 'sourceUrl') : website;
   const program = clean(input.program, 200) || funder;
+  if (isGrantSearchService(website) || isGrantSearchService(sourceUrl))
+    throw new ToolError('VALIDATION_ERROR', 'Use the official buyer or funder listing.');
+  const kind = input.opportunityType;
+  const allowed = new Map([
+    ['government_grant', 'Government grant'], ['philanthropic_grant', 'Philanthropic grant'],
+    ['fully_forgivable_loan', '100% forgivable loan'], ['public_bid', 'Public procurement'], ['commercial_bid', 'Commercial procurement'],
+  ]);
+  if (kind !== undefined && (typeof kind !== 'string' || !allowed.has(kind)))
+    throw new ToolError('VALIDATION_ERROR', 'Unsupported opportunity type.');
+  const mixed = input.mixedSource === true;
+  if (mixed && (kind === 'public_bid' || kind === 'commercial_bid' ||
+      !separateGrant(clean(input.grantEvidence, 800))))
+    throw new ToolError('VALIDATION_ERROR', 'Verify a separately available grant on the source page.');
+  const terms = [program, ...TEXT_FIELDS.map(([name]) => input[name])].join(' ');
+  const loan = kind === 'fully_forgivable_loan';
+  const restored = kind === undefined && typeof input.id === 'string' &&
+    clean(input.notes, 800).startsWith('100% forgivable loan · ');
+  if (loan || restored) {
+    const evidence = clean(input.notes, 800).replace(/^100% forgivable loan · /, '');
+    if (mixed || !fullyForgivable(evidence) || !fullyForgivable(terms.split(NOT_STATED).join(' ')) ||
+        !/\b(?:if|after|upon|provided|unconditional|without conditions)\b/i.test(evidence))
+      throw new ToolError('VALIDATION_ERROR', 'Quote full loan forgiveness and its conditions in notes.');
+  } else if (hasFinancing(terms))
+    throw new ToolError('VALIDATION_ERROR', 'Exclude financing. Save only separately verified grant or bid terms.');
   const grant: GrantOpportunity = {
     id: grantKey(funder, program, website),
     funder,
@@ -97,8 +122,16 @@ export function grantFromInput(input: Record<string, unknown>, now = new Date())
   };
   for (const [name, , max] of TEXT_FIELDS) {
     const value = clean(input[name], max);
+    if (mixed && name === 'amount' && value) {
+      const evidence = clean(input.grantEvidence, 800);
+      const verified = evidence.split(/[.!?]\s+/).some(sentence =>
+        sentence.includes(value) && /\bgrants?\b/i.test(sentence) &&
+        !hasFinancing(sentence) && !/\b(?:combined|blended|package)\b/i.test(sentence));
+      if (!verified) continue;
+    }
     if (value) grant[name] = value;
   }
+  if (typeof kind === 'string') grant.notes = [allowed.get(kind), grant.notes].filter(Boolean).join(' · ').slice(0, 800);
   return grant;
 }
 
@@ -141,14 +174,17 @@ export function grantTools(host: GrantHost): ApiTool[] {
     {
       name: SAVE_GRANT_TOOL,
       description:
-        'Save one grant or funding opportunity to the user’s Grants list on this device, as soon as you have read its official page. Call it once per distinct opportunity. Copy details only from pages you actually read; leave a field out when the page does not state it (it is then shown as not stated). Never guess amounts, deadlines or eligibility. Returns the saved entry.',
+        'Save one standalone 100% forgivable loan, government or philanthropic grant or public or commercial bid to the user’s Grants list on this device, as soon as you have read its official page. Call it once per distinct opportunity. Copy details only from pages you actually read; leave a field out when the page does not state it (it is then shown as not stated). Never guess amounts, deadlines or eligibility. Returns the saved entry.',
       inputSchema: {
         type: 'object',
         properties: {
+          opportunityType: { type: 'string', enum: ['government_grant', 'philanthropic_grant', 'public_bid', 'commercial_bid', 'fully_forgivable_loan'] },
+          mixedSource: { type: 'boolean', description: 'True if the source combines grant and loan programs.' },
+          grantEvidence: { type: 'string', maxLength: 800, description: 'Exact official statement that the grant is available independently. Include the exact grant-specific award sentence for any amount.' },
           funder: {
             type: 'string',
             maxLength: 200,
-            description: 'Funder or grant-making organization name.',
+            description: 'Funder or purchasing organization name.',
           },
           program: { type: 'string', maxLength: 200, description: 'Grant program name.' },
           website: {
@@ -181,4 +217,4 @@ export function grantTools(host: GrantHost): ApiTool[] {
 }
 
 /** Appended to the system prompt wherever the save tool is offered. */
-export const GRANT_RESULTS_INSTRUCTION = `Grants list: whenever you confirm a specific grant or funding opportunity on its official page, call ${SAVE_GRANT_TOOL} right away with the funder, program, official website and every detail the page states (eligibility, amount or budget, deadline, location, focus areas, how to apply, contact). The user opens these saved entries after the task, so save each viable opportunity you verify, not only the best one, and save it as soon as you have read its page and checked who may apply, rather than at the end. Save open, rolling and recurring programs, and say the status in deadline exactly as the page gives it (for example "Rolling", "Closes March 15, 2027" or "2026 cycle closed; opens annually in January"). Aim for three to five verified opportunities. Do not save aggregator listings you could not trace to the funder, programs that have ended for good, invitation-only programs, awards reserved for a named recipient, or anything you did not read. In your final answer, summarize the saved opportunities and say that each one is in the Grants list.`;
+export const GRANT_RESULTS_INSTRUCTION = `Grants list: whenever you confirm a specific grant or public or commercial procurement bid on its official page, call ${SAVE_GRANT_TOOL} with opportunityType, the funder or buyer, program, official website and every detail the page states (eligibility, amount or budget, deadline, location, focus areas, how to apply, contact). For mixed sources set mixedSource and supply grantEvidence. Save only separately available grants and only their verified terms. Never include loan terms or combined amounts in a grant. For a standalone fully_forgivable_loan quote official full forgiveness and conditions in notes. Never call it a grant. The user opens these saved entries after the task, so save each viable opportunity you verify, not only the best one, and save it as soon as you have read its page and checked who may apply, rather than at the end. Save open, rolling and recurring programs, and say the status in deadline exactly as the page gives it (for example "Rolling", "Closes March 15, 2027" or "2026 cycle closed; opens annually in January"). Aim for three to five verified opportunities. Do not save aggregator listings you could not trace to the funder, programs that have ended for good, invitation-only programs, awards reserved for a named recipient, or anything you did not read. In your final answer, summarize the saved opportunities and say that each one is in the Grants list.`;
