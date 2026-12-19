@@ -205,14 +205,26 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
       const amounts = [...terms.matchAll(/\b(?:independent|stand[- ]alone) grant (?:of |for )?\$([\d,]+(?:\.\d{1,2})?)\b/gi)];
       if (amounts.length === 1 && !/\b(?:total|combined|including)\s+(?:independent|stand[- ]alone)/i.test(terms)) {
         const award = Number(amounts[0]![1]!.replace(/,/g, ''));
-        if (valid(award)) checks.independentGrantDollars = award;
+        if (valid(award)) {
+          checks.independentGrantDollars = award;
+          checks.instrument = 'grant';
+        }
       }
     } else if (checks.fullForgiveness) {
       const condition = terms.match(/\b(?:after|upon|if|provided that)\s+([^.;]+)/i)?.[1];
-      if (condition) checks.forgivenessCondition = condition.trim();
+      if (condition) {
+        checks.instrument = 'fully forgivable loan';
+        checks.forgivenessCondition = condition.trim().replace(/\s+(?:are|is)\s+(?=\w+ed\b)/i, ' ');
+      }
     }
   }
-  return { url, checks };
+  // Only grant-specific terms may be carried into recommendations from a mixed notice.
+  const recommendationTerms = checks.independentGrantDollars !== undefined
+    ? { instrument: checks.instrument, amount: checks.independentGrantDollars }
+    : checks.forgivenessCondition
+      ? { instrument: checks.instrument, condition: checks.forgivenessCondition }
+      : undefined;
+  return { url, checks, recommendationTerms };
 }
 
 export function grantTools(host: GrantHost): ApiTool[] {
