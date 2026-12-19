@@ -2,7 +2,7 @@ import { PLAN_STEP_TOOL, type AgentInput, type AgentStep } from './types.js';
 import type { ToolCallRecord } from './agent-loop.js';
 import type { StepBudget } from './budget.js';
 import { ResearchProgress, isResearchRequest, researchSourceMinimum, singleScope } from './research.js';
-import { isFundingDiscoveryRequest } from './funding-sources.js';
+import { isFundingDiscoveryTask } from './funding-sources.js';
 
 export interface TaskOutcome { status: 'completed' | 'incomplete'; reason?: string; verifiedSourceCount: number }
 interface Intent { tools: string[]; targets?: string[]; url?: string; text?: string; key?: string; tabId?: string }
@@ -78,7 +78,7 @@ export class TaskOutcomeTracker {
   private readonly scoped: boolean;
   constructor(private readonly input: AgentInput) {
     const request = input.userRequest ?? input.userMessage;
-    const funding = ['find_grants', 'research_funder', 'compare_grants'].includes(input.browserTask ?? '') || isFundingDiscoveryRequest(request);
+    const funding = ['find_grants', 'research_funder', 'compare_grants'].includes(input.browserTask ?? '') || isFundingDiscoveryTask(request);
     this.research = new ResearchProgress(Boolean(input.browserTask || (input.researchMode && isResearchRequest(request))), !input.browserTask, funding, researchSourceMinimum(input.browserTask, request));
     this.intents = intentsFor(request, input.context.activeTabId);
     this.scoped = input.browserTask !== 'explore_page' && singleScope(request) === 'site';

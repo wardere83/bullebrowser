@@ -1,3 +1,4 @@
+import { focusedSearchQuery } from './task-goal.js';
 import type { ApiTool } from './types.js';
 import { ToolError } from './errors.js';
 import { isBlockedDestination } from './destinations.js';
@@ -25,11 +26,13 @@ export function webSearchTool(options: {
         throw new Error('Search requires a nonempty query (up to 400 characters) and count from 1 to 10.');
       }
       if (options.signal?.aborted) throw new Error('cancelled');
-      if (!options.apiKey?.trim() && options.browserSearch) return options.browserSearch(input.query.trim(), Number(input.count ?? 5));
+      // The engine gets a query, never the conversation around it.
+      const query = focusedSearchQuery(input.query);
+      if (!options.apiKey?.trim() && options.browserSearch) return options.browserSearch(query.trim(), Number(input.count ?? 5));
       if (!options.apiKey?.trim()) throw new ToolError('SEARCH_NOT_CONFIGURED', 'Web search is not configured. Open Settings → Web search and save your search API key, then resend this task. Keys in a development .env file or GitHub Secrets do not configure the installed app.');
       const url = new URL('https://api.search.brave.com/res/v1/web/search');
-      const fundingOnly = options.fundingOnly || isFundingDiscoveryRequest(input.query);
-      url.searchParams.set('q', fundingSearchQuery(input.query.trim(), fundingOnly));
+      const fundingOnly = options.fundingOnly || isFundingDiscoveryRequest(query);
+      url.searchParams.set('q', fundingSearchQuery(query.trim(), fundingOnly));
       // Retrieve enough candidates to replace excluded vendors, without a
       // second provider request or relaxing the caller's requested result count.
       url.searchParams.set('count', String(fundingOnly ? 10 : input.count ?? 5));
@@ -72,7 +75,7 @@ export function webSearchTool(options: {
           if (!fundingOnly && results.length >= Number(input.count ?? 5)) break;
         }
         if (fundingOnly) results.splice(0, results.length, ...rankFundingResults(results).slice(0, Number(input.count ?? 5)));
-        return { query: input.query.trim(), results, evidence: 'Discovery only. Read source pages before making claims or citing them.' };
+        return { query: query.trim(), results, evidence: 'Discovery only. Read source pages before making claims or citing them.' };
       } catch (error) {
         if (options.signal?.aborted) throw new Error('cancelled');
         if (controller.signal.aborted) throw new Error('Web search timed out. Retry with a focused query.');

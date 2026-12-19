@@ -7,6 +7,8 @@ import { FUNDING_SCREENS, applyTerminology } from './terminology.js';
 import { isBlockedDestination } from './destinations.js';
 import { isFundingDiscoveryRequest, isGrantSearchService } from './funding-sources.js';
 import { requestIntent } from './intent.js';
+import { focusedSearchQuery, taskGoal } from './task-goal.js';
+import { assessDeadline, assessMatch, preparationChecklist, trustedEvidence } from './funding-verify.js';
 
 type Call = (name: string, input: Record<string, unknown>) => Promise<ToolCallOutcome>;
 
@@ -219,6 +221,45 @@ function fundingWork(request: string): FundingWork | null {
   return null;
 }
 
+/**
+ * Without a connected assistant, "help me understand this grant" still gets
+ * an answer: the page's own statements about what it funds, the amount, the
+ * deadline, who may apply, any match and what to submit, each quoted.
+ */
+export function explainFundingPage(page: { title?: string; url?: string; text: string }, today = new Date()): string | null {
+  const { text } = trustedEvidence(page.text);
+  const lines = text.split(/(?<=[.!?])\s+|\n+/).map((line) => line.trim()).filter((line) => line.length > 3 && line.length < 400);
+  // A statement, not a heading: a title such as "Youth Futures Fund" is not what it funds.
+  const first = (pattern: RegExp) => lines.find((line) => pattern.test(line) && line.split(/\s+/).length >= 4 && line !== page.title?.trim());
+  const deadline = assessDeadline(text, today);
+  const match = assessMatch(text);
+  const procurement = /\b(?:rf[pq]s?|ifbs?|solicitation|bids?|tender|offerors?|proposals? (?:are )?due)\b/i.test(text) && !/\bgrants?\b/i.test(text);
+  const facts: Array<[string, string | undefined]> = [
+    ['What it funds', first(/\b(?:supports?|funds|purpose|designed to|to help|invests? in|scope of work|seeks?)\b/i)],
+    ['Amount', first(/[$€£]\s?\d|\b\d[\d,.]*\s?(?:million|thousand)\b|\b(?:award|grant|contract) (?:amount|value|ceiling)\b/i)],
+    ['Deadline', first(/\b(?:deadline|due|closes?|closing|rolling|accepted (?:until|through))\b/i)],
+    ['Who can apply', first(/\beligib\w*|\bmay apply\b|\bopen to\b|\bapplicants? must\b|\blimited to\b/i)],
+    ['Match', first(/\b(?:match\w*|cost[- ]shar\w*)\b/i)],
+    ['How to apply', first(/\b(?:apply|submit\w*|application portal|submission)\b/i)],
+  ];
+  const found = facts.filter((fact): fact is [string, string] => !!fact[1]);
+  if (found.length < 2) return null;
+  const status = { open: deadline.date ? `Open; the stated deadline is ${deadline.date}.` : 'Open.', rolling: 'Accepts applications on a rolling basis.', forecast: 'Forecast: not open yet.', recurring: 'The latest round has closed; the page says it repeats.', closed: 'The deadline on this page has passed.', cancelled: 'The page says this was cancelled.', unverified: '' }[deadline.status];
+  const checklist = preparationChecklist(text, procurement ? 'procurement' : 'grant', match).map((item) => item.item);
+  const quote = (value: string) => plainMarkdown(value);
+  return [
+    `Here's what ${page.title ? `**${plainMarkdown(page.title)}**` : 'this page'} says, in its own words:`,
+    '',
+    ...found.map(([label, value]) => `- **${label}:** ${quote(value)}`),
+    ...(status ? [`- **Status:** ${status}`] : []),
+    ...(match.required === false && !found.some(([label]) => label === 'Match') ? ['- **Match:** No match is required.'] : []),
+    ...(checklist.length ? [`- **What to prepare:** ${checklist.join('; ')}.`] : []),
+    '',
+    page.url ? `Source: ${page.url}` : '',
+    'Check these against the full page before applying. With a connected assistant I can also explain how it fits your organization and help draft the application.',
+  ].filter((line, index, all) => line || all[index - 1]).join('\n').trim();
+}
+
 // The original local-first assistant used explicit commands and extractive
 // summaries. Keep that capability without pretending to be a cloud model.
 export async function runLocalAgent(input: AgentInput, call: Call): Promise<string> {
@@ -280,6 +321,15 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
   } else if (type) {
     await run('type', { target: type[2], text: type[1] });
     report = `Entered text into "${type[2]}".`;
+  } else if (!summaryRequested && ['understand', 'prepare'].includes(taskGoal(message)) && CURRENT_PAGE.test(message)) {
+    // Explain the opportunity on screen instead of searching for the user's sentence.
+    // Only when the user plainly means the page: "this RFP" may be a document
+    // they have not opened, and an answer about the wrong page looks right.
+    const page = await run('read_page');
+    const explained = String(page.text ?? '').trim() ? explainFundingPage({ title: String(page.title ?? ''), url: String(page.url ?? ''), text: String(page.text) }) : null;
+    report = explained ?? (String(page.text ?? '').trim()
+      ? `${FUNDING_REPLIES.priorities}${PAGE_SUMMARY_HINT}`
+      : 'There is no readable page open. Open the grant\'s page, or paste its link, and ask again.');
   } else if (summarizeOpenPage) {
     const page = await run('read_page');
     const result = await run('summarizePage', { text: String(page.text ?? ''), sourceUrl: String(page.url ?? '') });
@@ -291,7 +341,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     const exploring = input.browserTask === 'explore_page' || (!input.browserTask && (CURRENT_PAGE.test(message) || explicitUrls.length > 0));
     const query = input.browserTask === 'find_grants' ? `open grants funding ${message}`
       : input.browserTask === 'research_funder' ? `${message} official grants programs eligibility`
-      : input.browserTask === 'compare_grants' ? `grants funding eligibility ${message}` : message;
+      : input.browserTask === 'compare_grants' ? `grants funding eligibility ${message}` : focusedSearchQuery(message);
     if (exploring && explicitUrls[0]) await run('navigate', { url: explicitUrls[0] });
     const search = !exploring ? await run('web_search', { query, count: 10 }) : null;
     const firstPage = exploring ? await run('read_page') : { url: '', text: '' };
@@ -315,7 +365,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
           candidates.set(url.href, Math.max(candidates.get(url.href) ?? 0, score));
         } catch { /* Ignore unusable links. */ }
       }
-      const options: Array<{ id: string; url: string }> = [];
+      const options: Array<{ id: string; url: string; title: string; text: string }> = [];
       const readUrls = new Set<string>();
       const ranked = [...candidates].sort((a, b) => b[1] - a[1]).slice(0, 10);
       for (const [url] of ranked) {
@@ -326,7 +376,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
           const sourceUrl = String(page.url ?? url).replace(/#.*$/, '');
           if (String(page.text ?? '').trim() && !readUrls.has(sourceUrl)) {
             readUrls.add(sourceUrl);
-            options.push({ id: String(tab.id), url: sourceUrl });
+            options.push({ id: String(tab.id), url: sourceUrl, title: String(page.title ?? ''), text: String(page.text ?? '') });
           }
         } catch (error) {
           if (input.context.signal.aborted || /USER_DECLINED|cancelled|budget/i.test(String(error))) throw error;
@@ -334,7 +384,9 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
         }
       }
       if (options[0]) await run('switch_tab', { tabId: options[0].id });
-      report = options.length
+      // Asked to explain one grant: explain the best page, not just list the tabs.
+      const explained = options[0] && ['understand', 'prepare'].includes(taskGoal(message)) ? explainFundingPage(options[0]) : null;
+      report = explained ? `${explained}${options.length > 1 ? `\n\nI also opened ${options.length - 1} related ${options.length === 2 ? 'page' : 'pages'} in tabs on the left.` : ''}` : options.length
         ? `I opened and read ${options.length} source pages in browser tabs. The top result is selected on the left. Review those options there; eligibility and deadlines still need verification.`
         : exploring ? 'I checked this page but found no readable linked options. The page remains open on the left.'
           : 'Search returned no readable verified source pages. Try a more specific funding goal or an official website URL.';
@@ -361,7 +413,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     const found: Array<{ id: string; url: string; title: string; passages: string[] }> = [];
     let declined = false;
     try {
-      const search = await run('web_search', { query: message, count: 8 });
+      const search = await run('web_search', { query: focusedSearchQuery(message), count: 8 });
       const results = (Array.isArray(search.results) ? search.results : []) as Array<{ url?: string; title?: string }>;
       for (const result of results) {
         if (found.length >= 2 || budget.used + 3.5 > budget.total) break;

@@ -1,4 +1,5 @@
 import { isResearchRequest } from './research.js';
+import { taskGoal } from './task-goal.js';
 
 /**
  * What a message asks of the assistant, decided before anything runs:
@@ -49,7 +50,8 @@ export function requestIntent(request: string, options: { browserTask?: string }
   if (options.browserTask) return 'browse';
   if (!text) return 'chat';
   if (CHAT.test(text) || CAPABILITY.test(text) || (REACTION.test(text) && !NEW_REQUEST.test(text))) return 'chat';
-  if (TEXT_WORK.test(text) && SUPPLIED.test(text) && !PAGE.test(text) && !URL.test(text)) return 'question';
+  // Work on what the person supplied ("help me understand the attached RFP") is answered from it.
+  if ((TEXT_WORK.test(text) || ['understand', 'prepare'].includes(taskGoal(text))) && SUPPLIED.test(text) && !PAGE.test(text) && !URL.test(text)) return 'question';
   if (BROWSE.test(text) || PAGE.test(text) || URL.test(text)) return 'browse';
   if (QUESTION.test(text)) return NEEDS_SOURCES.test(text) || RESEARCH_ASK.test(text) ? 'browse' : 'question';
   if (isResearchRequest(text)) return 'browse';
