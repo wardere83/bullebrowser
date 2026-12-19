@@ -195,10 +195,22 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
   if (typeof area === 'string' && /outside|ineligible/i.test(area)) checks.geographicExclusion = true;
   if (typeof qualification === 'string' && /missing required|no invitation|ineligible|disqualified/i.test(qualification))
     checks.prerequisiteMissing = true;
+  if (checks.geographicExclusion || checks.prerequisiteMissing || checks.meetsThreshold === false ||
+      checks.acceptingApplications === false) checks.disqualified = true;
   if (typeof terms === 'string') {
     checks.fullForgiveness = fullyForgivable(terms);
     if (/\bgrants?\b/i.test(terms) && hasFinancing(terms))
       checks.separateGrant = separateGrant(terms);
+    if (checks.separateGrant) {
+      const amounts = [...terms.matchAll(/\b(?:independent|stand[- ]alone) grant (?:of |for )?\$([\d,]+(?:\.\d{1,2})?)\b/gi)];
+      if (amounts.length === 1 && !/\b(?:total|combined|including)\s+(?:independent|stand[- ]alone)/i.test(terms)) {
+        const award = Number(amounts[0]![1]!.replace(/,/g, ''));
+        if (valid(award)) checks.independentGrantDollars = award;
+      }
+    } else if (checks.fullForgiveness) {
+      const condition = terms.match(/\b(?:after|upon|if|provided that)\s+([^.;]+)/i)?.[1];
+      if (condition) checks.forgivenessCondition = condition.trim();
+    }
   }
   return { url, checks };
 }
