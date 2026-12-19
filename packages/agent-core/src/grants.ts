@@ -206,14 +206,15 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
       /^(pending|expired|withdrawn|cancelled|closed|suspended)$/i.test(status) ? false : null;
   }
   // An actual exclusion, not "Applicants outside California are eligible" or "There are no ineligible regions".
+  // An exclusion needs an exclusion predicate ("cannot apply", "not eligible",
+  // "not open to"), not just a location word: "Applicants outside California,
+  // but inside Nevada, are eligible" excludes nobody. A bare qualifier with no
+  // predicate at all ("outside region") states the applicant's position.
   if (typeof area === 'string') {
-    const affirmative = /\b(?:no|none|not any)\b[^.;]{0,30}\b(?:ineligible|excluded|restrict\w*)\b|\b(?:are|is|remain|also)\s+(?:also\s+)?(?:eligible|welcome|accepted)\b|\bopen to (?:all|any)\b|\bno (?:geographic|regional|location) (?:restrictions?|limits?)\b/i;
-    const excluded = /\boutside\b|\bineligible\b|\bexcluded\b|\bnot eligible\b|\bcannot apply\b/i;
-    // Each clause on its own: one eligible group does not cancel another clause's exclusion.
-    // Independent statements only: lists, parentheticals and abbreviations (U.S.) stay whole.
-    // "outside California but inside Nevada" and "inside and outside California" stay whole.
-    if (area.split(/;\s*|(?<=(?:[a-z0-9)]{2}|\b[A-Z]{2,})[.!?])\s+(?=[A-Z])|,\s+(?:and|but|while|whereas)\s+|\s+(?:while|whereas)\s+/i).some((clause) => excluded.test(clause) && !affirmative.test(clause)))
-      checks.geographicExclusion = true;
+    const stated = area.replace(/\b(?:no|none|not any|nobody|no one)\b[^.;]{0,30}\b(?:ineligible|excluded|restrict\w*)\b|\bnot ineligible\b/gi, ' ');
+    const predicate = /\b(?:cannot|can't|may not|must not|are not able to)\s+apply\b|\b(?:not|in)eligible\b|\bnot open to\b|\b(?:is|are)\s+(?:excluded|not accepted|barred|disqualified)\b|\bexcluded\b|\bno applicants? (?:from|outside)\b/i;
+    const bare = /\boutside\b/i.test(stated) && !/\b(?:eligible|apply|applicants? may|welcome|accepted|open to|qualif\w*)\b/i.test(stated);
+    if (predicate.test(stated) || bare) checks.geographicExclusion = true;
   }
   // An unmet prerequisite, not a waived one: the waived prerequisite's own words
   // are removed and the rest is checked, so "No invitation required; missing

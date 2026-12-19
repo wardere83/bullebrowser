@@ -327,3 +327,26 @@ it('settles the fourth #162 review round', async () => {
   expect((await checks('Not open to applicants outside the US. Nonprofits in California are eligible.')).geographicExclusion).toBe(true);
   expect((await checks('Applicants outside the U.S. are eligible')).geographicExclusion).toBeUndefined();
 });
+
+it('settles the fifth #162 review round', async () => {
+  expect(fullyForgivable('Fully forgivable loan after inspection. The principal must be repaid on default.')).toBe(true);
+  expect(fullyForgivable('Fully forgivable loan after inspection. The principal is repayable if inspection fails.')).toBe(true);
+  expect(fullyForgivable('Fully forgivable loan after inspection. The principal is not forgiven if inspection fails.')).toBe(true);
+  expect(fullyForgivable('Fully forgivable loan after inspection. The principal must be repaid upon sale.')).toBe(true);
+  expect(fullyForgivable('Fully forgivable loan after inspection. The principal must be repaid unless requirements are met.')).toBe(true);
+  expect(fullyForgivable('Fully forgivable loan after inspection. It will not be forgiven unless inspection fails.')).toBe(false);
+  expect(fullyForgivable('This loan will not be forgiven in full if inspection fails.')).toBe(false);
+  expect(fullyForgivable('Fully forgivable loan after inspection. The state grants require approval.')).toBe(false);
+  expect(fullyForgivable('Fully forgivable loan if the city grants a building permit.')).toBe(true);
+  for (const ssn of ['my SSN is: 123456789', 'SSN is #123456789'])
+    expect(fundingTopic(`Find grants for clinics, ${ssn}`), ssn).not.toMatch(/\d/);
+  const tool = grantTools({save() {}}).find(t=>t.name==='review_funding_terms')!;
+  const area = async (value: string) => ((await tool.execute({sources:[{url:'https://example.org/notice',edition:'current',status:'open',area:value}]})) as {checks:Record<string,unknown>}).checks.geographicExclusion;
+  for (const eligible of ['Applicants outside California, but inside Nevada, are eligible', 'Applicants outside California, Oregon, and Nevada are eligible',
+    'Applicants outside Calif. are eligible', 'Applicants in St. Louis and outside Missouri are eligible', 'Applicants outside California are eligible',
+    'There are no ineligible regions', 'Applicants outside the U.S. are eligible', 'Applicants outside California but inside Nevada are eligible.'])
+    expect(await area(eligible), eligible).toBeUndefined();
+  for (const excluded of ['outside region', 'Not open to applicants outside the US. Nonprofits in California are eligible.',
+    'Applicants outside California cannot apply, and California residents are eligible', 'This applicant is outside California and cannot apply; California nonprofits are eligible.'])
+    expect(await area(excluded), excluded).toBe(true);
+});

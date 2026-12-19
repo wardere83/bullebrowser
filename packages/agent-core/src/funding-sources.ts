@@ -119,6 +119,9 @@ export function fullyForgivable(text: string): boolean {
   const terms = value.split(/((?<=[.!?])\s+|;\s*)/)
     .map((clause, index) => index % 2 ? clause : CONDITIONAL_OBLIGATIONS.reduce((rest, pattern) => rest.replace(pattern, ' '), clause))
     .join('');
+  // The promise of full forgiveness must survive: a conditional denial alone
+  // ("will not be forgiven in full if inspection fails") promises nothing.
+  if (!FORGIVENESS_STATEMENT.test(terms)) return false;
   if (NOT_FULL.some((pattern) => pattern.test(terms))) return false;
   // Full forgiveness must be confirmed in both directions: "Full loan forgiveness is not available".
   if (/\b(?:full|100 ?%) (?:loan )?forgiveness\b[^.;]{0,40}\b(?:not|no longer|never)\b/i.test(terms)) return false;
@@ -137,18 +140,22 @@ function grantOffered(text: string): boolean {
     .replace(/\b(?:no grants? (?:is |are )?(?:offered|available|provided|included|awarded)|grants? (?:is |are )?not (?:offered|available|provided|included))\b(?!\s+(?:without|unless|except|other than|apart from|separately|independently|alone|by (?:itself|themselves)|on (?:its|their) own))/gi, ' ')
     // The verb: a subject, "grants", then its object ("the city grants occupancy
     // approval"). "State grants" and "Grant approval letters" stay grants.
-    .replace(/\b(?:the\s+\w+|it|which|that|who)\s+grants\s+(?:(?:an?|the|its|their)\s+)?(?:\w+\s+){0,2}?(?:approval|occupancy|permission|access|waivers?|extensions?|exemptions?|rights?|consent|variances?|permits?|certification|certificates?|licen[cs]es?|clearance|authori[sz]ation)\b/gi, ' ');
+    .replace(/\b(?:the\s+\w+|it|which|that|who)\s+grants\s+(?:(?:an?|the|its|their)\s+)?(?:(?:final|zoning|building|occupancy|formal|written|prior|planning|land use|conditional|site|design)\s+){0,2}(?:approval|occupancy|permission|access|waivers?|extensions?|exemptions?|rights?|consent|variances?|permits?|certification|certificates?|licen[cs]es?|clearance|authori[sz]ation)\b/gi, ' ');
   return /\bgrants?\b/i.test(rest);
 }
 
-const FAILED = String.raw`(?:fail\w*|not (?:met|satisfied|completed|maintained|retained|fulfilled)|default\w*|breach\w*|terminat\w*|sell\w*|sold|leave\w*|moves?|moved|ceases?|withdraw\w*|violat\w*)`;
-const WHEN = String.raw`(?:if|unless|should|in the event (?:of|that)|upon|when)`;
-const OBLIGATION = String.raw`(?:(?:must|will|shall|is to|has to)\s+(?:also\s+)?be\s+repaid|(?:must|will|shall|has to|have to)\s+(?:also\s+)?repay\b|(?:cannot|can't|will not|won't|is not|isn't|may not)\s+be\s+(?:\w+\s+)?forgiven(?:\s+in full)?)`;
+const FAILED = String.raw`(?:fail\w*|not (?:met|satisfied|completed|maintained|retained|fulfilled)|default\w*|breach\w*|terminat\w*|sell\w*|sold|sale|transfer\w*|leave\w*|moves?|moved|ceases?|withdraw\w*|violat\w*)`;
+const MET = String.raw`(?:met|satisfied|completed|maintained|retained|fulfilled|pass(?:es|ed)?|succeeds?)`;
+// A failure that triggers the obligation: "if inspection fails", "on default",
+// "unless requirements are met". "Unless inspection fails" reverses it and is
+// never a failure-only condition.
+const ON_FAILURE = String.raw`(?:(?:if|should|in the event (?:of|that)|upon|on|when)\b[^.;]*?\b${FAILED}\b|unless\b[^.;]*?(?<!not )\b${MET}\b)`;
+const OBLIGATION = String.raw`(?:(?:must|will|shall|is to|has to)\s+(?:also\s+)?be\s+repaid|(?:must|will|shall|has to|have to)\s+(?:also\s+)?repay\b|(?:is|are|becomes?)\s+(?:repayable|due)|(?:cannot|can't|will not|won't|is not|isn't|may not)\s+be\s+(?:\w+\s+)?forgiven(?:\s+in full)?|(?:is|are)\s+not\s+forgiven(?:\s+in full)?)`;
 const CONDITIONAL_OBLIGATIONS = [
   // "…must be repaid if residency, income, and employment requirements are not met"
-  new RegExp(String.raw`(?:\b(?:the\s+)?(?:principal|loan|balance|funds?|amount|it|this|award|borrowers?|recipients?|applicants?|owners?|they)\b[^.;,]{0,30}?)?\b${OBLIGATION}(?:\s+\w+){0,3}?\s+${WHEN}\b[^.;]*?\b${FAILED}\b[^.;,]*`, 'gi'),
+  new RegExp(String.raw`(?:\b(?:the\s+)?(?:principal|loan|balance|funds?|amount|it|this|award|borrowers?|recipients?|applicants?|owners?|they)\b[^.;,]{0,30}?)?\b${OBLIGATION}(?:\s+\w+){0,3}?\s+${ON_FAILURE}[^.;,]*`, 'gi'),
   // "If inspection fails, the principal and interest must be repaid"; "Upon default, …"
-  new RegExp(String.raw`^\s*(?:(?:if|unless|should|in the event(?: of| that)?)\b[^,.;]*\b${FAILED}\b|(?:upon|on)\s+(?:default|failure|breach|sale|termination)\b)[^,.;]*,\s*[^,.;]{0,40}?\b${OBLIGATION}\b[^,.;]*`, 'gi'),
+  new RegExp(String.raw`^\s*${ON_FAILURE}[^,.;]*,\s*[^,.;]{0,40}?\b${OBLIGATION}\b[^,.;]*`, 'gi'),
 ];
 
 /** The condition attached to the forgiveness statement itself, or nothing when the statement gives none. */
@@ -236,7 +243,7 @@ function removeLabeledPrivateValues(text: string): string {
     while (end < value.length && /\s|:|=|#/.test(value[end]!)) end++;
     if (end < value.length && /^is\b/i.test(value.slice(end))) {
       end += 2;
-      while (end < value.length && /\s/.test(value[end]!)) end++;
+      while (end < value.length && /\s|:|=|#/.test(value[end]!)) end++;
     }
     const numberStart = end;
     while (end < value.length && /[\d\s+().-]/.test(value[end]!)) end++;

@@ -412,8 +412,11 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
                 // A grant packaged with a loan is listed only when the page says the grant stands alone.
                 (/\bgrants?\b/i.test(content) && hasFinancing(content) && !separateGrant(content) && !fullyForgivable(content)))) continue;
             // Evidence only from a page that offers funding or a procurement; a library-card page does not.
-            const offers = /\b(?:grants?|funding|awards?|fellowships?|rf[pqi]s?|solicitations?|bids?|tenders?|procurement|forgivable|nofos?|requests? for (?:proposals?|quotations?|qualifications?|information|bids?)|invitations? (?:to|for) bid|sources sought|notices? of funding)\b/i.test(content);
-            const evidence = discovery && offers ? content.split(/\n+|(?<=[.!?])\s+/)
+            // Sanitized text only, and an affirmative offer: "We do not offer grants" is not one.
+            const trusted = trustedEvidence(content).text;
+            const offers = /\b(?:grants?|funding|awards?|fellowships?|rf[pqi]s?|solicitations?|bids?|tenders?|procurement|forgivable|nofos?|requests? for (?:proposals?|quotations?|qualifications?|information|bids?)|invitations? (?:to|for) bid|sources sought|notices? of funding)\b/i
+              .test(trusted.replace(/\b(?:(?:do|does|will|did)\s+not|don't|doesn't|never|no longer)\s+(?:\w+\s+){0,2}?(?:offer|provide|award|fund|accept)\w*\b[^.;\n]*|\bno (?:grants?|funding|awards?|solicitations?|bids?)\b[^.;\n]*(?:available|offered|at this time)?/gi, ' '));
+            const evidence = discovery && offers ? trusted.split(/\n+|(?<=[.!?])\s+/)
               .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
                 /\b(?:apply|application|deadline|eligible|eligibility|closes?|matching funds|award|submit by)\b/i.test(line) &&
                 !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) &&
