@@ -103,4 +103,7 @@ jobs:
           export FUNDING_400_ADAPTER="$RUNNER_TEMP/funding-adapter"
           printf '%s\n' '#!/bin/sh' 'exec node scripts/funding-platform.mjs' > "$FUNDING_400_ADAPTER"
           chmod 700 "$FUNDING_400_ADAPTER"
-          node scripts/funding-400.mjs --release | tee "$GITHUB_STEP_SUMMARY"
+          # Diagnostic-only selection from GitHub run 50427491476.
+          export FUNDING_SUITE=018485285d921ddd9100f0e1c06431f13379c609be4e0137036ae442760203f1
+          export FUNDING_SELECTION=55d555555555555fd5551d0280507d555d5521204855d555c5957570555d555575555d75ffff2d80e07fa55455666606a0aa5d:55d555555555555f55551557d4517d555557212008550140c0957570555d555575555d75ffffbd80e07f445155777707a0aa1c
+          node scripts/funding-400.mjs --diagnostic | tee "$GITHUB_STEP_SUMMARY"
