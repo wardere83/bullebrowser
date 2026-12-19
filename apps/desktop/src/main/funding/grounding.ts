@@ -320,7 +320,7 @@ export async function groundChat(
       description:
         'Searches official funding sources (federal, state, city, county and international) and returns listings with the status the app worked out for each (Active, Expired or Unverified) and the reason. ' +
         'Repeat each status exactly as returned. Every keyword in `query` must appear in a listing, so use one to three plain words. The organization\'s place is applied for you. ' +
-        'Funding means business grants and nonprofit grants alike: set `applicantTypes` only when the user or the approved profile fixes who is applying, and leave `kinds` at its default (grants) unless the user asks for contracts.',
+        'Funding means business grants and nonprofit grants alike: set `applicantTypes` only when the user or the approved profile fixes who is applying, and select grant for grants or contract_solicitation for bids. Search buyer portals separately for commercial bids and foundation sites for philanthropic grants.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -331,7 +331,7 @@ export async function groundChat(
           kinds: {
             type: 'array',
             items: { type: 'string', enum: Object.keys(OPPORTUNITY_KIND_LABELS) },
-            description: 'Defaults to grants only. Add contract_solicitation only when the user asks for contracts or solicitations.',
+            description: 'Defaults to grants, bids and 100% forgivable loans. Use grant alone for grant searches or contract_solicitation alone for procurement.',
           },
           statuses: {
             type: 'array',
@@ -354,9 +354,7 @@ export async function groundChat(
             levels: stringList(args.levels),
             categories: stringList(args.categories),
             applicantTypes: stringList(args.applicantTypes),
-            // Grants unless contracts were asked for: contract solicitations
-            // otherwise fill the listing limit for a grant search.
-            kinds: Array.isArray(args.kinds) && args.kinds.length > 0 ? stringList(args.kinds) : ['grant'],
+            kinds: Array.isArray(args.kinds) && args.kinds.length > 0 ? stringList(args.kinds) : ['grant', 'contract_solicitation', 'fully_forgivable_loan'],
             ...(Array.isArray(args.statuses) && args.statuses.length > 0 ? { statuses: stringList(args.statuses) } : {}),
             amountMin: typeof args.amountMin === 'number' ? args.amountMin : null,
             amountMax: typeof args.amountMax === 'number' ? args.amountMax : null,
@@ -464,7 +462,7 @@ export async function groundFreshChat(
       'Searches official funding sources (federal, state, city, county and international) and returns listings with the status the app worked out for each (Active, Expired or Unverified) and the reason. ' +
       'Repeat each status exactly as returned. Every keyword in `query` must appear in a listing, so use one to three plain words. ' +
       'Set the place only from what the user said in this conversation. ' +
-      'Funding means business grants and nonprofit grants alike: set `applicantTypes` only when the user says who is applying, and leave `kinds` at its default (grants) unless the user asks for contracts.',
+      'Funding means business grants and nonprofit grants alike: set `applicantTypes` only when the user says who is applying, and select grant for grants or contract_solicitation for bids. Search buyer portals separately for commercial bids and foundation sites for philanthropic grants.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -476,7 +474,7 @@ export async function groundFreshChat(
         kinds: {
           type: 'array',
           items: { type: 'string', enum: Object.keys(OPPORTUNITY_KIND_LABELS) },
-          description: 'Defaults to grants only. Add contract_solicitation only when the user asks for contracts or solicitations.',
+          description: 'Defaults to grants, bids and 100% forgivable loans. Use grant alone for grant searches or contract_solicitation alone for procurement.',
         },
         statuses: {
           type: 'array',
@@ -499,7 +497,7 @@ export async function groundFreshChat(
           levels: stringList(args.levels),
           categories: stringList(args.categories),
           applicantTypes: stringList(args.applicantTypes),
-          kinds: Array.isArray(args.kinds) && args.kinds.length > 0 ? stringList(args.kinds) : ['grant'],
+          kinds: Array.isArray(args.kinds) && args.kinds.length > 0 ? stringList(args.kinds) : ['grant', 'contract_solicitation', 'fully_forgivable_loan'],
           ...(Array.isArray(args.statuses) && args.statuses.length > 0 ? { statuses: stringList(args.statuses) } : {}),
           amountMin: typeof args.amountMin === 'number' ? args.amountMin : null,
           amountMax: typeof args.amountMax === 'number' ? args.amountMax : null,
