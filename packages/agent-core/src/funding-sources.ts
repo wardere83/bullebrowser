@@ -116,7 +116,19 @@ export function fullyForgivable(text: string): boolean {
   if (/\b(?:full|100 ?%) (?:loan )?forgiveness\b[^.;]{0,40}\b(?:not|no longer|never)\b/i.test(terms)) return false;
   // A standalone loan: any grant in the notice makes it a mixed program,
   // which is never relabeled as a loan (its grant is handled on its own).
-  return !/\bgrants?\b/i.test(value.replace(/\bconverts? (?:in)?to a grant\b|\b(?:is|are) not a grant\b|\bnot a grant\b/gi, ''));
+  return !grantOffered(value);
+}
+
+// An actual grant component, not "grants" as a verb ("if the city grants
+// occupancy approval"), a statement that none is offered, or a loan that
+// converts to a grant.
+function grantOffered(text: string): boolean {
+  const rest = text
+    .replace(/\bconverts? (?:in)?to a grant\b|\b(?:is|are) not a grant\b|\bnot a grant\b/gi, ' ')
+    .replace(/\bno grants? (?:is |are )?(?:offered|available|provided|included|awarded)\b|\bno grants?\b|\bgrants? (?:is |are )?not (?:offered|available|provided|included)\b/gi, ' ')
+    .replace(/\b(?:city|county|state|agency|department|board|council|lender|issuer|authority|office|it|which|that|who|inspector|landlord|owner)\s+grants\b/gi, ' ')
+    .replace(/\bgrants?\s+(?:approval|occupancy|permission|access|waivers?|extensions?|exemptions?|rights?|consent|variances?)\b/gi, ' ');
+  return /\bgrants?\b/i.test(rest);
 }
 
 const CONDITIONAL_REPAYMENT = /\b(?:if|unless|in the event (?:of|that)|should)\b[^.;]*\b(?:fail\w*|not (?:met|satisfied|completed|maintained|retained)|default\w*|breach\w*|terminat\w*|sell\w*|sold|leave\w*|move\w*|ceases?|withdraw\w*|violat\w*)\b|\b(?:upon|on) (?:default|failure|breach|sale|termination)\b/i;

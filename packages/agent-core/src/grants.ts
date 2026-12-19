@@ -211,7 +211,9 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
     const excluded = /\boutside\b|\bineligible\b|\bexcluded\b|\bnot eligible\b|\bcannot apply\b/i;
     if (excluded.test(area) && !affirmative.test(area)) checks.geographicExclusion = true;
   }
-  if (typeof qualification === 'string' && /missing required|no invitation|ineligible|disqualified/i.test(qualification))
+  // An unmet prerequisite, not a waived one: "No invitation required" is open to all.
+  if (typeof qualification === 'string' && /missing required|no invitation|ineligible|disqualified/i.test(qualification)
+      && !/\b(?:no|without (?:an?|any)?)\s*(?:invitation|prerequisite|pre-?qualification|certification)s?\s+(?:is\s+|are\s+)?(?:required|needed|necessary)\b|\bnot (?:required|needed|necessary)\b|\bnot ineligible\b/i.test(qualification))
     checks.prerequisiteMissing = true;
   if (checks.geographicExclusion || checks.prerequisiteMissing || checks.meetsThreshold === false ||
       checks.acceptingApplications === false) checks.disqualified = true;

@@ -233,3 +233,21 @@ it('scans a private-value label with no number without hanging', () => {
   expect(fundingTopic('Find grants for mobile clinics; account number 12345678 and mobile 555 123 4567')).not.toMatch(/\d/);
   expect(Date.now() - started).toBeLessThan(500);
 });
+
+it('recognizes only an actual grant component as a mixed program', () => {
+  expect(fullyForgivable('Fully forgivable loan if the city grants occupancy approval.')).toBe(true);
+  expect(forgivenessCondition('Fully forgivable loan if the city grants occupancy approval.')).toBe('the city grants occupancy approval');
+  expect(fullyForgivable('Fully forgivable loan after inspection. No grants are offered.')).toBe(true);
+  expect(fullyForgivable('Grant and loan. Fully forgivable loan after inspection.')).toBe(false);
+});
+
+it('treats a waived prerequisite as met', async () => {
+  const tool = grantTools({save() {}}).find(t=>t.name==='review_funding_terms')!;
+  for (const qualification of ['No invitation required', 'No invitation is needed']) {
+    const review = await tool.execute({sources:[{url:'https://example.org/notice',edition:'current',status:'open',qualification}]}) as {checks:Record<string,unknown>};
+    expect(review.checks.prerequisiteMissing, qualification).toBeUndefined();
+    expect(review.checks.disqualified, qualification).toBeUndefined();
+  }
+  const missing = await tool.execute({sources:[{url:'https://example.org/notice',edition:'current',status:'open',qualification:'No invitation received'}]}) as {checks:Record<string,unknown>};
+  expect(missing.checks.prerequisiteMissing).toBe(true);
+});

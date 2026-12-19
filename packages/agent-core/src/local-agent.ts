@@ -392,15 +392,19 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
       }
       const options: Array<{ id: string; url: string; title: string; text: string; evidence: string[] }> = [];
       const readUrls = new Set<string>();
+      let firstReadTab: string | undefined;
       const ranked = [...candidates].sort((a, b) => b[1] - a[1]).slice(0, 10);
       for (const [url] of ranked) {
-        if (options.length >= 6 || budget.used + 3.5 > budget.total) break;
+        if (readUrls.size >= 6 || budget.used + 3.5 > budget.total) break;
         try {
           const tab = await run('new_tab', { url });
           const page = await run('read_page', { tabId: String(tab.id) });
           const sourceUrl = String(page.url ?? url).replace(/#.*$/, '');
           if (String(page.text ?? '').trim() && !readUrls.has(sourceUrl)) {
+            // Reading a page and qualifying it as funding evidence are separate events.
+            // Keep the progress count even for insecure or ineligible sources.
             readUrls.add(sourceUrl);
+            firstReadTab ??= String(tab.id);
             const content = String(page.text);
             if (discovery && (isGrantSearchService(sourceUrl) || !sourceUrl.startsWith('https://') || sourceDisplayUrl(sourceUrl)?.href !== sourceUrl ||
                 ordinaryFinancing(content) ||
@@ -418,13 +422,23 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
           // A blocked source must not prevent checking the remaining results.
         }
       }
-      if (options[0]) await run('switch_tab', { tabId: options[0].id });
+      if (discovery) options.sort((a, b) => b.evidence.length - a.evidence.length);
+      const selected = options[0]?.id ?? firstReadTab;
+      if (selected) await run('switch_tab', { tabId: selected });
+      const progress = `I opened and read ${readUrls.size} source pages in browser tabs.`;
       // Asked to explain one grant: explain the best page, not just list the tabs.
       const explained = options[0] && !input.browserTask && ['understand', 'prepare'].includes(taskGoal(message)) ? explainFundingPage(options[0]) : null;
       report = explained ? `${explained}${options.length > 1 ? `\n\nI also opened ${options.length - 1} related ${options.length === 2 ? 'page' : 'pages'} in tabs on the left.` : ''}` : options.length
-        ? `I opened and read ${options.length} source pages in browser tabs. The top result is selected on the left. Review those options there; eligibility and deadlines still need verification.`
+        ? `${progress} The top result is selected on the left. Review those options there; eligibility and deadlines still need verification.`
+        : readUrls.size ? `${progress} None qualified as a verified opportunity. Check the issuer’s current HTTPS notice before applying.`
         : exploring ? 'I checked this page but found no readable linked options. The page remains open on the left.'
           : 'Search returned no readable verified source pages. Try a more specific funding goal or an official website URL.';
+      if (!explained && discovery && options.some((option) => option.evidence.length)) {
+        report = [progress, 'Potential opportunities from the pages I read. Eligibility is unverified.',
+          ...options.filter((option) => option.evidence.length).map((option) =>
+            [plainMarkdown(option.url), ...option.evidence.map((line) => '> ' + plainMarkdown(line))].join('\n')),
+          'Start with the selected notice. Check applicant requirements and the current deadline before preparing documents.'].join('\n\n');
+      }
     }
   } else if (intent === 'chat') {
     report = chatReply(message);
