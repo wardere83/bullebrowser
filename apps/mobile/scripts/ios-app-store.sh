@@ -282,10 +282,8 @@ if "teamID" in options:
     raise SystemExit("Error: Keep the signing team identifier outside the checked-in export options.")
 PY
 
-DESTINATION='export'
-[[ "$MODE" != '--upload' ]] || DESTINATION='upload'
-RUNTIME_EXPORT_OPTIONS="$BUILD_DIR/ExportOptions-$DESTINATION.plist"
-python3 - "$EXPORT_OPTIONS" "$RUNTIME_EXPORT_OPTIONS" "$DESTINATION" <<'PY'
+export_options() {
+  python3 - "$EXPORT_OPTIONS" "$BUILD_DIR/ExportOptions-$1.plist" "$1" <<'PY'
 import os
 import plistlib
 import sys
@@ -296,17 +294,18 @@ options["teamID"] = os.environ["BULLE_APPLE_TEAM_ID"]
 with open(sys.argv[2], "wb") as stream:
     plistlib.dump(options, stream)
 PY
+  printf '%s\n' "$BUILD_DIR/ExportOptions-$1.plist"
+}
 
-if [[ "$MODE" == '--upload' ]]; then
-  UPLOAD_DIR="$BUILD_DIR/upload-$(date -u +%Y%m%dT%H%M%SZ)"
-  run_xcodebuild "$BUILD_DIR/upload.log" -exportArchive -archivePath "$ARCHIVE" \
-    -exportOptionsPlist "$RUNTIME_EXPORT_OPTIONS" -exportPath "$UPLOAD_DIR" "${AUTH_ARGS[@]}"
-  printf 'Upload command completed. Verify build %s (%s) has finished processing in App Store Connect before selecting it for App Review.\n' "$VERSION" "$BUILD_NUMBER"
-else
-  [[ ! -e "$EXPORT_DIR" ]] || die 'The local export directory already exists; preserve or remove it before exporting again.'
-  run_xcodebuild "$BUILD_DIR/export.log" -exportArchive -archivePath "$ARCHIVE" \
-    -exportOptionsPlist "$RUNTIME_EXPORT_OPTIONS" -exportPath "$EXPORT_DIR" "${AUTH_ARGS[@]}"
-  python3 - "$EXPORT_DIR" "$VERSION" "$BUILD_NUMBER" "$BUNDLE_ID" <<'PY'
+# Exports an IPA and verifies its release identity, team, App Store
+# distribution signature and entitlements. Every upload passes this first.
+export_and_verify() {
+  local destination_dir=$1 log_file=$2 options
+  [[ ! -e "$destination_dir" ]] || die 'The local export directory already exists; preserve or remove it before exporting again.'
+  options=$(export_options export)
+  run_xcodebuild "$log_file" -exportArchive -archivePath "$ARCHIVE" \
+    -exportOptionsPlist "$options" -exportPath "$destination_dir" "${AUTH_ARGS[@]}"
+  python3 - "$destination_dir" "$VERSION" "$BUILD_NUMBER" "$BUNDLE_ID" <<'PY'
 from pathlib import Path
 import plistlib
 import sys
@@ -323,17 +322,29 @@ for key, expected in zip(("CFBundleShortVersionString", "CFBundleVersion", "CFBu
     if info.get(key) != expected:
         raise SystemExit(f"Error: Exported {key} does not match the requested release.")
 PY
-  # The archive is signed ad hoc, so the exported IPA carries the team's signature.
-  IPA_CHECK="$BUILD_DIR/ipa-check"
-  rm -rf -- "$IPA_CHECK" && mkdir -p "$IPA_CHECK"
-  (cd "$IPA_CHECK" && unzip -q "$(ls "$EXPORT_DIR"/*.ipa)")
-  EXPORTED_APP=("$IPA_CHECK"/Payload/*.app)
-  codesign --verify --deep --strict "${EXPORTED_APP[0]}"
-  exported_team=$(codesign -d --verbose=4 "${EXPORTED_APP[0]}" 2>&1 | awk -F= '/^TeamIdentifier=/ { print $2 }')
+  # The archive is signed ad hoc, so the exported IPA must carry the team's signature.
+  local check="$BUILD_DIR/ipa-check" exported_team
+  rm -rf -- "$check" && mkdir -p "$check"
+  (cd "$check" && unzip -q "$(ls "$destination_dir"/*.ipa)")
+  local exported_app=("$check"/Payload/*.app)
+  codesign --verify --deep --strict "${exported_app[0]}"
+  exported_team=$(codesign -d --verbose=4 "${exported_app[0]}" 2>&1 | awk -F= '/^TeamIdentifier=/ { print $2 }')
   [[ "$exported_team" == "$TEAM_ID" ]] || die 'The exported IPA is signed by a different team or is unsigned.'
-  codesign -d --verbose=2 "${EXPORTED_APP[0]}" 2>&1 | grep -q '^Authority=Apple Distribution' || die 'The exported IPA is not signed for App Store distribution.'
-  verify_entitlements "${EXPORTED_APP[0]}"
-  rm -rf -- "$IPA_CHECK"
-  printf 'Verified local IPA: %s\n' "$(ls "$EXPORT_DIR"/*.ipa)"
+  codesign -d --verbose=2 "${exported_app[0]}" 2>&1 | grep -q '^Authority=Apple Distribution' || die 'The exported IPA is not signed for App Store distribution.'
+  verify_entitlements "${exported_app[0]}"
+  rm -rf -- "$check"
+  printf 'Verified local IPA: %s\n' "$(ls "$destination_dir"/*.ipa)"
+}
+
+if [[ "$MODE" == '--upload' ]]; then
+  STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+  # The same archive, signing settings and team as the upload that follows.
+  export_and_verify "$BUILD_DIR/preupload-$STAMP" "$BUILD_DIR/preupload-export.log"
+  UPLOAD_DIR="$BUILD_DIR/upload-$STAMP"
+  run_xcodebuild "$BUILD_DIR/upload.log" -exportArchive -archivePath "$ARCHIVE" \
+    -exportOptionsPlist "$(export_options upload)" -exportPath "$UPLOAD_DIR" "${AUTH_ARGS[@]}"
+  printf 'Upload command completed. Verify build %s (%s) has finished processing in App Store Connect before selecting it for App Review.\n' "$VERSION" "$BUILD_NUMBER"
+else
+  export_and_verify "$EXPORT_DIR" "$BUILD_DIR/export.log"
   printf 'Local export complete. Upload only when ready by rerunning this script with the same build number and --upload.\n'
 fi
