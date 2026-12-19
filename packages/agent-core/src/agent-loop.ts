@@ -64,6 +64,21 @@ import {
   type ToolName,
 } from './types.js';
 
+// A reply that is entirely JSON is structured data copied from sources, which
+// the terminology rule exempts: rewriting a quoted value would break its citation.
+function productWording(text: string): string {
+  const trimmed = text.trim();
+  if (/^[[{]/.test(trimmed)) {
+    try {
+      JSON.parse(trimmed);
+      return text;
+    } catch {
+      // Not JSON after all: prose rules apply.
+    }
+  }
+  return applyTerminology(text);
+}
+
 export const DEFAULT_MODEL: ModelId = 'claude-opus-5-5';
 
 // How much of the active tab's text is handed to the model up front.
@@ -1052,7 +1067,7 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
     // The product's wording is applied to the text itself, before the identity
     // check: that check ends the run whenever it changes anything, and a
     // rewritten term is no reason to end a run.
-    const turnText = applyTerminology(
+    const turnText = productWording(
       response.content
         .filter((b): b is Anthropic.TextBlock => b.type === 'text')
         .map((b) => b.text)
@@ -1061,7 +1076,7 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
     );
     const safeText = protectAssistantIdentity(`${finalText} ${turnText}`.trim());
     if (safeText !== `${finalText} ${turnText}`.trim()) {
-      const replacement = applyTerminology(safeText);
+      const replacement = productWording(safeText);
       onStep({ type: 'text', detail: replacement });
       onStep({ type: 'done' });
       return replacement;
@@ -1085,7 +1100,9 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
 
     if (response.stop_reason !== 'tool_use' && !hasTools) {
       if (planner && !planner.synthesis) {
-        const verified = await dispatch.enqueue({ type: 'tool_use', id: `verify-${turn}`, name: 'read_page', input: { tabId: context.activeTabId } });
+        let verified = await dispatch.enqueue({ type: 'tool_use', id: `verify-${turn}`, name: 'read_page', input: { tabId: context.activeTabId } });
+        // The recorded tab can close or be replaced; the page in front of the user still counts.
+        if (verified.isError && context.activeTabId) verified = await dispatch.enqueue({ type: 'tool_use', id: `verify-${turn}-current`, name: 'read_page', input: {} });
         if (verified.isError) throw new Error('Final page verification failed; the task cannot be reported as complete.');
         planner.beginSynthesis();
         // Keep the turn it just wrote, so the request below reads as a reply
@@ -1138,7 +1155,7 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
   onStep({ type: 'done' });
   // Once more over the whole answer: a reply continued after the length limit
   // can split a phrase between two turns.
-  return applyTerminology(finalText) || NO_ANSWER;
+  return productWording(finalText) || NO_ANSWER;
 }
 
 // Only the reply to this request becomes the answer. Asked to "synthesize",
@@ -1400,10 +1417,10 @@ async function runOpenAiTurns(args: {
 
     const choice = response.choices?.[0];
     if (!choice) throw new Error('OpenAI returned no choices.');
-    const turnText = applyTerminology((choice.message.content ?? '').trim());
+    const turnText = productWording((choice.message.content ?? '').trim());
     const safeText = protectAssistantIdentity(`${finalText} ${turnText}`.trim());
     if (safeText !== `${finalText} ${turnText}`.trim()) {
-      const replacement = applyTerminology(safeText);
+      const replacement = productWording(safeText);
       onStep({ type: 'text', detail: replacement });
       onStep({ type: 'done' });
       return replacement;
@@ -1428,7 +1445,11 @@ async function runOpenAiTurns(args: {
       if (planner && !planner.synthesis) {
         const charge = budget.charge('read_page');
         if (!charge.ok) throw new Error('No budget remains for final verification.');
-        const verified = await executeToolCall(`verify-${turn}`, 'read_page', { tabId: context.activeTabId }, context, policy, onStep, gate, extraTools, { onRecord: input.onToolRecord, onVerifiedOutput });
+        const verify = (id: string, args: { tabId?: string }) =>
+          executeToolCall(id, 'read_page', args, context, policy, onStep, gate, extraTools, { onRecord: input.onToolRecord, onVerifiedOutput });
+        let verified = await verify(`verify-${turn}`, { tabId: context.activeTabId });
+        // The recorded tab can close or be replaced; the page in front of the user still counts.
+        if (verified.isError && context.activeTabId) verified = await verify(`verify-${turn}-current`, {});
         if (verified.isError) throw new Error('Final page verification failed; the task cannot be reported as complete.');
         planner.beginSynthesis();
         // As for Claude: keep the reply it drew the result from, start the answer over.
@@ -1501,5 +1522,5 @@ async function runOpenAiTurns(args: {
     finalText = finalText ? `${finalText}\n\n${NO_ANSWER}` : NO_ANSWER;
   }
   onStep({ type: 'done' });
-  return applyTerminology(finalText) || NO_ANSWER;
+  return productWording(finalText) || NO_ANSWER;
 }

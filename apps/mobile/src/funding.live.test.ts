@@ -141,7 +141,9 @@ async function phone(origin: string) {
         body: input.body,
         redirect: 'error',
       });
-      return { status: response.status, body: await response.text(), headers: {} };
+      // Like the native bridge, keep the content type so a streamed reply is read as a stream.
+      const type = response.headers.get('content-type');
+      return { status: response.status, body: await response.text(), headers: type ? { 'content-type': type } : {} };
     },
     async cancelModel() {},
   } as unknown as NativeMobile;

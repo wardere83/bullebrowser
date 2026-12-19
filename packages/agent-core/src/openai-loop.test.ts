@@ -246,6 +246,30 @@ describe('runAgent with ChatGPT', () => {
     expect(retry.messages.some((m: { content?: string }) => m.content?.includes('"url":"https://a') && m.content.length < 60)).toBe(false);
   });
 
+  it('keeps a JSON answer verbatim so quoted source text still matches its citation', async () => {
+    const longForm = ['community', 'based organizations'].join('-');
+    const json = `{"facts":[{"key":"eligible","value":"Washington ${longForm}"}]}`;
+    fetchMock.mockResolvedValueOnce(reply(assistantText('["Read listing"]')))
+      .mockResolvedValueOnce(reply(assistantText('Listing read.')))
+      .mockResolvedValueOnce(reply(assistantText(json)));
+    const result = await runAgent({ planning: true, apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [],
+      userMessage: 'Return only a JSON object with facts.', context: makeContext(), onStep: () => {} });
+    expect(result).toBe(json);
+  });
+
+  it('verifies the current page when the recorded tab has closed', async () => {
+    const context = makeContext();
+    const readPage = context.runtime.readPage as ReturnType<typeof vi.fn>;
+    readPage.mockRejectedValueOnce(new Error('Tab not found: t1'));
+    fetchMock.mockResolvedValueOnce(reply(assistantText('["Read listing"]')))
+      .mockResolvedValueOnce(reply(assistantText('Listing read.')))
+      .mockResolvedValueOnce(reply(assistantText('Done.')));
+    const result = await runAgent({ planning: true, apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [],
+      userMessage: 'Read the listing.', context, onStep: () => {} });
+    expect(result).toBe('Done.');
+    expect(readPage).toHaveBeenCalledTimes(2);
+  });
+
   it('drives the browser tools and returns a grounded answer', async () => {
     fetchMock
       .mockResolvedValueOnce(reply(assistantToolCall('c1', 'navigate', { url: 'https://example.com' })))
