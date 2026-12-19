@@ -299,3 +299,21 @@ it('settles the second #162 review round', async () => {
   for (const qualification of ['No invitation required; missing required certification', 'No invitation received and transcripts not required'])
     expect((await checks({ qualification })).prerequisiteMissing, qualification).toBe(true);
 });
+
+it('settles the third #162 review round', async () => {
+  expect(fullyForgivable('Full loan forgiveness is available after inspection, but not guaranteed.')).toBe(false);
+  expect(fullyForgivable('Fully forgivable loan after inspection. Grants are not offered independently of the loan.')).toBe(false);
+  expect(fullyForgivable('Fully forgivable loan after inspection. It cannot be forgiven in full if inspection fails.')).toBe(true);
+  expect(fullyForgivable('Fully forgivable loan after inspection. If inspection fails, it cannot be forgiven.')).toBe(true);
+  expect(fullyForgivable('Fully forgivable loan after inspection. Principal must be repaid if residency, income, and employment requirements are not met.')).toBe(true);
+  expect(fullyForgivable('Fully forgivable loan after inspection. Principal must be repaid in monthly installments, and penalties apply if inspection fails.')).toBe(false);
+  expect(fullyForgivable('Fully forgivable loan after inspection. If inspection fails, penalties apply, and the principal must be repaid monthly.')).toBe(false);
+  for (const verb of ['a building permit', 'final approval', 'zoning approval', 'certification'])
+    expect(fullyForgivable(`Fully forgivable loan if the city grants ${verb}.`), verb).toBe(true);
+  expect(fullyForgivable('Fully forgivable loan after inspection. State grants are also available.')).toBe(false);
+  const tool = grantTools({save() {}}).find(t=>t.name==='review_funding_terms')!;
+  const checks = async (extra: Record<string, unknown>) => ((await tool.execute({sources:[{url:'https://example.org/notice',edition:'current',status:'open',...extra}]})) as {checks:Record<string,unknown>}).checks;
+  expect((await checks({ area: 'Applicants outside California but inside Nevada are eligible.' })).geographicExclusion).toBeUndefined();
+  expect((await checks({ area: 'Applicants outside California cannot apply, and California residents are eligible' })).geographicExclusion).toBe(true);
+  expect((await checks({ qualification: 'No invitation required, and applicant is missing required certification.' })).prerequisiteMissing).toBe(true);
+});

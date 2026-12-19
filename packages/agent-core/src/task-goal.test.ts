@@ -221,3 +221,17 @@ describe('keyless discovery selection', () => {
     expect(reply).not.toContain('Potential opportunities');
   });
 });
+
+it('reports evidence for a standalone fully forgivable loan', async () => {
+  let current = '';
+  const page = 'Fully forgivable loan if five jobs are retained. Eligible employers may apply by June 1, 2027.';
+  const call = async (name: string, args: Record<string, unknown>) => {
+    if (name === 'new_tab') current = String(args.url);
+    const data = name === 'web_search' ? { results: [{ url: 'https://city.example.gov/loan', title: 'Forgivable loan' }] }
+      : name === 'read_page' ? { url: current, title: 'Loan', text: page } : { id: current, url: current };
+    return { text: JSON.stringify(data), isError: false };
+  };
+  const reply = await runLocalAgent({ userMessage: 'Find 100% forgivable loans for employers', history: [], systemPrompt: '', apiKey: '', model: 'local', researchMode: true,
+    extraTools: [{ name: 'web_search' }], budget: 100, context: { activeTabId: 't1', signal: new AbortController().signal, runtime: {} as never }, onStep: () => {} } as never, call as never);
+  expect(reply).toContain('Eligible employers may apply by June 1, 2027.');
+});

@@ -417,7 +417,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
               .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
                 /\b(?:apply|application|deadline|eligible|eligibility|closes?|matching funds|award|submit by)\b/i.test(line) &&
                 !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) &&
-                !hasFinancing(line) && (!hasFinancing(content) || /\bgrants?\b/i.test(line))).slice(0, 3) : [];
+                !hasFinancing(line) && (!hasFinancing(content) || fullyForgivable(content) || /\bgrants?\b/i.test(line))).slice(0, 3) : [];
             options.push({ id: String(tab.id), url: sourceUrl, title: String(page.title ?? ''), text: String(page.text ?? ''), evidence });
           }
         } catch (error) {

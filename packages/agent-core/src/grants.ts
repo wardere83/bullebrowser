@@ -211,7 +211,8 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
     const excluded = /\boutside\b|\bineligible\b|\bexcluded\b|\bnot eligible\b|\bcannot apply\b/i;
     // Each clause on its own: one eligible group does not cancel another clause's exclusion.
     // Independent statements only: lists, parentheticals and abbreviations (U.S.) stay whole.
-    if (area.split(/;\s*|(?<=[a-z0-9)]{2}[.!?])\s+(?=[A-Z])|,?\s+but\s+/).some((clause) => excluded.test(clause) && !affirmative.test(clause)))
+    // "outside California but inside Nevada" and "inside and outside California" stay whole.
+    if (area.split(/;\s*|(?<=[a-z0-9)]{2}[.!?])\s+(?=[A-Z])|,\s+(?:and|but|while|whereas)\s+|\s+(?:while|whereas)\s+/i).some((clause) => excluded.test(clause) && !affirmative.test(clause)))
       checks.geographicExclusion = true;
   }
   // An unmet prerequisite, not a waived one: the waived prerequisite's own words

@@ -111,14 +111,14 @@ export function fullyForgivable(text: string): boolean {
   // Only a repayment clause that itself depends on the failed condition is set
   // aside: "…repaid in monthly installments, and penalties apply if inspection
   // fails" still owes the principal.
-  // A condition never crosses a sentence: each sentence is split only into
-  // independent clauses ("; ", ", and ", ", but "), so "if residency and
-  // employment requirements are not met" and "If inspection fails, the
-  // principal must be repaid" stay whole. Kept clauses are rejoined with
-  // punctuation so unrelated words never become adjacent.
-  const terms = value.split(/(?<=[.!?])\s+/).flatMap((sentence) => sentence.split(/;\s*|,\s*(?:and|but)\s+|\s+but\s+/i))
-    .filter((clause) => !(/\brepa(?:id|y\w*)\b/i.test(clause) && CONDITIONAL_REPAYMENT.test(clause)))
-    .join('; ');
+  // Repayment or a denial owed only when the forgiveness conditions fail
+  // ("must be repaid if inspection fails", "If inspection fails, it cannot be
+  // forgiven") is removed; everything else, punctuation included, stays as
+  // written, so "…available after inspection, but not guaranteed" and
+  // "…repaid in monthly installments, and penalties apply if…" still count.
+  const terms = value.split(/((?<=[.!?])\s+|;\s*)/)
+    .map((clause, index) => index % 2 ? clause : CONDITIONAL_OBLIGATIONS.reduce((rest, pattern) => rest.replace(pattern, ' '), clause))
+    .join('');
   if (NOT_FULL.some((pattern) => pattern.test(terms))) return false;
   // Full forgiveness must be confirmed in both directions: "Full loan forgiveness is not available".
   if (/\b(?:full|100 ?%) (?:loan )?forgiveness\b[^.;]{0,40}\b(?:not|no longer|never)\b/i.test(terms)) return false;
@@ -134,14 +134,22 @@ function grantOffered(text: string): boolean {
   const rest = text
     .replace(/\bconverts? (?:in)?to a grant\b|\b(?:is|are) not a grant\b|\bnot a grant\b/gi, ' ')
     // None offered at all; "No grants are offered without a matching loan" still offers one in a package.
-    .replace(/\b(?:no grants? (?:is |are )?(?:offered|available|provided|included|awarded)|grants? (?:is |are )?not (?:offered|available|provided|included))\b(?!\s+(?:without|unless|except|other than|apart from|separately|on (?:its|their) own))/gi, ' ')
+    .replace(/\b(?:no grants? (?:is |are )?(?:offered|available|provided|included|awarded)|grants? (?:is |are )?not (?:offered|available|provided|included))\b(?!\s+(?:without|unless|except|other than|apart from|separately|independently|alone|by (?:itself|themselves)|on (?:its|their) own))/gi, ' ')
     // The verb: a subject, "grants", then its object ("the city grants occupancy
     // approval"). "State grants" and "Grant approval letters" stay grants.
-    .replace(/\b(?:the\s+\w+|it|which|that|who)\s+grants\s+(?:(?:an?|the|its|their)\s+)?(?:approval|occupancy|permission|access|waivers?|extensions?|exemptions?|rights?|consent|variances?)\b/gi, ' ');
+    .replace(/\b(?:the\s+\w+|it|which|that|who)\s+grants\s+(?:(?:an?|the|its|their)\s+)?(?:\w+\s+){0,2}?(?:approval|occupancy|permission|access|waivers?|extensions?|exemptions?|rights?|consent|variances?|permits?|certification|certificates?|licen[cs]es?|clearance|authori[sz]ation)\b/gi, ' ');
   return /\bgrants?\b/i.test(rest);
 }
 
-const CONDITIONAL_REPAYMENT = /\b(?:if|unless|in the event (?:of|that)|should)\b[^.;]*\b(?:fail\w*|not (?:met|satisfied|completed|maintained|retained)|default\w*|breach\w*|terminat\w*|sell\w*|sold|leave\w*|move\w*|ceases?|withdraw\w*|violat\w*)\b|\b(?:upon|on) (?:default|failure|breach|sale|termination)\b/i;
+const FAILED = String.raw`(?:fail\w*|not (?:met|satisfied|completed|maintained|retained|fulfilled)|default\w*|breach\w*|terminat\w*|sell\w*|sold|leave\w*|moves?|moved|ceases?|withdraw\w*|violat\w*)`;
+const WHEN = String.raw`(?:if|unless|should|in the event (?:of|that)|upon|when)`;
+const OBLIGATION = String.raw`(?:(?:must|will|shall|is to|has to)\s+(?:also\s+)?be\s+repaid|(?:cannot|can't|will not|won't|is not|isn't|may not)\s+be\s+(?:\w+\s+)?forgiven(?:\s+in full)?)`;
+const CONDITIONAL_OBLIGATIONS = [
+  // "…must be repaid if residency, income, and employment requirements are not met"
+  new RegExp(String.raw`(?:\b(?:the\s+)?(?:principal|loan|balance|funds?|amount|it|this|award)\b[^.;,]{0,30}?)?\b${OBLIGATION}(?:\s+\w+){0,3}?\s+${WHEN}\b[^.;]*?\b${FAILED}\b[^.;,]*`, 'gi'),
+  // "If inspection fails, the principal and interest must be repaid"; "Upon default, …"
+  new RegExp(String.raw`^\s*(?:(?:if|unless|should|in the event(?: of| that)?)\b[^,.;]*\b${FAILED}\b|(?:upon|on)\s+(?:default|failure|breach|sale|termination)\b)[^,.;]*,\s*[^,.;]{0,40}?\b${OBLIGATION}\b[^,.;]*`, 'gi'),
+];
 
 /** The condition attached to the forgiveness statement itself, or nothing when the statement gives none. */
 export function forgivenessCondition(text: string): string | undefined {
