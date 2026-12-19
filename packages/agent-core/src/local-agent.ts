@@ -8,7 +8,7 @@ import { isBlockedDestination } from './destinations.js';
 import { isFundingDiscoveryRequest, isGrantSearchService } from './funding-sources.js';
 import { requestIntent } from './intent.js';
 import { focusedSearchQuery, taskGoal } from './task-goal.js';
-import { assessDeadline, assessMatch, preparationChecklist, trustedEvidence } from './funding-verify.js';
+import { assessDeadline, assessMatch, dateValues, preparationChecklist, trustedEvidence } from './funding-verify.js';
 
 type Call = (name: string, input: Record<string, unknown>) => Promise<ToolCallOutcome>;
 
@@ -237,7 +237,9 @@ export function explainFundingPage(page: { title?: string; url?: string; text: s
   const facts: Array<[string, string | undefined]> = [
     ['What it funds', first(/\b(?:supports?|funds|purpose|designed to|to help|invests? in|scope of work|seeks?)\b/i)],
     ['Amount', first(/[$€£]\s?\d|\b\d[\d,.]*\s?(?:million|thousand)\b|\b(?:award|grant|contract) (?:amount|value|ceiling)\b/i)],
-    ['Deadline', first(/\b(?:deadline|due|closes?|closing|rolling|accepted (?:until|through))\b/i)],
+    // The statement of the governing date: an extension or amendment, not the original.
+    ['Deadline', (deadline.date ? lines.find((line) => dateValues(line).includes(deadline.date!) && /\b(?:deadline|due|closes?|closing|extended|amend\w*|until|through)\b/i.test(line)) : undefined)
+      ?? first(/\b(?:deadline|due|closes?|closing|rolling|accepted (?:until|through))\b/i)],
     ['Who can apply', first(/\beligib\w*|\bmay apply\b|\bopen to\b|\bapplicants? must\b|\blimited to\b/i)],
     ['Match', first(/\b(?:match\w*|cost[- ]shar\w*)\b/i)],
     ['How to apply', first(/\b(?:apply|submit\w*|application portal|submission)\b/i)],
@@ -321,10 +323,13 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
   } else if (type) {
     await run('type', { target: type[2], text: type[1] });
     report = `Entered text into "${type[2]}".`;
-  } else if (!summaryRequested && ['understand', 'prepare'].includes(taskGoal(message)) && CURRENT_PAGE.test(message)) {
+  } else if (!summaryRequested && ['understand', 'prepare'].includes(taskGoal(message)) && (CURRENT_PAGE.test(message) || /https?:\/\//.test(message))) {
     // Explain the opportunity on screen instead of searching for the user's sentence.
     // Only when the user plainly means the page: "this RFP" may be a document
     // they have not opened, and an answer about the wrong page looks right.
+    // A link the user gave names the page; the active tab may be another grant.
+    const link = message.match(/https?:\/\/[^\s<>]+/)?.[0]?.replace(/[),.;!?]+$/, '');
+    if (link) await run('navigate', { url: link });
     const page = await run('read_page');
     const explained = String(page.text ?? '').trim() ? explainFundingPage({ title: String(page.title ?? ''), url: String(page.url ?? ''), text: String(page.text) }) : null;
     report = explained ?? (String(page.text ?? '').trim()
@@ -385,7 +390,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
       }
       if (options[0]) await run('switch_tab', { tabId: options[0].id });
       // Asked to explain one grant: explain the best page, not just list the tabs.
-      const explained = options[0] && ['understand', 'prepare'].includes(taskGoal(message)) ? explainFundingPage(options[0]) : null;
+      const explained = options[0] && !input.browserTask && ['understand', 'prepare'].includes(taskGoal(message)) ? explainFundingPage(options[0]) : null;
       report = explained ? `${explained}${options.length > 1 ? `\n\nI also opened ${options.length - 1} related ${options.length === 2 ? 'page' : 'pages'} in tabs on the left.` : ''}` : options.length
         ? `I opened and read ${options.length} source pages in browser tabs. The top result is selected on the left. Review those options there; eligibility and deadlines still need verification.`
         : exploring ? 'I checked this page but found no readable linked options. The page remains open on the left.'

@@ -1,6 +1,6 @@
 import { TaskControl, type TaskCommand } from './task-control.js';
 import { desktopGrantTools } from './grant-saver.js';
-import { type StrategyPlaybook, calculatorTool, notesTools, browserSearch, normalizeModelId, connectorTools, webSearchTool, isFundingDiscoveryRequest, isGrantSearchService, ToolError, SourceLedger, type ApiTool } from '@bullebrowser/agent-core';
+import { type StrategyPlaybook, calculatorTool, notesTools, browserSearch, normalizeModelId, connectorTools, webSearchTool, isFundingDiscoveryRequest, isFundingDiscoveryTask, isGrantSearchService, ToolError, SourceLedger, type ApiTool } from '@bullebrowser/agent-core';
 import { connectorCatalog, enabledConnectors } from '../connectors/service.js';
 // Coordinates one user-initiated agent task: builds the system prompt
 // (skill-aware), wires the ToolContext to the active tab, runs the loop,
@@ -11,6 +11,7 @@ import { type BrowserWindow } from 'electron';
 import {
   DEFAULT_MODEL,
   GRANT_RESULTS_INSTRUCTION,
+  GRANT_SAVE_ONE_INSTRUCTION,
   BROWSER_SYSTEM as BASE_SYSTEM,
   FUNDING_GENERAL,
   FUNDING_WORKFLOW_IDS,
@@ -302,7 +303,9 @@ export async function startAgentRun(
       send(IPC.GRANTS_CHANGED, null);
     },
   }) : [];
-  const systemPrompt = [...systemInstructions, discoveryTools.length ? GRANT_RESULTS_INSTRUCTION : '']
+  // Explaining or preparing one grant saves that one; only discovery asks for three to five.
+  const systemPrompt = [...systemInstructions, discoveryTools.length
+    ? (req.browserTask || isFundingDiscoveryTask(discoveryRequest) ? GRANT_RESULTS_INSTRUCTION : GRANT_SAVE_ONE_INSTRUCTION) : '']
     .filter(Boolean).join('\n\n');
   const ctx: ToolContext = {
     beforeTool: () => control.beforeTool(controller.signal),
