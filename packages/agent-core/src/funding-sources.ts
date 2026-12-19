@@ -1,3 +1,4 @@
+import { focusedSearchQuery, taskGoal } from './task-goal.js';
 /** Discovery exclusions, not a global browser/network block list. */
 export const GRANT_SEARCH_SERVICES = [
   'instrumentl.com', 'grantable.co', 'grantwatch.com', 'grantstation.com',
@@ -9,6 +10,15 @@ export function isGrantSearchService(value: string | URL): boolean {
     const host = (value instanceof URL ? value : new URL(value)).hostname.toLowerCase().replace(/\.+$/, '');
     return GRANT_SEARCH_SERVICES.some((domain) => host === domain || host.endsWith(`.${domain}`));
   } catch { return false; }
+}
+
+/**
+ * A request to find funding the user does not have yet. "Help me understand
+ * this grant" is about funding but asks to explain one opportunity, so it is
+ * not a discovery task: no three-source minimum, no reminders to list more.
+ */
+export function isFundingDiscoveryTask(request: string): boolean {
+  return isFundingDiscoveryRequest(request) && taskGoal(request) === 'discover';
 }
 
 export function isFundingDiscoveryRequest(request: string): boolean {
@@ -62,6 +72,7 @@ export function rankFundingResults<T extends { url: string; title?: string }>(re
 export function fundingSearchQuery(query: string, fundingOnly: boolean, { siteExclusions = true } = {}): string {
   // Search engines need topic words, not the assistant's command prefix.
   // Keep ordinary product/title searches untouched (for example Find My).
+  query = focusedSearchQuery(query);
   const topic = fundingOnly ? query.trim().replace(/^(?:(?:please|can you|could you)\s+)*(?:find|search(?: the web)?(?: for)?|look for)\s+/i, '') : query;
   if (!fundingOnly) return query;
   const kind = fundingQueryKind(topic);

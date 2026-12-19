@@ -533,7 +533,7 @@ export function App() {
         // Grant research reads several funder pages per opportunity; 40 steps ended tasks
         // before anything was saved.
         budget: 60,
-        systemPrompt: mobileSystemPrompt(),
+        systemPrompt: mobileSystemPrompt(new Date(), selected ? undefined : text),
         userMessage: selected ? `${selected.label}: ${text}` : text,
         userRequest: text,
         history: messages,

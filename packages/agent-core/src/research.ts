@@ -1,4 +1,5 @@
 import type { BrowserTaskId } from './browser-tasks.js';
+import { taskGoal } from './task-goal.js';
 import type { AgentStep } from './types.js';
 import type { StepBudget } from './budget.js';
 import { isBlockedDestination } from './destinations.js';
@@ -60,6 +61,9 @@ function asksToCompare(request: string): boolean {
 
 export function researchSourceMinimum(task: BrowserTaskId | undefined, request: string): number {
   if (task === 'explore_page') return 1;
+  // Explaining one grant or finishing one application needs that item's own
+  // sources, not three unrelated pages.
+  if (!task && !asksToCompare(request) && ['understand', 'prepare'].includes(taskGoal(request))) return 1;
   const comparing = task === 'compare_grants' || asksToCompare(request);
   if (comparing) {
     // The same page written twice ("…/x, and …/x.") is one source to read.
