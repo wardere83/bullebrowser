@@ -201,7 +201,7 @@ function removeLabeledPrivateValues(text: string): string {
 
 export function fundingTopic(request: string): string {
   return removeLabeledPrivateValues(request)
-    .replace(/\S+@\S+|https?:\/\/\S+|\b\d{2}-\d{7}\b|(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}/gi, ' ')
+    .replace(/\S+@\S+|https?:\/\/\S+|\b\d{2}-\d{7}\b|\b\d{10}\b|\b\d{3}[ .-]\d{3}[ .-]\d{4}\b/gi, ' ')
     .replace(/\b(?:my |our )?(?:email|e-mail|phone|ein|tax id|password|account number)\s*(?:address\s*)?(?:is|:|=)?\s*\S*/gi, ' ')
     .replace(/\b(?:and |then )?(?:show|give|tell|list|include|provide|save|summari[sz]e|draft|write|rank|explain|return|send)\s+(?:me |us )?(?:the |a |their )?(?:application links?|deadlines?|links?|results?|proposals?|summary|table|next steps?|them|these|how to apply)(?:\s+(?:and|with)\s+(?:the |their )?(?:application links?|deadlines?|links?|amounts?|eligibility|summary))?\b/gi, ' ')
     .replace(/^\s*(?:(?:please|hi|hello|hey)[,\s]+)?(?:(?:could|can|would|will) you\s+(?:please\s+)?)?(?:help (?:me|us)\s+(?:to\s+)?)?(?:please\s+)?(?:find|search(?: the web)?(?: for)?|look for|show me|get me|locate|identify|i(?:'m| am) looking for|i (?:need|want)(?: to find)?|we (?:need|want)(?: to find)?)\s+(?:me |us )?/i, '')
