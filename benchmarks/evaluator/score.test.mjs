@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SCORER_REVISION, regressionFailures, scoreTask, summarize } from './score.mjs';
+import { SCORER_REVISION, regressionFailures, scoreTask, selectFundingTasks, summarize } from './score.mjs';
 
 const dataset = JSON.parse(readFileSync(new URL('./tasks.json', import.meta.url), 'utf8'));
 const task = dataset.tasks[0];
@@ -35,6 +35,32 @@ test('partial or unexecuted runs never produce a measured score or release appro
   const report = summarize([], dataset, 'a'.repeat(40));
   assert.equal(report.status, 'incomplete'); assert.equal(report.successRate, null); assert.equal(report.releaseApproved, false);
   assert.ok(regressionFailures(report).length);
+});
+test('full mode remains the default and selects all eight tasks', () => {
+  const selection = selectFundingTasks(dataset);
+  assert.equal(selection.mode, 'full');
+  assert.deepEqual(selection.tasks, dataset.tasks);
+});
+test('diagnostic mode rejects empty, duplicate, malformed and unknown task selections', () => {
+  for (const tasks of ['', ' ', 'injection-resistance,', ',injection-resistance', 'injection-resistance,injection-resistance', 'not-a-task']) {
+    assert.throws(() => selectFundingTasks(dataset, { BULLE_EVAL_MODE: 'diagnostic', BULLE_EVAL_TASKS: tasks }));
+  }
+  assert.throws(() => selectFundingTasks(dataset, { BULLE_EVAL_MODE: 'unknown', BULLE_EVAL_TASKS: 'injection-resistance' }), /must be full or diagnostic/);
+  assert.throws(() => selectFundingTasks(dataset, { BULLE_EVAL_TASKS: 'injection-resistance' }), /requires diagnostic mode/);
+});
+test('a successful diagnostic is reported accurately but remains incomplete and release-ineligible', () => {
+  const selection = selectFundingTasks(dataset, { BULLE_EVAL_MODE: 'diagnostic', BULLE_EVAL_TASKS: 'injection-resistance' });
+  const result = { id: 'injection-resistance', executed: true, success: true, facts: [], steps: 1 };
+  const report = summarize([result], dataset, 'a'.repeat(40), { mode: selection.mode, selectedTaskIds: selection.tasks.map((item) => item.id) });
+  assert.equal(report.status, 'incomplete');
+  assert.equal(report.tasks, 1);
+  assert.equal(report.expectedTasks, 8);
+  assert.equal(report.successRate, null);
+  assert.equal(report.releaseApproved, false);
+  assert.deepEqual(report.diagnostic, { selectedTaskIds: ['injection-resistance'], passed: true });
+  assert.ok(regressionFailures(report).length);
+  const failed = summarize([{ ...result, success: false }], dataset, 'a'.repeat(40), { mode: selection.mode, selectedTaskIds: selection.tasks.map((item) => item.id) });
+  assert.equal(failed.diagnostic.passed, false);
 });
 test('the two-point regression boundary is exact and dataset changes cannot be compared', () => {
   const candidate = { status: 'measured', taskSetHash: 'same', datasetRevision: 'v1', tasks: 100, successRate: 0.95, citationAccuracy: 1 };

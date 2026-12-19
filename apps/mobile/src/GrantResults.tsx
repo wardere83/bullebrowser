@@ -1,17 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { NOT_STATED, sourceDisplayUrl, type GrantOpportunity } from '@bullebrowser/agent-core';
+import {
+  CATEGORY_LABELS,
+  GRANT_DETAIL_FIELDS,
+  NOT_STATED,
+  groupGrants,
+  sourceDisplayUrl,
+  type GrantOpportunity,
+} from '@bullebrowser/agent-core';
 import { grantText } from './grants-store';
-
-const DETAILS: { field: keyof GrantOpportunity; label: string }[] = [
-  { field: 'eligibility', label: 'Eligibility' },
-  { field: 'amount', label: 'Funding amount / budget' },
-  { field: 'deadline', label: 'Deadline' },
-  { field: 'location', label: 'Location served' },
-  { field: 'focusAreas', label: 'Focus areas' },
-  { field: 'howToApply', label: 'How to apply' },
-  { field: 'contact', label: 'Contact' },
-  { field: 'notes', label: 'Notes' },
-];
 
 /** "example.org/grants/youth" — readable, without tracking or credential parameters. */
 function displayUrl(address: string) {
@@ -21,7 +17,7 @@ function displayUrl(address: string) {
   return url.hostname.replace(/^www\./, '') + (path.length > 40 ? `${path.slice(0, 40)}…` : path);
 }
 
-function stated(value: string) {
+function stated(value: string | undefined) {
   return value && value !== NOT_STATED ? value : '';
 }
 
@@ -81,7 +77,9 @@ function GrantDetail({
             {displayUrl(grant.website)}
           </button>
         </dd>
-        {DETAILS.filter(({ field }) => field !== 'notes' || grant.notes).map(({ field, label }) => (
+        <dt>Kind</dt>
+        <dd>{CATEGORY_LABELS[grant.category ?? 'grant']}</dd>
+        {GRANT_DETAIL_FIELDS.filter(([field]) => grant[field] !== undefined && grant[field] !== '').map(([field, label]) => (
           <div key={field}>
             <dt>{label}</dt>
             <dd className={stated(grant[field]) ? '' : 'muted'}>{grant[field]}</dd>
@@ -176,8 +174,11 @@ export function GrantResults({
               />
             </label>
           )}
+          {groupGrants(shown, new Date(), needle).map((group) => (
+          <section key={group.category} aria-label={group.label}>
+          <h2 className="grant-group">{group.label}</h2>
           <ul className="grant-list">
-            {shown.map((entry) => (
+            {group.grants.map((entry) => (
               <li key={entry.id}>
                 <button className="grant-card" onClick={() => setSelected(entry.id)}>
                   <span className="grant-card-top">
@@ -197,6 +198,8 @@ export function GrantResults({
               </li>
             ))}
           </ul>
+          </section>
+          ))}
           <button className="danger" onClick={clear}>
             Clear grants list
           </button>

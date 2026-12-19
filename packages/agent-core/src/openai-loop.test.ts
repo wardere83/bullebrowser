@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { parseToolArguments, toOpenAiTools } from './openai-loop.js';
 import type { AgentStep, ToolContext } from './types.js';
+import { grantTools, SAVE_GRANT_TOOL } from './grants.js';
 import { runAgent } from './agent-loop.js';
 
 function makeContext(): ToolContext {
@@ -130,6 +131,17 @@ describe('runAgent with ChatGPT', () => {
     expect(request!.content).toMatch(/final answer in full[\s\S]*do not refer to earlier messages/);
   });
 
+  it('preserves an explicitly requested object array in the final response only', async () => {
+    fetchMock.mockResolvedValueOnce(reply(assistantText('["Check source"]')))
+      .mockResolvedValueOnce(reply(assistantText('Source checked.')))
+      .mockResolvedValueOnce(reply(assistantText('{"items":[]}')));
+    await runAgent({ planning: true, apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [],
+      userMessage: 'Return only a JSON object with items [{name, url}].', context: makeContext(), onStep: () => {} });
+    const requests = fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body as string));
+    expect(requests.map(r => r.response_format)).toEqual([undefined, undefined, { type: 'json_object' }]);
+    expect(requests[2].messages.at(-1).content).toContain('{"items":[{"name":null,"url":null}]}');
+  });
+
   it('protects unexpected self-identification before emitting the provider reply', async () => {
     fetchMock.mockResolvedValueOnce(reply(assistantText('I am ChatGPT, built by OpenAI.')));
     const steps: AgentStep[] = [];
@@ -153,6 +165,119 @@ describe('runAgent with ChatGPT', () => {
     const result = await runAgent({ apiKey: 'test-key', model: 'gpt-4o', researchMode: true, systemPrompt: '', history: [], userMessage: 'Research grants for California schools', context, onStep: () => {} });
     expect(result).toBe('Verified findings.');
     expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it('reviews the first grant source once without adding a turn or forcing a save', async () => {
+    const save = vi.fn();
+    const context = makeContext();
+    let index = 0;
+    context.runtime.readPage = vi.fn(async () => ({ title: 'Source', url: `https://agency.gov/grant-${index++}`, text: 'No eligible program.' }));
+    for (let i = 0; i < 4; i++) fetchMock.mockResolvedValueOnce(reply(assistantToolCall('r' + i, 'read_page', {})));
+    fetchMock.mockResolvedValueOnce(reply(assistantText('No eligible program.')));
+    await runAgent({ apiKey: 'test', model: 'gpt-4o-mini', browserTask: 'find_grants', systemPrompt: '', history: [],
+      userMessage: 'Find education grants', context, onStep: () => {}, extraTools: grantTools({ save }) });
+    const counts = fetchMock.mock.calls.map(([, init]) => {
+      const messages = JSON.parse(init.body as string).messages as Array<{ role: string; content: string }>;
+      return messages.filter(m => m.role === 'system' && m.content.includes(SAVE_GRANT_TOOL)).length;
+    });
+    expect(counts).toEqual([0, 1, 1, 1, 1]);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('offers only inspected click refs and drops stale ones after navigation', async () => {
+    const context = makeContext();
+    context.runtime.findElements = vi.fn(async () => ({ elements: ['@3 link Details', '@4.2 button Next'] }));
+    fetchMock.mockResolvedValueOnce(reply(assistantToolCall('inspect', 'find_elements', {})))
+      .mockResolvedValueOnce(reply(assistantToolCall('nav', 'navigate', { url: 'https://example.com/next' })))
+      .mockResolvedValueOnce(reply(assistantToolCall('stale', 'click', { target: '@3' })))
+      .mockResolvedValueOnce(reply(assistantText('No click performed.')));
+    await runAgent({ apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [],
+      userMessage: 'Examine the links', context, onStep: () => {} });
+    const clicks = fetchMock.mock.calls.map(([, init]) => {
+      const body = JSON.parse(init.body as string);
+      return body.tools.find((t: { function: { name: string } }) => t.function.name === 'click')
+        ?.function.parameters.properties.target.enum;
+    });
+    expect(clicks).toEqual([undefined, ['@3', '@4.2'], undefined, undefined]);
+    expect(context.runtime.click).not.toHaveBeenCalled();
+  });
+
+  it('refuses a ref from another tab, charges the attempt and reports it', async () => {
+    const context = makeContext();
+    context.runtime.findElements = vi.fn(async () => ({ elements: ['@3 link Details'] }));
+    fetchMock.mockResolvedValueOnce(reply(assistantToolCall('inspect', 'find_elements', {})))
+      .mockResolvedValueOnce(reply(assistantToolCall('other-tab', 'click', { target: '@3', tabId: 't2' })))
+      .mockResolvedValueOnce(reply(assistantText('Stopped.')));
+    const steps: AgentStep[] = [];
+    const records: unknown[] = [];
+    await runAgent({ apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [], budget: 10,
+      userMessage: 'Examine the links', context, onStep: (step) => steps.push(step), onToolRecord: (record) => records.push(record) });
+    expect(context.runtime.click).not.toHaveBeenCalled();
+    expect(context.runtime.switchTab).not.toHaveBeenCalled();
+    const rejected = steps.find((step) => step.type === 'error' && step.toolName === 'click');
+    expect(rejected).toMatchObject({ data: { code: 'VALIDATION_ERROR' }, detail: expect.stringContaining('another tab') });
+    const toolReply = JSON.parse(fetchMock.mock.calls[2]![1].body).messages.find((m: { tool_call_id?: string }) => m.tool_call_id === 'other-tab');
+    expect(toolReply.content).toContain('No click performed');
+  });
+
+  it('stops repeated invalid clicks through the step budget', async () => {
+    const context = makeContext();
+    context.runtime.findElements = vi.fn(async () => ({ elements: ['@3 link Details'] }));
+    for (let i = 0; i < 12; i++) fetchMock.mockResolvedValueOnce(reply(assistantToolCall(`bad-${i}`, 'click', { target: '@99' })));
+    fetchMock.mockResolvedValue(reply(assistantText('Done.')));
+    const steps: AgentStep[] = [];
+    await runAgent({ apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [], budget: 4,
+      userMessage: 'Examine the links', context, onStep: (step) => steps.push(step) });
+    expect(steps.some((step) => step.type === 'budget' && (step.data as { exhausted?: boolean } | undefined)?.exhausted)).toBe(true);
+    expect(context.runtime.click).not.toHaveBeenCalled();
+  });
+
+  it('discards a cut-off JSON answer and asks for the whole object again', async () => {
+    fetchMock.mockResolvedValueOnce(reply(assistantText('["Check source"]')))
+      .mockResolvedValueOnce(reply(assistantText('Source checked.')))
+      .mockResolvedValueOnce(reply({ choices: [{ finish_reason: 'length', message: { content: '{"items":[{"name":"A","url":"https://a' } }] }))
+      .mockResolvedValueOnce(reply(assistantText('{"items":[{"name":"A","url":"https://a.example.org"}]}')));
+    const result = await runAgent({ planning: true, apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [],
+      userMessage: 'Return only a JSON object with items [{name, url}].', context: makeContext(), onStep: () => {} });
+    expect(result).toBe('{"items":[{"name":"A","url":"https://a.example.org"}]}');
+    const retry = JSON.parse(fetchMock.mock.calls[3]![1].body);
+    expect(retry.response_format).toEqual({ type: 'json_object' });
+    expect(retry.messages.at(-1).content).toMatch(/cut off and has been discarded/);
+    expect(retry.messages.some((m: { content?: string }) => m.content?.includes('"url":"https://a') && m.content.length < 60)).toBe(false);
+  });
+
+  it('keeps a JSON answer verbatim so quoted source text still matches its citation', async () => {
+    const longForm = ['community', 'based organizations'].join('-');
+    const json = `{"facts":[{"key":"eligible","value":"Washington ${longForm}"}]}`;
+    fetchMock.mockResolvedValueOnce(reply(assistantText('["Read listing"]')))
+      .mockResolvedValueOnce(reply(assistantText('Listing read.')))
+      .mockResolvedValueOnce(reply(assistantText(json)));
+    const result = await runAgent({ planning: true, apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [],
+      userMessage: 'Return only a JSON object with facts.', context: makeContext(), onStep: () => {} });
+    expect(result).toBe(json);
+  });
+
+  it('verifies the current page when the recorded tab has closed', async () => {
+    const context = makeContext();
+    const readPage = context.runtime.readPage as ReturnType<typeof vi.fn>;
+    readPage.mockRejectedValueOnce(new Error('Tab not found: t1'));
+    fetchMock.mockResolvedValueOnce(reply(assistantText('["Read listing"]')))
+      .mockResolvedValueOnce(reply(assistantText('Listing read.')))
+      .mockResolvedValueOnce(reply(assistantText('Done.')));
+    const result = await runAgent({ planning: true, apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [],
+      userMessage: 'Read the listing.', context, onStep: () => {} });
+    expect(result).toBe('Done.');
+    expect(readPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads the current tab when the model invents a tab ID for a read-only tool', async () => {
+    const context = makeContext();
+    fetchMock.mockResolvedValueOnce(reply(assistantToolCall('c1', 'read_page', { tabId: '1' })))
+      .mockResolvedValueOnce(reply(assistantText('Read it.')));
+    await runAgent({ apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [], userMessage: 'What does this page say?', context, onStep: () => {} });
+    const calls = (context.runtime.readPage as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    expect(calls.every((call) => call[0] === 't1')).toBe(true);
   });
 
   it('drives the browser tools and returns a grounded answer', async () => {
@@ -181,6 +306,10 @@ describe('runAgent with ChatGPT', () => {
     const lastBody = JSON.parse(fetchMock.mock.calls.at(-1)?.[1].body as string) as {
       messages: Array<{ role: string; tool_call_id?: string }>;
     };
+    expect(lastBody).toMatchObject({ parallel_tool_calls: false, tools: expect.arrayContaining([
+      expect.objectContaining({ function: expect.objectContaining({ name: 'navigate', description: expect.stringContaining('including its query string') }) }),
+      expect.objectContaining({ function: expect.objectContaining({ name: 'click', description: expect.stringContaining('use listLinks') }) }),
+    ]) });
     const toolReplies = lastBody.messages.filter((m) => m.role === 'tool');
     expect(toolReplies.map((m) => m.tool_call_id)).toEqual(['c1', 'c2']);
   });
