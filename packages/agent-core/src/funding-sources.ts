@@ -85,7 +85,7 @@ const FORGIVENESS_STATEMENT = /\b(?:fully|100 ?%|one hundred percent|completely|
 // standalone loan. Only words about the forgiveness itself count; a deadline
 // in May or an award cap "up to $50,000" is not an uncertainty qualifier.
 const NOT_FULL = [
-  /\b(?:not|never|no)\s+(?:be\s+)?(?:\w+\s+){0,2}forgiv/i,
+  /\b(?:not|never|no|cannot|can't)\s+(?:be\s+)?(?:\w+\s+){0,2}forgiv/i,
   /\bforgiv\w*\b[^.;]{0,40}\b(?:is|are|was|were)\s+(?:not|no longer)\s+(?:available|offered|provided|possible|guaranteed)\b|\bforgiv\w*\b[^.;]{0,40}\b(?:unavailable|discontinued)\b/i,
   /\bnon ?forgivable\b|\bno (?:loan )?forgiveness\b/i,
   /\b(?:may|might|could|possibly|potentially|eligible to|subject to)\s+(?:be\s+)?(?:\w+\s+){0,2}forgiv/i,
@@ -108,9 +108,17 @@ export function fullyForgivable(text: string): boolean {
   if (!FORGIVENESS_STATEMENT.test(value)) return false;
   // Repayment owed only when the forgiveness conditions are not met ("must be
   // repaid if inspection fails") leaves the forgiveness full.
-  const terms = value.split(/(?<=[.!?;])\s+/)
-    .filter((sentence) => !(/\brepa(?:id|y\w*)\b/i.test(sentence) && CONDITIONAL_REPAYMENT.test(sentence)))
-    .join(' ');
+  // Only a repayment clause that itself depends on the failed condition is set
+  // aside: "…repaid in monthly installments, and penalties apply if inspection
+  // fails" still owes the principal.
+  const clauses = value.split(/(?<=[.!?;])\s+|,\s*|\s+(?:and|but)\s+/);
+  const terms = clauses.filter((clause, index) => {
+    const repays = /\brepa(?:id|y\w*)\b/i;
+    if (repays.test(clause) && CONDITIONAL_REPAYMENT.test(clause)) return false;
+    // "If inspection fails, the principal must be repaid."
+    const previous = clauses[index - 1] ?? '';
+    return !(repays.test(clause) && /^(?:if|unless|should|in the event)\b/i.test(previous) && CONDITIONAL_REPAYMENT.test(previous));
+  }).join(' ');
   if (NOT_FULL.some((pattern) => pattern.test(terms))) return false;
   // Full forgiveness must be confirmed in both directions: "Full loan forgiveness is not available".
   if (/\b(?:full|100 ?%) (?:loan )?forgiveness\b[^.;]{0,40}\b(?:not|no longer|never)\b/i.test(terms)) return false;
@@ -210,7 +218,7 @@ export function rankFundingResults<T extends { url: string; title?: string }>(re
  * out; the goal's own words stay in order so the engine sees the real topic.
  */
 function removeLabeledPrivateValues(text: string): string {
-  const label = /\b(?:my |our )?(?:phone(?: number)?|telephone(?: number)?|mobile(?: number)?|account(?: number)?|credit card(?: number)?|social security(?: number)?|tax id|ein)\b/gi;
+  const label = /\b(?:my |our )?(?:phone(?: number)?|telephone(?: number)?|mobile(?: number)?|account(?: number)?|credit card(?: number)?|social security(?: number)?|ssn|tax id|ein)\b/gi;
   let value = text;
   let match: RegExpExecArray | null;
   while ((match = label.exec(value))) {
@@ -233,7 +241,7 @@ function removeLabeledPrivateValues(text: string): string {
 export function fundingTopic(request: string): string {
   return removeLabeledPrivateValues(request)
     .replace(/\b(?:(?:my|our)\s+(?:email|e-mail|phone|ein|tax id|password|account number)(?:\s+address)?(?:\s+is\b|\s*[:=])?|(?:email|e-mail|phone|ein|tax id|password|account number)(?:\s+address)?(?:\s+is\b|\s*[:=]))(?:\s*\S+)?/gi, ' ')
-    .replace(/\S+@\S+|https?:\/\/\S+|\b\d{2}-\d{7}\b|\b\d{10}\b|\b\d{3}[ .-]\d{3}[ .-]\d{4}\b/gi, ' ')
+    .replace(/\S+@\S+|https?:\/\/\S+|\b\d{2}-\d{7}\b|\b\d{3}-\d{2}-\d{4}\b|\b\d{10}\b|\b\d{3}[ .-]\d{3}[ .-]\d{4}\b/gi, ' ')
     .replace(/\b(?:and |then )?(?:show|give|tell|list|include|provide|save|summari[sz]e|draft|write|rank|explain|return|send)\s+(?:me |us )?(?:the |a |their )?(?:application links?|deadlines?|links?|results?|proposals?|summary|table|next steps?|them|these|how to apply)(?:\s+(?:and|with)\s+(?:the |their )?(?:application links?|deadlines?|links?|amounts?|eligibility|summary))?\b/gi, ' ')
     .replace(/^\s*(?:(?:please|hi|hello|hey)[,\s]+)?(?:(?:could|can|would|will) you\s+(?:please\s+)?)?(?:help (?:me|us)\s+(?:to\s+)?)?(?:please\s+)?(?:find|search(?: the web)?(?: for)?|look for|show me|get me|locate|identify|i(?:'m| am) looking for|i (?:need|want)(?: to find)?|we (?:need|want)(?: to find)?)\s+(?:me |us )?/i, '')
     .replace(/\s+that (?:we|i) can apply for\b/gi, ' ')
