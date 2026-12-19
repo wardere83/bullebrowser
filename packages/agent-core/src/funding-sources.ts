@@ -50,6 +50,18 @@ export function isFundingDiscoveryRequest(request: string): boolean {
   return /\b(?:forgivable loans?|loan forgiveness)\b/i.test(request) || bids.test(request) || /\b(?:philanthrop\w*|corporate giving|grants?|funding|funders?|rfps?|nofos?)\b/i.test(request);
 }
 
+/** Keep local instructions and contact details out of public discovery queries. */
+export function fundingTopic(request: string): string {
+  const words = request
+    .replace(/\S+@\S+|https?:\/\/\S+|\b\d{2}-\d{7}\b|(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}/gi, ' ')
+    .replace(/\b(?:my |our )?(?:email|phone|ein|tax id|password|account number)\s*(?:is|:|=)?\s*\S+/gi, ' ')
+    .replace(/\b(?:and |then )?(?:show|give|tell|list|include|provide|save|summari[sz]e|draft|write|rank|explain|return|send)\s+(?:me |us )?(?:the |a )?(?:application links?|deadlines?|links?|results?|proposals?|summary|table|next steps?|them|these|how to apply)\b[^.?!]*/gi, ' ')
+    .replace(/\b(?:could you|can you|would you|help (?:me|us)|i (?:need|want)|we (?:need|want)|please|find|search(?: the web)?(?: for)?|look for|show me|get me|looking for|that (?:we|i) can apply for)\b/gi, ' ')
+    .replace(/\b(?:me|us|my|our|i|we|a|an|the|to|for|in|based|are|is|and)\b/g, ' ')
+    .replace(/[,;?!]+|[.]+$/g, ' ').trim().split(/\s+/);
+  return [...new Set(words)].slice(0,18).join(' ').slice(0,180);
+}
+
 /**
  * Guidance is advisory; source URLs are still filtered after search returns.
  * `siteExclusions: false` leaves out the -site: operators. Bing treats a query
@@ -58,10 +70,8 @@ export function isFundingDiscoveryRequest(request: string): boolean {
  * while the same query without them returns the official programs.
  */
 export function fundingSearchQuery(query: string, fundingOnly: boolean, { siteExclusions = true } = {}): string {
-  // Search engines need topic words, not the assistant's command prefix.
-  // Keep ordinary product/title searches untouched (for example Find My).
-  const topic = fundingOnly ? query.trim().replace(/^(?:(?:please|can you|could you)\s+)*(?:find|search(?: the web)?(?: for)?|look for)\s+/i, '') : query;
   if (!fundingOnly) return query;
+  const topic = fundingTopic(query);
   const exclusions = siteExclusions ? ' -site:instrumentl.com -site:grantable.co -site:grantwatch.com -site:grantstation.com -site:grantforward.com -site:fundsforngos.org' : '';
   const scope = opportunityScope(query);
   const guidance = /\b(?:forgivable loans?|loan forgiveness)\b/i.test(query) ? 'official 100% forgiveness conditions' : scope === 'bids' ? 'official buyer procurement solicitation bid deadline'
