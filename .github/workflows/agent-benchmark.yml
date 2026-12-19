@@ -2,6 +2,9 @@ name: Agent browser benchmarks
 on:
   workflow_dispatch:
   workflow_call:
+    secrets:
+      OPENAI_API_KEY:
+        required: false
 permissions:
   contents: read
 jobs:
@@ -78,7 +81,23 @@ jobs:
         with:
           node-version: '22'
       - run: node scripts/funding-400.mjs --test
+      - uses: pnpm/action-setup@v4
+        if: vars.FUNDING_400_ADAPTER == ''
+      - name: Validate the bundled adapter offline
+        if: vars.FUNDING_400_ADAPTER == ''
+        run: |
+          pnpm install --frozen-lockfile
+          node scripts/funding-platform.mjs --smoke
       - name: Check revision-bound funding evidence
         env:
           FUNDING_400_ADAPTER: ${{ vars.FUNDING_400_ADAPTER }}
-        run: node scripts/funding-400.mjs --release
+          OPENAI_API_KEY: ${{ !vars.FUNDING_400_ADAPTER && secrets.OPENAI_API_KEY || '' }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$FUNDING_400_ADAPTER" ]]; then
+            test -n "$OPENAI_API_KEY" || { echo '::error::Missing evaluator credential'; exit 1; }
+            export FUNDING_400_ADAPTER="$RUNNER_TEMP/funding-adapter"
+            printf '%s\n' '#!/bin/sh' 'exec node scripts/funding-platform.mjs' > "$FUNDING_400_ADAPTER"
+            chmod 700 "$FUNDING_400_ADAPTER"
+          fi
+          node scripts/funding-400.mjs --release | tee "$GITHUB_STEP_SUMMARY"
