@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { KEY_NAMES, type KeyName, type ToolContext, type ToolDefinition, type ToolName } from '../types.js';
 import { assertAllowedDestination, assertAllowedTab, assertAllowedToolDestination, isBlockedDestination } from '../destinations.js';
+import { ToolError } from '../errors.js';
 
 const EmptyObject = z.object({}).strict();
 
@@ -28,6 +29,26 @@ export function normalizeAgentUrl(raw: string): string | null {
   return parsed.toString();
 }
 
+// "/path", "./path" or "../path", but not "//host", which names another site.
+const RELATIVE_PATH = /^(?:\/(?!\/)|\.\.?\/)[^\s\\]*$/;
+
+/** Resolves a path against the current tab's page; absolute URLs pass through. */
+async function resolveAgainstTab(url: string, ctx: ToolContext): Promise<string> {
+  if (!RELATIVE_PATH.test(url)) return url;
+  const tabs = await ctx.runtime.listTabs();
+  const base = (tabs.find((tab) => tab.id === ctx.activeTabId) ?? tabs.find((tab) => tab.active))?.url ?? '';
+  let resolved: URL | undefined;
+  try {
+    resolved = new URL(url, base);
+  } catch {
+    resolved = undefined;
+  }
+  if (!resolved || !WEB_SCHEMES.has(resolved.protocol))
+    throw new ToolError('VALIDATION_ERROR', `Refusing to open "${url}": the current page has no web address to resolve it against. Give a full http:// or https:// URL.`);
+  assertAllowedDestination(resolved);
+  return resolved.toString();
+}
+
 const NavigateInput = z.object({
   url: z
     .string()
@@ -35,12 +56,15 @@ const NavigateInput = z.object({
     // drop a description attached to the transform.
     .describe('An http:// or https:// URL. A bare host like "example.com" is fine.')
     .transform((value, ctx) => {
+      // A path such as "/program/youth" is a link on the current page; it is
+      // resolved against that page when the tool runs, so it stays on that site.
+      if (RELATIVE_PATH.test(value.trim())) return value.trim();
       const normalized = normalizeAgentUrl(value);
       if (!normalized) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message:
-            `Refusing to open "${value}". Only http:// and https:// pages can be ` +
+            `Refusing to open "${value}". Only http:// and https:// pages, or a path on the current page's site, can be ` +
             'opened. Local files, data: and javascript: URLs are not permitted.',
         });
         return z.NEVER;
@@ -242,8 +266,8 @@ const toolDefinitions = {
     description: "Navigate the active tab to a URL. Use it for a site's first page or a URL the user gave; to reach a page linked from the current one, click the link instead so the user can follow.",
     inputSchema: NavigateInput,
     outputSchema: NavigateOutput,
-    execute: (input, ctx) =>
-      ctx.runtime.navigate(ctx.activeTabId, input.url, ...(input.wait ? [{ wait: input.wait }] : [])),
+    execute: async (input, ctx) =>
+      ctx.runtime.navigate(ctx.activeTabId, await resolveAgainstTab(input.url, ctx), ...(input.wait ? [{ wait: input.wait }] : [])),
   } satisfies ToolImpl<z.infer<typeof NavigateInput>, z.infer<typeof NavigateOutput>>,
 
   clickElement: {

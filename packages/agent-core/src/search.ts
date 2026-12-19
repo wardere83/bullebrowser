@@ -1,7 +1,7 @@
 import type { ApiTool } from './types.js';
 import { ToolError } from './errors.js';
 import { isBlockedDestination } from './destinations.js';
-import { fullyForgivable, hasFinancing, fundingSearchQuery, isFundingDiscoveryRequest, isGrantSearchService } from './funding-sources.js';
+import { fullyForgivable, hasFinancing, fundingSearchQuery, isFundingDiscoveryRequest, isGrantSearchService, rankFundingResults } from './funding-sources.js';
 
 /** Runs only in the desktop main process or trusted widget backend. */
 export function webSearchTool(options: {
@@ -71,8 +71,9 @@ export function webSearchTool(options: {
             seen.add(source.href);
             results.push({ title: String(item.title ?? '').slice(0, 300), url: source.href, snippet: String(item.description ?? '').slice(0, 1500) });
           } catch { /* Ignore malformed provider URLs. */ }
-          if (results.length >= Number(input.count ?? 5)) break;
+          if (!fundingOnly && results.length >= Number(input.count ?? 5)) break;
         }
+        if (fundingOnly) results.splice(0, results.length, ...rankFundingResults(results).slice(0, Number(input.count ?? 5)));
         return { query: input.query.trim(), results, evidence: 'Discovery only. Read source pages before making claims or citing them.' };
       } catch (error) {
         if (options.signal?.aborted) throw new Error('cancelled');

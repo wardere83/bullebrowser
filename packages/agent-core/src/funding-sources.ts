@@ -11,7 +11,12 @@ export function isGrantSearchService(value: string | URL): boolean {
   } catch { return false; }
 }
 
-const bids = /\b(?:procurement|tenders?|rfps?|rfqs?|ifbs?|solicitations?|subcontracts?|b2g|bids?|requests? for (?:proposals|quotations|qualifications))\b|\b(?:government|public|commercial|corporate|private|federal|state|city|county|school district|b2b)\b.{0,48}\bcontracts?\b/i;
+// "Tender" alone is ambiguous (chicken tenders, legal tender): procurement
+// tenders are qualified by who issues them or what they are for.
+const TENDER = String.raw`(?:(?:public|government|open|competitive|international|commercial|private[ -]sector|e)[ -]?tenders?|invitations?\s+to\s+tender|calls?\s+for\s+tenders?|tenders?\s+(?:from|by|issued|notices?|opportunit\w*|documents?|portals?|deadlines?|submissions?|for\s+(?:the\s+)?(?:supply|provision|construction|delivery|services?|works?|goods)))`;
+// A bid on its own is also an auction or a bid in a game; procurement bids are qualified.
+const BID = String.raw`(?:(?:commercial|supplier|vendor|contract|construction|public|government|federal|state|county|city|municipal|agency|school|b2g|b2b|sealed|competitive|open)\s+bids?|bids?\s+(?:opportunit\w*|for|solicitations?|notices?|deadlines?|due)|invitations?\s+(?:for|to)\s+bid)`;
+const bids = new RegExp(String.raw`\b(?:procurement|${TENDER}|${BID}|rfps?|rfqs?|rfis?|ifbs?|solicitations?|subcontracts?|subcontracting|b2g|requests?\s+for\s+(?:proposals?|quotations?|qualifications?|information)|sources\s+sought)\b|\b(?:government|public|commercial|corporate|private|federal|state|city|county|school district|b2b)\b.{0,48}\bcontracts?\b`, 'i');
 const charity = /\b(?:philanthrop\w*|charitable|foundations?|corporate giving)\b/i;
 
 export function opportunityScope(request: string): 'bids' | 'grants' | 'both' {
@@ -23,43 +28,131 @@ export function opportunityScope(request: string): 'bids' | 'grants' | 'both' {
   return 'both';
 }
 
+function plain(text: string): string {
+  return text.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[-‐‑–—_]/g, ' ').replace(/\s+/g, ' ');
+}
+
+// Mentions of loans that are not an offer of financing: statements that the
+// award is not a loan, spending rules about repaying debt, and purchased
+// services such as loan servicing in a procurement notice.
+const NOT_AN_OFFER = [
+  /\b(?:is|are|was|were)\s+not\s+(?:a\s+|an\s+)?(?:\w+\s+)?(?:loans?|microloans?|debt|credit)\b/gi,
+  /\b(?:not|never|no)\s+(?:a\s+|an\s+)?(?:(?!interest|cost|fee|collateral|credit)\w+\s+)?(?:loans?|microloans?|repayment|borrowing|debt)\b/gi,
+  /\b(?:rather than|instead of|unlike|not)\s+(?:a\s+|an\s+)?(?:\w+\s+)?loans?\b/gi,
+  /\bno loans? (?:is |are )?(?:needed|required|involved)\b/gi,
+  /\b(?:does|do|will|need)\s+not\s+(?:have\s+to\s+|need\s+to\s+)?be\s+repaid\b/gi,
+  /\bno repayment(?: is)?(?: required| necessary)?\b/gi,
+  /\bnon ?repayable\b|\bnot repayable\b|\bloan free\b/gi,
+  /\b(?:may|can|must|shall|cannot|should)\s+not\s+be\s+(?:used|spent|applied)\b[^.;:]*\b(?:loans?|debts?|repay\w*|refinanc\w*)\b/gi,
+  /\b(?:ineligible|prohibited|unallowable|excluded)\s+(?:uses?|costs?|expenses?|activities)\b[^.;:]*\b(?:loans?|debts?|repay\w*)\b/gi,
+  /\b(?:to|for|on)\s+(?:repay\w*|pay(?:ing)?\s+(?:off|down)|refinanc\w*|servic\w*|retir\w*)\s+(?:of\s+)?(?:existing|outstanding|prior|previous|the|their|its|any)?\s*(?:loans?|debts?|financing)\b/gi,
+  /\b(?:loan|debt|mortgage)\s+(?:servicing|collection|processing|origination|administration|underwriting|portfolio\s+management)\b/gi,
+];
+
 // An opportunity requiring repayment is excluded even when described as an award.
 // A mixed source can support a separate grant, never a combined financial offer.
 export function hasFinancing(text: string): boolean {
-  const normalized = text.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[-‐‑–—_]/g, ' ')
-    .replace(/\b(?:no loans? (?:is |are )?(?:needed|required)|no repayment (?:is )?required|non repayable|loan free)\b/gi, '');
+  let normalized = plain(text);
+  for (const pattern of NOT_AN_OFFER) normalized = normalized.replace(pattern, ' ');
   return /\b(?:loans?|microloans?|microcredit|credit (?:line|facility|facilities)|lines? of credit|repayable|must (?:be repaid|repay)|repayment required|debt financing|venture capital|equity (?:investment|financing)|commercial sponsorships?)\b/i.test(normalized);
 }
 
+const FORGIVENESS_STATEMENT = /\b(?:fully|100 ?%|one hundred percent|completely|entirely) forgivable loans?\b|\bloans?\b[^.;]{0,60}\b(?:fully|100 ?%|completely|entirely) (?:forgivable|forgiven)\b|\bforgiven in (?:full|its entirety)\b|\b(?:full|100 ?%) (?:loan )?forgiveness\b/i;
+
+// Statements that make the forgiveness less than the whole principal of a
+// standalone loan. Only words about the forgiveness itself count; a deadline
+// in May or an award cap "up to $50,000" is not an uncertainty qualifier.
+const NOT_FULL = [
+  /\b(?:not|never|no)\s+(?:be\s+)?(?:\w+\s+){0,2}forgiv/i,
+  /\bnon ?forgivable\b|\bno (?:loan )?forgiveness\b/i,
+  /\b(?:may|might|could|possibly|potentially|eligible to|subject to)\s+(?:be\s+)?(?:\w+\s+){0,2}forgiv/i,
+  /\bup to\s+(?:\d{1,3} ?%|half|a portion|a percentage)[^.;]{0,40}\bforgiv/i,
+  /\bforgiv\w*\b[^.;]{0,30}\bup to\s+\d{1,3} ?%/i,
+  /\bpartial\w*\s+(?:\w+\s+){0,2}forgiv|\bforgiv\w*\s+(?:\w+\s+){0,2}partial/i,
+  /\b(?:[1-9]|[1-9]\d) ?%\s+(?:of\s+(?:the\s+)?(?:loan|principal|balance)\s+)?(?:\w+\s+){0,3}forgiv/i,
+  /\bforgiv\w*\s+(?:\w+\s+){0,4}\b(?:[1-9]|[1-9]\d) ?%/i,
+  /\bforgiv\w*\s+(?:of\s+)?(?:the\s+)?(?:accrued\s+)?(?:interest|fees?)\b|\b(?:interest|fees?)(?:\s+and\s+fees?)?\s+(?:only\s+)?(?:is|are|will be)?\s*forgiv|\b(?:interest|fee)[- ]only\b/i,
+  /\bprincipal\b[^.;]{0,40}\b(?:must|will|shall|is to|has to)\s+be\s+repaid\b|\brepay(?:ment of)?\s+(?:the\s+)?principal\b|\bprincipal\s+(?:is|remains)\s+(?:due|payable|repayable)\b|\b(?:remaining|outstanding|unforgiven)\s+(?:balance|principal|amount|portion)\b[^.;]{0,60}\b(?:repaid|repay|due|payable)/i,
+  /\b(?:bundled|paired|combined|together|coupled|packaged)\s+with\b[^.;]{0,60}\b(?:loans?|financing|borrowing)\b|\bin conjunction with\b[^.;]{0,40}\bloans?\b|\bplus\s+(?:a|an)\s+(?:\w+\s+){0,3}loan\b|\balongside\s+(?:a|an)\s+(?:\w+\s+){0,3}loan\b/i,
+  /\b(?:mandatory|required|compulsory|additional|second|companion)\s+(?:\w+\s+){0,2}(?:loans?|borrowing|financing)\b|\bmust\s+(?:also\s+)?(?:take|accept|obtain|borrow|close on)\b[^.;]{0,40}\bloan/i,
+  /\bloan guarantees?\b|\bguaranteed loans?\b|\bequity (?:investment|financing|stake)\b|\bcredit lines?\b|\blines? of credit\b|(?<!non )\brepayable\b/i,
+];
+
 /** Require affirmative full principal forgiveness on a standalone program. */
 export function fullyForgivable(text: string): boolean {
-  const value = text.normalize('NFKC').replace(/[-‐‑–—_]/g, ' ').replace(/\s+/g, ' ');
-  if (/\b(?:grants?|not|never|no|non|up to|partial\w*|may|might|possibly|potentially|guarantee|repayable|interest only|fees? only|equity|credit line)\b/i.test(value)) return false;
-  return /\b(?:fully|100\s*%) forgivable loans?\b|\bloans? (?:is |are )?(?:(?:fully|100\s*%) forgivable|forgiven in full|with (?:full|100\s*%) forgiveness)\b/i.test(value);
+  const value = plain(text);
+  if (!FORGIVENESS_STATEMENT.test(value)) return false;
+  if (NOT_FULL.some((pattern) => pattern.test(value))) return false;
+  // A forgiveness statement next to a grant describes a mixed program, not a standalone loan.
+  const statement = value.split(/(?<=[.!?;])\s+/).find((sentence) => FORGIVENESS_STATEMENT.test(sentence)) ?? value;
+  return !/\bgrants?\b/i.test(statement.replace(/\bconverts? (?:in)?to a grant\b/gi, ''));
 }
 
+const INDEPENDENT = String.raw`(?:stand[- ]alone|independent|separate|grant[- ]only)`;
+const NO_SEPARATE_GRANT = new RegExp(String.raw`\b(?:no ${INDEPENDENT} grants?|no grant[- ]only (?:option|track|application)|${INDEPENDENT} grants? (?:is |are )?(?:unavailable|not (?:available|offered)|no longer (?:available|offered))|grant[- ]only (?:option|track|application) (?:is |are )?(?:unavailable|not (?:available|offered))|(?:loan|borrowing) (?:is )?(?:mandatory|required)|requires? borrowing|mandatory (?:borrowing|loans?)|requires? (?:a |an? matching )?loan|must (?:also )?(?:borrow|take out)|only with (?:a )?loan|cannot (?:be )?(?:apply|applied for) separately)\b`, 'i');
+const SEPARATE_GRANT = new RegExp(String.raw`\b(?:grants? (?:may be|can be|is|are) (?:awarded|available|requested|applied for) (?:separately|independently)|apply (?:separately )?for (?:the |a )?grants? (?:separately|independently|alone|without borrowing)|${INDEPENDENT} grants?|grant[- ]only (?:option|track|application))\b`, 'i');
+
 export function separateGrant(text: string): boolean {
-  if (/\b(?:no (?:stand[- ]alone grants?|grant[- ]only)|(?:stand[- ]alone grants?|grant[- ]only (?:option|track|application)) (?:is |are )?(?:unavailable|not available)|(?:loan|borrowing) (?:is )?(?:mandatory|required)|no independent grants?|requires? borrowing|mandatory (?:borrowing|loans?)|requires? (?:a |an? matching )?loan|must (?:also )?(?:borrow|take out)|only with (?:a )?loan|cannot (?:be )?(?:apply|applied for) separately)\b/i.test(text)) return false;
-  return /\b(?:grants? (?:may be|can be|is|are) (?:awarded|available|requested|applied for) (?:separately|independently)|apply (?:separately )?for (?:the |a )?grants? (?:separately|independently|alone|without borrowing)|stand[- ]alone grants?|independent grants?|grant[- ]only (?:option|track|application))\b/i.test(text);
+  const value = plain(text);
+  if (NO_SEPARATE_GRANT.test(value)) return false;
+  return SEPARATE_GRANT.test(value);
 }
 
 export function isFundingDiscoveryRequest(request: string): boolean {
   // Comparing software is ordinary research, not finding an actual award.
   if (/\b(?:compare|review|what is|alternatives to)\b/i.test(request)
     && /\b(?:grant[- ](?:search|writing|management)\s+(?:software|platforms?|tools?)|instrumentl|grantable)\b/i.test(request)) return false;
-  return /\b(?:forgivable loans?|loan forgiveness)\b/i.test(request) || bids.test(request) || /\b(?:philanthrop\w*|corporate giving|grants?|funding|funders?|rfps?|nofos?)\b/i.test(request);
+  return bids.test(request) || /\b(?:grants?|funding|funders?|nofos?|philanthrop\w*|corporate giving|contract\s+opportunit\w*|forgivable\s+loans?|loan forgiveness|fellowships?|sbir|sttr)\b/i.test(request);
 }
 
-/** Keep local instructions and contact details out of public discovery queries. */
+export type FundingQueryKind = 'grant' | 'procurement' | 'forgivable_loan';
+
+/** What kind of funding a search is for, so the engine is asked the right question. */
+export function fundingQueryKind(query: string): FundingQueryKind {
+  if (/\bforgivable\s+loans?\b|\bloan\s+forgiveness\b/i.test(query)) return 'forgivable_loan';
+  if (new RegExp(String.raw`\b(?:rf[pqi]s?|ifbs?|solicitations?|${TENDER}|subcontract\w*|procurement|bids?|invitations?\s+(?:for|to)\s+bid|contract(?:s|ing)?\b|b2[gb]|sources\s+sought|vendor\s+opportunit\w*)\b`, 'i').test(query)
+    && !/\bgrants?\b/i.test(query)) return 'procurement';
+  return 'grant';
+}
+
+const SUFFIX: Record<FundingQueryKind, string> = {
+  grant: 'official grant program eligibility',
+  procurement: 'official solicitation bid opportunity due date',
+  forgivable_loan: 'official 100% forgivable loan program forgiveness conditions',
+};
+
+/** Official sources first: government, intergovernmental and the funder's own pages. */
+export function fundingSourceRank(url: string, title = ''): number {
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return 0; }
+  let rank = 0;
+  if (/\.(?:gov|mil)$|\.gov\.[a-z]{2}$|\.gc\.ca$|\.europa\.eu$|\.int$|\.govt\.nz$|\.gob\.[a-z]{2}$|\.gouv\.[a-z]{2}$|\.state\.[a-z]{2}\.us$/.test(host)) rank += 3;
+  else if (/\.(?:org|edu)$|\.ac\.[a-z]{2}$|\.org\.[a-z]{2}$/.test(host)) rank += 2;
+  if (/\b(?:grants?|funding|rf[pqi]|solicitation|bid|tender|procurement|notice\s+of\s+funding|nofo|loan\s+forgiveness)\b/i.test(`${title} ${url.replace(/[-_/.?=]/g, ' ')}`)) rank += 1;
+  if (/(?:^|\.)(?:wikipedia\.org|facebook\.com|linkedin\.com|youtube\.com|reddit\.com|x\.com|twitter\.com|instagram\.com|medium\.com|pinterest\.com|quora\.com)$/.test(host)) rank -= 3;
+  return rank;
+}
+
+/** Stable reorder of search results by source rank. */
+export function rankFundingResults<T extends { url: string; title?: string }>(results: readonly T[]): T[] {
+  return results.map((result, index) => ({ result, index, rank: fundingSourceRank(result.url, result.title) }))
+    .sort((a, b) => b.rank - a.rank || a.index - b.index).map(({ result }) => result);
+}
+
+/**
+ * The funding goal of a request, for a public search engine: the assistant's
+ * command prefix, output instructions and the user's contact details are left
+ * out; the goal's own words stay in order so the engine sees the real topic.
+ */
 export function fundingTopic(request: string): string {
-  const words = request
+  return request
     .replace(/\S+@\S+|https?:\/\/\S+|\b\d{2}-\d{7}\b|(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}/gi, ' ')
-    .replace(/\b(?:my |our )?(?:email|phone|ein|tax id|password|account number)\s*(?:is|:|=)?\s*\S+/gi, ' ')
+    .replace(/\b(?:my |our )?(?:email|e-mail|phone|ein|tax id|password|account number)\s*(?:address\s*)?(?:is|:|=)?\s*\S*/gi, ' ')
     .replace(/\b(?:and |then )?(?:show|give|tell|list|include|provide|save|summari[sz]e|draft|write|rank|explain|return|send)\s+(?:me |us )?(?:the |a )?(?:application links?|deadlines?|links?|results?|proposals?|summary|table|next steps?|them|these|how to apply)\b[^.?!]*/gi, ' ')
-    .replace(/\b(?:could you|can you|would you|help (?:me|us)|i (?:need|want)|we (?:need|want)|please|find|search(?: the web)?(?: for)?|look for|show me|get me|looking for|that (?:we|i) can apply for)\b/gi, ' ')
-    .replace(/\b(?:me|us|my|our|i|we|a|an|the|to|for|in|based|are|is|and)\b/g, ' ')
-    .replace(/[,;?!]+|[.]+$/g, ' ').trim().split(/\s+/);
-  return [...new Set(words)].slice(0,18).join(' ').slice(0,180);
+    .replace(/^\s*(?:(?:please|hi|hello|hey)[,\s]+)?(?:(?:could|can|would|will) you\s+(?:please\s+)?)?(?:help (?:me|us)\s+(?:to\s+)?)?(?:please\s+)?(?:find|search(?: the web)?(?: for)?|look for|show me|get me|locate|identify|i(?:'m| am) looking for|i (?:need|want)(?: to find)?|we (?:need|want)(?: to find)?)\s+(?:me |us )?/i, '')
+    .replace(/\s+that (?:we|i) can apply for\b/gi, ' ')
+    .replace(/[,;?!]+|[.]+$/g, ' ')
+    .replace(/\s+/g, ' ').trim().slice(0, 180);
 }
 
 /**
@@ -70,12 +163,15 @@ export function fundingTopic(request: string): string {
  * while the same query without them returns the official programs.
  */
 export function fundingSearchQuery(query: string, fundingOnly: boolean, { siteExclusions = true } = {}): string {
+  // Search engines need topic words, not the assistant's command prefix.
+  // Keep ordinary product/title searches untouched (for example Find My).
   if (!fundingOnly) return query;
-  const topic = fundingTopic(query);
-  const exclusions = siteExclusions ? ' -site:instrumentl.com -site:grantable.co -site:grantwatch.com -site:grantstation.com -site:grantforward.com -site:fundsforngos.org' : '';
-  const scope = opportunityScope(query);
-  const guidance = /\b(?:forgivable loans?|loan forgiveness)\b/i.test(query) ? 'official 100% forgiveness conditions' : scope === 'bids' ? 'official buyer procurement solicitation bid deadline'
+  const topic = fundingTopic(query) || query.trim();
+  const kind = fundingQueryKind(topic);
+  const scope = opportunityScope(topic);
+  const guidance = kind !== 'grant' ? SUFFIX[kind]
     : scope === 'both' ? 'official grants or procurement opportunities'
-    : charity.test(query) ? 'official philanthropic grant eligibility' : 'official grant program eligibility';
+    : charity.test(topic) ? 'official philanthropic grant eligibility' : SUFFIX.grant;
+  const exclusions = siteExclusions ? ' -site:instrumentl.com -site:grantable.co -site:grantwatch.com -site:grantstation.com -site:grantforward.com -site:fundsforngos.org' : '';
   return `${topic} ${guidance}${exclusions}`;
 }

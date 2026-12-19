@@ -64,6 +64,21 @@ import {
   type ToolName,
 } from './types.js';
 
+// A reply that is entirely JSON is structured data copied from sources, which
+// the terminology rule exempts: rewriting a quoted value would break its citation.
+function productWording(text: string): string {
+  const trimmed = text.trim();
+  if (/^[[{]/.test(trimmed)) {
+    try {
+      JSON.parse(trimmed);
+      return text;
+    } catch {
+      // Not JSON after all: prose rules apply.
+    }
+  }
+  return applyTerminology(text);
+}
+
 export const DEFAULT_MODEL: ModelId = 'claude-opus-5-5';
 
 // How much of the active tab's text is handed to the model up front.
@@ -385,6 +400,11 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+const READ_ONLY_TAB_TOOLS = new Set([
+  'read_page', 'getPageText', 'getPageMetadata', 'getSelection', 'listLinks', 'queryDom', 'summarizePage',
+  'extractStructuredData', 'extract', 'screenshot', 'find_elements',
+]);
+
 export async function executeToolCall(
   callId: string,
   rawName: string,
@@ -435,6 +455,15 @@ export async function executeToolCall(
       errorMessage: err.message,
     });
   };
+
+  // A tab ID that names no open tab was made up by the model. A read-only tool
+  // then reads the current tab; anything that acts on a tab still fails.
+  if (typeof input.tabId === 'string' && READ_ONLY_TAB_TOOLS.has(name)) {
+    try {
+      const tabs = await context.runtime.listTabs();
+      if (tabs.length && !tabs.some((tab) => tab.id === input.tabId)) delete input.tabId;
+    } catch { /* the tool reports its own error */ }
+  }
 
   // Reject prohibited destinations before announcing a browser action, asking
   // for consent, inspecting page controls, or invoking a runtime adapter.
@@ -799,12 +828,22 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
   if (perceived.textSnippet?.trim()) rememberStrategySource(perceived.url);
   const onVerifiedOutput: NonNullable<ToolCallHooks['onVerifiedOutput']> = (name, output) => {
     if (name === 'read_page') {
-      const page = output as { url?: unknown; text?: unknown } | undefined;
-      if (typeof page?.text === 'string' && page.text.trim()) rememberStrategySource(page.url);
+      const page = output as { url?: unknown; title?: unknown; text?: unknown } | undefined;
+      if (typeof page?.text === 'string' && page.text.trim()) {
+        rememberStrategySource(page.url);
+        if (typeof page.url === 'string') input.onSourceRead?.({ url: page.url, ...(typeof page.title === 'string' ? { title: page.title } : {}), text: page.text });
+      }
     }
     if (name === 'extract') {
-      const page = output as { data?: { _sourceUrl?: unknown; _text?: unknown } } | undefined;
-      if (typeof page?.data?._text === 'string' && page.data._text.trim()) rememberStrategySource(page.data._sourceUrl);
+      // Desktop returns _text/_sourceUrl; the phone returns the page text as text and its
+      // address inside document. Both are the page the model was given.
+      const page = output as { data?: { _sourceUrl?: unknown; _text?: unknown; text?: unknown; document?: { url?: unknown; title?: unknown } } } | undefined;
+      const pageText = typeof page?.data?._text === 'string' ? page.data._text : typeof page?.data?.text === 'string' ? page.data.text : '';
+      const pageUrl = typeof page?.data?._sourceUrl === 'string' ? page.data._sourceUrl : page?.data?.document?.url;
+      if (pageText.trim()) {
+        rememberStrategySource(pageUrl);
+        if (typeof pageUrl === 'string') input.onSourceRead?.({ url: pageUrl, ...(typeof page?.data?.document?.title === 'string' ? { title: page.data.document.title } : {}), text: pageText });
+      }
     }
     if (name === 'funding_get_opportunity') {
       const detail = output as { listing?: { officialLink?: unknown; whoMayApply?: unknown; whoMayApplyAsWorded?: unknown }; description?: unknown; facts?: unknown } | undefined;
@@ -1046,7 +1085,7 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
     // The product's wording is applied to the text itself, before the identity
     // check: that check ends the run whenever it changes anything, and a
     // rewritten term is no reason to end a run.
-    const turnText = applyTerminology(
+    const turnText = productWording(
       response.content
         .filter((b): b is Anthropic.TextBlock => b.type === 'text')
         .map((b) => b.text)
@@ -1055,7 +1094,7 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
     );
     const safeText = protectAssistantIdentity(`${finalText} ${turnText}`.trim());
     if (safeText !== `${finalText} ${turnText}`.trim()) {
-      const replacement = applyTerminology(safeText);
+      const replacement = productWording(safeText);
       onStep({ type: 'text', detail: replacement });
       onStep({ type: 'done' });
       return replacement;
@@ -1079,7 +1118,9 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
 
     if (response.stop_reason !== 'tool_use' && !hasTools) {
       if (planner && !planner.synthesis) {
-        const verified = await dispatch.enqueue({ type: 'tool_use', id: `verify-${turn}`, name: 'read_page', input: { tabId: context.activeTabId } });
+        let verified = await dispatch.enqueue({ type: 'tool_use', id: `verify-${turn}`, name: 'read_page', input: { tabId: context.activeTabId } });
+        // The recorded tab can close or be replaced; the page in front of the user still counts.
+        if (verified.isError && context.activeTabId) verified = await dispatch.enqueue({ type: 'tool_use', id: `verify-${turn}-current`, name: 'read_page', input: {} });
         if (verified.isError) throw new Error('Final page verification failed; the task cannot be reported as complete.');
         planner.beginSynthesis();
         // Keep the turn it just wrote, so the request below reads as a reply
@@ -1132,7 +1173,7 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
   onStep({ type: 'done' });
   // Once more over the whole answer: a reply continued after the length limit
   // can split a phrase between two turns.
-  return applyTerminology(finalText) || NO_ANSWER;
+  return productWording(finalText) || NO_ANSWER;
 }
 
 // Only the reply to this request becomes the answer. Asked to "synthesize",
@@ -1328,6 +1369,7 @@ async function runOpenAiTurns(args: {
 
   let finalText = '';
   let terminalAnswer = false;
+  let truncatedJson = 0;
 
   for (let turn = 0; turn < budget.total * 2 + 5; turn++) {
     if (context.signal.aborted) throw new Error('cancelled');
@@ -1339,9 +1381,22 @@ async function runOpenAiTurns(args: {
       if (context.signal.aborted) throw new Error('cancelled');
       await planner?.ensure();
       if (toolUse.name === 'click' && context.runtime.findElements) {
-        const target = (toolUse.input as { target?: unknown } | undefined)?.target;
-        if (inspectedTab !== context.activeTabId || typeof target !== 'string' || !currentRefs.has(target)) {
-          return { isError: true, text: 'No click performed. Use find_elements on the current page and select a returned ref.' };
+        const { target, tabId } = (toolUse.input ?? {}) as { target?: unknown; tabId?: unknown };
+        // A ref belongs to the tab it was inspected on; a different tabId would make the
+        // presentation hook switch tabs and click an unvalidated element.
+        const conflictingTab = tabId !== undefined && tabId !== inspectedTab;
+        if (inspectedTab !== context.activeTabId || conflictingTab || typeof target !== 'string' || !currentRefs.has(target)) {
+          // Rejected before dispatch: nothing ran on the page, but the attempt still costs a
+          // step and is reported, so repeated bad targets end the run instead of looping.
+          const charge = budget.charge('click');
+          if (!charge.ok) return { text: budgetExhausted(budget, onStep), isError: true };
+          const message = conflictingTab
+            ? 'No click performed. That ref came from another tab. Call find_elements on the tab you want and use a ref it returns.'
+            : 'No click performed. Use find_elements on the current page and select a returned ref.';
+          onStep({ type: 'error', toolName: 'click', detail: message, data: { code: 'VALIDATION_ERROR', retryable: true } });
+          const rejected: ToolCallOutcome = { isError: true, errorCode: 'VALIDATION_ERROR', errorMessage: message, text: message };
+          if (charge.warn) budgetWarning(budget, rejected, onStep);
+          return rejected;
         }
       }
       if (['find_elements', 'navigate', 'click', 'type', 'press_key', 'select_option', 'web_search',
@@ -1380,13 +1435,21 @@ async function runOpenAiTurns(args: {
 
     const choice = response.choices?.[0];
     if (!choice) throw new Error('OpenAI returned no choices.');
-    const turnText = applyTerminology((choice.message.content ?? '').trim());
+    const turnText = productWording((choice.message.content ?? '').trim());
     const safeText = protectAssistantIdentity(`${finalText} ${turnText}`.trim());
     if (safeText !== `${finalText} ${turnText}`.trim()) {
-      const replacement = applyTerminology(safeText);
+      const replacement = productWording(safeText);
       onStep({ type: 'text', detail: replacement });
       onStep({ type: 'done' });
       return replacement;
+    }
+    if (choice.finish_reason === 'length' && planner?.synthesis && jsonInstructions) {
+      // JSON mode answers each request with a new object, never a continuation of the
+      // last one, so a cut-off object is discarded and requested again in full.
+      if (++truncatedJson > 2) throw new Error('The structured answer exceeded the response limit.');
+      finalText = '';
+      messages.push({ role: 'user', content: `Your JSON answer was cut off and has been discarded. Return the complete JSON object again, more concisely: shorter quotes and no repeated text.${jsonInstructions}` });
+      continue;
     }
     if (choice.finish_reason === 'length') {
       if (turnText) onStep({ type: 'text', detail: turnText });
@@ -1400,7 +1463,11 @@ async function runOpenAiTurns(args: {
       if (planner && !planner.synthesis) {
         const charge = budget.charge('read_page');
         if (!charge.ok) throw new Error('No budget remains for final verification.');
-        const verified = await executeToolCall(`verify-${turn}`, 'read_page', { tabId: context.activeTabId }, context, policy, onStep, gate, extraTools, { onRecord: input.onToolRecord, onVerifiedOutput });
+        const verify = (id: string, args: { tabId?: string }) =>
+          executeToolCall(id, 'read_page', args, context, policy, onStep, gate, extraTools, { onRecord: input.onToolRecord, onVerifiedOutput });
+        let verified = await verify(`verify-${turn}`, { tabId: context.activeTabId });
+        // The recorded tab can close or be replaced; the page in front of the user still counts.
+        if (verified.isError && context.activeTabId) verified = await verify(`verify-${turn}-current`, {});
         if (verified.isError) throw new Error('Final page verification failed; the task cannot be reported as complete.');
         planner.beginSynthesis();
         // As for Claude: keep the reply it drew the result from, start the answer over.
@@ -1473,5 +1540,5 @@ async function runOpenAiTurns(args: {
     finalText = finalText ? `${finalText}\n\n${NO_ANSWER}` : NO_ANSWER;
   }
   onStep({ type: 'done' });
-  return applyTerminology(finalText) || NO_ANSWER;
+  return productWording(finalText) || NO_ANSWER;
 }

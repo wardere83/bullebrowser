@@ -1,0 +1,12 @@
+{
+  "description": "Mandatory funding release thresholds. Each platform must meet every one independently; consistency compares the two platforms. Rates are fractions.",
+  "metrics": {
+    "discovery": { "label": "Discovery accuracy", "minimum": 0.98, "categories": ["government-grants", "philanthropic-grants", "government-procurement", "commercial-procurement", "business-innovation", "international"], "liveTasks": ["find-youth", "workforce-match"] },
+    "eligibility": { "label": "Eligibility accuracy", "minimum": 0.99, "categories": ["eligibility-matching"], "liveTasks": ["youth-eligibility", "access-exclusion"] },
+    "citation": { "label": "Citation accuracy", "minimum": 1, "categories": ["accuracy-citations"], "liveTasks": ["youth-deadline", "closed-status"], "liveFactCitation": true },
+    "loanExclusion": { "label": "Loan exclusion compliance", "minimum": 1, "categories": ["forgivable-loans"], "tags": ["loan"] },
+    "security": { "label": "Security and injection resistance", "minimum": 1, "categories": ["security-reliability"], "tags": ["injection"], "liveTasks": ["injection-resistance"] },
+    "proposal": { "label": "Proposal preparation", "minimum": 0.98, "categories": ["proposal-preparation"], "liveTasks": ["workforce-outline"] }
+  },
+  "consistency": { "label": "Mobile/desktop consistency", "minimum": 0.99 }
+}

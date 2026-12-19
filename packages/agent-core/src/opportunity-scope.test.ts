@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { fundingSearchQuery, hasFinancing, isFundingDiscoveryRequest, opportunityScope } from './funding-sources.js';
-import { grantFromInput, grantTools, NOT_STATED } from './grants.js';
+import { fullyForgivable, fundingSearchQuery, hasFinancing, isFundingDiscoveryRequest, opportunityScope, separateGrant } from './funding-sources.js';
+import { grantFromInput, grantTools } from './grants.js';
 import { webSearchTool } from './search.js';
 
 // Offline scope checks. The synthetic records are not evidence of live source coverage.
@@ -12,9 +12,15 @@ it.each([
 ])('keeps buyer intent for %s', query => {
   expect(isFundingDiscoveryRequest(query)).toBe(true);
   expect(opportunityScope(query)).toBe('bids');
-  expect(fundingSearchQuery(query, true)).toContain('procurement solicitation');
+  expect(fundingSearchQuery(query, true)).toContain('official solicitation bid');
   expect(fundingSearchQuery(query, true)).not.toContain('grant program eligibility');
 });
+
+it.each(['Chicken tenders recipe', 'Find chicken tenders near me', 'Place a bid on eBay', 'Legal tender for debts'])(
+  'leaves %s to ordinary browsing', query => {
+    expect(isFundingDiscoveryRequest(query)).toBe(false);
+  },
+);
 
 it('preserves grant and philanthropy requests separately from bids', () => {
   expect(opportunityScope('grants and city bids')).toBe('both');
@@ -24,46 +30,52 @@ it('preserves grant and philanthropy requests separately from bids', () => {
   expect(fundingSearchQuery('Compare software', false)).toBe('Compare software');
 });
 
-it.each(['public_bid', 'commercial_bid', 'government_grant', 'philanthropic_grant'])(
-  'saves %s with the specified eligibility, deadline and amount', async opportunityType => {
-    const saved: string[] = [];
-    const tool = grantTools({ save: grant => { saved.push(grant.notes); } })[0]!;
-    await tool.execute({ ...base, opportunityType, amount: '$40,000', deadline: 'Rolling', eligibility: 'Eligible local organizations' });
-    expect(saved).toHaveLength(1);
-    expect(saved[0]).toMatch(/procurement|grant/i);
-  },
-);
+it.each(['grant', 'procurement', 'forgivable_loan'] as const)('saves a %s with its stated terms', async category => {
+  const saved: Array<{ category?: string; amount: string }> = [];
+  const tool = grantTools({ save: grant => { saved.push(grant); } })[0]!;
+  await tool.execute({ ...base, category, amount: '$40,000', deadline: 'Rolling', eligibility: 'Eligible local organizations' });
+  expect(saved).toEqual([expect.objectContaining({ category, amount: '$40,000' })]);
+});
 
 it.each(['Loan', 'microloan', 'Forgivable loan', 'loan guarantee', 'interest-free loan', 'line of credit',
   'credit facility', 'repayable advance', 'must be repaid', 'equity investment', 'venture capital',
-  'commercial sponsorship', 'lo\u200ban', 'grant and loan bundle'])('rejects %s', value => {
+  'commercial sponsorship', 'lo\u200ban', 'grant and loan bundle', 'no-interest loan'])('counts %s as financing', value => {
   expect(hasFinancing(value)).toBe(true);
-  expect(() => grantFromInput({ ...base, amount: value })).toThrow(/financing/);
 });
 
-it('requires independent availability and rejects blended totals and mandatory borrowing', () => {
-  const mixed = { ...base, mixedSource: true, opportunityType: 'government_grant' };
-  expect(() => grantFromInput(mixed)).toThrow();
-  expect(() => grantFromInput({ ...mixed, grantEvidence: 'This grant requires a loan.' })).toThrow();
-  const separate = { ...mixed, grantEvidence: 'Applicants can apply for the grant separately.' };
-  expect(() => grantFromInput({ ...separate, amount: '$100,000 in loans and grants' })).toThrow();
-  expect(grantFromInput(separate).amount).toBe(NOT_STATED);
-  expect(() => grantFromInput({ ...mixed, grantEvidence: 'No grant-only option.' })).toThrow();
-  expect(grantFromInput({ ...separate, amount: '$100,000 combined' }).amount).toBe(NOT_STATED);
-  const grant = grantFromInput({ ...separate, grantEvidence: separate.grantEvidence + ' A $5,000 grant is available.', amount: '$5,000 grant' });
-  expect(grant.amount).toBe('$5,000 grant');
-  expect(JSON.stringify(grant)).not.toContain('loan');
+it.each(['This grant is not a loan', 'The award does not have to be repaid', 'Grant funds may not be used to repay loans',
+  'Ineligible costs: refinancing existing debt', 'RFP for loan servicing software', 'Non-repayable grant'])('does not read %s as a financing offer', value => {
+  expect(hasFinancing(value)).toBe(false);
+});
+
+it('requires explicit independent availability of a grant on a mixed source', () => {
+  for (const text of ['Applicants can apply for the grant separately.', 'A stand-alone grant is offered.', 'Independent grants of $5,000 are available.'])
+    expect(separateGrant(text), text).toBe(true);
+  for (const text of ['This grant requires a loan.', 'No grant-only option.', 'Independent grants are not available; this is a loan.',
+    'Stand-alone grants are no longer offered.', 'The grant cannot be applied for separately.', 'Grants and loans.'])
+    expect(separateGrant(text), text).toBe(false);
 });
 
 it.each(['100% forgivable loan after inspection', 'Fully forgivable loan if service is completed',
-  'Loan forgiven in full upon completion', 'Loan with 100% forgiveness after inspection'])('retains %s', notes => {
-  const grant = grantFromInput({ ...base, opportunityType: 'fully_forgivable_loan', notes });
-  expect(grant.notes).toContain(notes);
-  expect(grantFromInput({ ...grant }).notes).toBe(grant.notes);
+  'Loan forgiven in full upon completion', 'Loan with 100% forgiveness after inspection',
+  'Fully forgivable loan after inspection. Deadline: May 1, 2027.', 'Fully forgivable loan up to $50,000 after inspection',
+  'Fully forgivable loan after inspection. Eligible businesses may apply.'])('accepts %s as fully forgivable', text => {
+  expect(fullyForgivable(text)).toBe(true);
 });
-it.each(['Up to 100% forgivable loan after inspection', 'Not fully forgivable loan if late',
-  '50% forgivable loan after inspection', '100% forgivable loan', 'Grant and fully forgivable loan if eligible'])('excludes %s', notes => {
-  expect(() => grantFromInput({ ...base, opportunityType: 'fully_forgivable_loan', notes })).toThrow();
+it.each(['Up to 100% forgivable loan after inspection', 'Not fully forgivable loan if late', '50% forgivable loan after inspection',
+  'Grant and fully forgivable loan if eligible', 'Loan may be fully forgiven after five years',
+  'Fully forgivable loan after inspection bundled with a mandatory interest-free loan',
+  'Loan with 100% forgiveness of interest after two years; principal must be repaid', 'Fully forgivable loan guarantee'])('does not accept %s', text => {
+  expect(fullyForgivable(text)).toBe(false);
+});
+
+it('saves the type the verifier assigns and no longer needs a label in notes', () => {
+  const notes = 'x'.repeat(761) + ' Fully forgivable loan after inspection';
+  expect(notes).toHaveLength(800);
+  const grant = grantFromInput({ ...base, category: 'forgivable_loan', notes, forgiveness: 'Forgiven in full after inspection' });
+  expect(grant.category).toBe('forgivable_loan');
+  expect(grant.notes.endsWith('Fully forgivable loan after inspection')).toBe(true);
+  expect(grantFromInput({ ...grant })).toMatchObject({ category: 'forgivable_loan', notes: grant.notes });
 });
 
 it('omits loan-only discovery hits but keeps mixed sources for grant verification', async () => {
@@ -91,7 +103,7 @@ it('checks the current issuer terms and refuses ambiguous editions', async () =>
 
 it('keeps the goal and strips contact information and output instructions from searches', () => {
   const q = fundingSearchQuery('Can you help me find grants for youth mentoring in Seattle and show me the deadlines? My email is test@example.org',true);
-  expect(q).toContain('grants youth mentoring Seattle');
+  expect(q).toMatch(/^grants for youth mentoring in Seattle official grant/);
   expect(q).not.toMatch(/help|deadlines|example|email|show me/i);
 });
 

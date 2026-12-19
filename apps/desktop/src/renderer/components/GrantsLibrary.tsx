@@ -1,18 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { GrantOpportunity } from '@bullebrowser/agent-core';
+import { GRANT_DETAIL_FIELDS, groupGrants, type GrantOpportunity } from '@bullebrowser/agent-core';
 import type { ConversationDetail } from '../../shared/ipc.js';
 import { readFundingSources, SAVED_SOURCE_NOTE } from '../../shared/grant-sources.js';
-
-const fieldLabels = {
-  eligibility: 'Who can apply',
-  amount: 'Funding amount',
-  deadline: 'Deadline',
-  location: 'Location',
-  focusAreas: 'Focus areas',
-  howToApply: 'How to apply',
-  contact: 'Contact',
-  notes: 'Notes',
-} as const;
 
 const action = 'rounded-md border border-line px-2.5 py-1.5 text-xs font-medium text-ink-primary hover:bg-surface-muted disabled:opacity-60';
 
@@ -79,15 +68,17 @@ export function GrantsLibrary({ conversation }: { conversation: ConversationDeta
           : <p className="text-xs text-ink-secondary">{grants.length
             ? `${grants.length} saved on this device. Open a grant for details.`
             : 'No saved grants yet. Search for funding to get started.'}</p>}
-        {grants?.map((grant) => (
+        {grants && groupGrants(grants).map((group) => <div key={group.category} className="space-y-2">
+          <h3 className="text-xs font-semibold text-ink-primary">{group.label}</h3>
+          {group.grants.map((grant) => (
           <details key={grant.id} className="rounded-md border border-line p-2.5">
             <summary className="cursor-pointer break-words font-medium text-ink-primary">
               {grant.program}
               <span className="mt-0.5 block pl-4 text-xs font-normal text-ink-secondary">{grant.funder} · {grant.notes === SAVED_SOURCE_NOTE ? 'Source only' : grant.deadline}</span>
             </summary>
             {grant.notes === SAVED_SOURCE_NOTE ? <p className="my-3 text-xs text-ink-secondary">{grant.notes}</p> : <dl className="my-3 space-y-2 text-xs">
-              {Object.entries(fieldLabels).map(([key, label]) => {
-                const value = grant[key as keyof typeof fieldLabels];
+              {GRANT_DETAIL_FIELDS.map(([key, label]) => {
+                const value = grant[key];
                 return value && <div key={key}><dt className="font-medium text-ink-primary">{label}</dt><dd className="break-words text-ink-secondary">{value}</dd></div>;
               })}
             </dl>}
@@ -104,6 +95,7 @@ export function GrantsLibrary({ conversation }: { conversation: ConversationDeta
             </div>
           </details>
         ))}
+        </div>)}
         {sources.length > 0 && conversation && <div className="space-y-2">
           <h3 className="text-xs font-semibold text-ink-primary">Funding pages read in this chat</h3>
           <p className="text-xs text-ink-secondary">Save a source to review later. Its application status and eligibility have not been verified.</p>

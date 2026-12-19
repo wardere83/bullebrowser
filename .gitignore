@@ -47,3 +47,6 @@ playwright-report/
 # Mobile native projects are generated from pinned templates and native/ sources.
 apps/mobile/ios/
 apps/mobile/android/
+
+# Benchmark evidence written by local runs
+benchmark-results/

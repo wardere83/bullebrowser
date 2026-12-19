@@ -573,3 +573,18 @@ it('keeps independent grant components without borrowing terms or combined figur
   expect(kept([listing('Loans'), listing('Grant and loan'), listing('Grant requires a loan')], {})).toEqual([]);
   expect(kept([listing('Commercial bid', { kind: 'contract_solicitation' })], {})).toEqual(['Commercial bid']);
 });
+
+it('matches search words against the notice before presenting only its grant component', () => {
+  const housing = listing('Housing grants and loans', { summary: 'Grants are available separately for housing repairs.' });
+  expect(kept([housing], { query: 'housing' })).toEqual(['Department of Examples — grant component']);
+  expect(kept([housing], { query: 'loans' })).toEqual(['Department of Examples — grant component']);
+  expect(kept([housing], { query: 'childcare' })).toEqual([]);
+  expect(kept([housing], { kinds: ['fully_forgivable_loan'] })).toEqual([]);
+  expect(kept([listing('Fully forgivable loan after inspection')], { kinds: ['fully_forgivable_loan'] })).toEqual(['Fully forgivable loan after inspection']);
+});
+
+it('keeps grants whose text only rules out or restricts loans', () => {
+  expect(kept([listing('Repair grant', { summary: 'This grant is not a loan and does not have to be repaid.' })], {})).toEqual(['Repair grant']);
+  expect(kept([listing('Capital grant', { summary: 'Grant funds may not be used to repay loans.' })], {})).toEqual(['Capital grant']);
+  expect(kept([listing('Loan servicing RFP', { kind: 'contract_solicitation', summary: 'Vendor to provide loan servicing software.' })], {})).toEqual(['Loan servicing RFP']);
+});

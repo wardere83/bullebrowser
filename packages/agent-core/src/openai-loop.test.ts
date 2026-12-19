@@ -202,6 +202,84 @@ describe('runAgent with ChatGPT', () => {
     expect(context.runtime.click).not.toHaveBeenCalled();
   });
 
+  it('refuses a ref from another tab, charges the attempt and reports it', async () => {
+    const context = makeContext();
+    context.runtime.findElements = vi.fn(async () => ({ elements: ['@3 link Details'] }));
+    fetchMock.mockResolvedValueOnce(reply(assistantToolCall('inspect', 'find_elements', {})))
+      .mockResolvedValueOnce(reply(assistantToolCall('other-tab', 'click', { target: '@3', tabId: 't2' })))
+      .mockResolvedValueOnce(reply(assistantText('Stopped.')));
+    const steps: AgentStep[] = [];
+    const records: unknown[] = [];
+    await runAgent({ apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [], budget: 10,
+      userMessage: 'Examine the links', context, onStep: (step) => steps.push(step), onToolRecord: (record) => records.push(record) });
+    expect(context.runtime.click).not.toHaveBeenCalled();
+    expect(context.runtime.switchTab).not.toHaveBeenCalled();
+    const rejected = steps.find((step) => step.type === 'error' && step.toolName === 'click');
+    expect(rejected).toMatchObject({ data: { code: 'VALIDATION_ERROR' }, detail: expect.stringContaining('another tab') });
+    const toolReply = JSON.parse(fetchMock.mock.calls[2]![1].body).messages.find((m: { tool_call_id?: string }) => m.tool_call_id === 'other-tab');
+    expect(toolReply.content).toContain('No click performed');
+  });
+
+  it('stops repeated invalid clicks through the step budget', async () => {
+    const context = makeContext();
+    context.runtime.findElements = vi.fn(async () => ({ elements: ['@3 link Details'] }));
+    for (let i = 0; i < 12; i++) fetchMock.mockResolvedValueOnce(reply(assistantToolCall(`bad-${i}`, 'click', { target: '@99' })));
+    fetchMock.mockResolvedValue(reply(assistantText('Done.')));
+    const steps: AgentStep[] = [];
+    await runAgent({ apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [], budget: 4,
+      userMessage: 'Examine the links', context, onStep: (step) => steps.push(step) });
+    expect(steps.some((step) => step.type === 'budget' && (step.data as { exhausted?: boolean } | undefined)?.exhausted)).toBe(true);
+    expect(context.runtime.click).not.toHaveBeenCalled();
+  });
+
+  it('discards a cut-off JSON answer and asks for the whole object again', async () => {
+    fetchMock.mockResolvedValueOnce(reply(assistantText('["Check source"]')))
+      .mockResolvedValueOnce(reply(assistantText('Source checked.')))
+      .mockResolvedValueOnce(reply({ choices: [{ finish_reason: 'length', message: { content: '{"items":[{"name":"A","url":"https://a' } }] }))
+      .mockResolvedValueOnce(reply(assistantText('{"items":[{"name":"A","url":"https://a.example.org"}]}')));
+    const result = await runAgent({ planning: true, apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [],
+      userMessage: 'Return only a JSON object with items [{name, url}].', context: makeContext(), onStep: () => {} });
+    expect(result).toBe('{"items":[{"name":"A","url":"https://a.example.org"}]}');
+    const retry = JSON.parse(fetchMock.mock.calls[3]![1].body);
+    expect(retry.response_format).toEqual({ type: 'json_object' });
+    expect(retry.messages.at(-1).content).toMatch(/cut off and has been discarded/);
+    expect(retry.messages.some((m: { content?: string }) => m.content?.includes('"url":"https://a') && m.content.length < 60)).toBe(false);
+  });
+
+  it('keeps a JSON answer verbatim so quoted source text still matches its citation', async () => {
+    const longForm = ['community', 'based organizations'].join('-');
+    const json = `{"facts":[{"key":"eligible","value":"Washington ${longForm}"}]}`;
+    fetchMock.mockResolvedValueOnce(reply(assistantText('["Read listing"]')))
+      .mockResolvedValueOnce(reply(assistantText('Listing read.')))
+      .mockResolvedValueOnce(reply(assistantText(json)));
+    const result = await runAgent({ planning: true, apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [],
+      userMessage: 'Return only a JSON object with facts.', context: makeContext(), onStep: () => {} });
+    expect(result).toBe(json);
+  });
+
+  it('verifies the current page when the recorded tab has closed', async () => {
+    const context = makeContext();
+    const readPage = context.runtime.readPage as ReturnType<typeof vi.fn>;
+    readPage.mockRejectedValueOnce(new Error('Tab not found: t1'));
+    fetchMock.mockResolvedValueOnce(reply(assistantText('["Read listing"]')))
+      .mockResolvedValueOnce(reply(assistantText('Listing read.')))
+      .mockResolvedValueOnce(reply(assistantText('Done.')));
+    const result = await runAgent({ planning: true, apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [],
+      userMessage: 'Read the listing.', context, onStep: () => {} });
+    expect(result).toBe('Done.');
+    expect(readPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads the current tab when the model invents a tab ID for a read-only tool', async () => {
+    const context = makeContext();
+    fetchMock.mockResolvedValueOnce(reply(assistantToolCall('c1', 'read_page', { tabId: '1' })))
+      .mockResolvedValueOnce(reply(assistantText('Read it.')));
+    await runAgent({ apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [], userMessage: 'What does this page say?', context, onStep: () => {} });
+    const calls = (context.runtime.readPage as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    expect(calls.every((call) => call[0] === 't1')).toBe(true);
+  });
+
   it('drives the browser tools and returns a grounded answer', async () => {
     fetchMock
       .mockResolvedValueOnce(reply(assistantToolCall('c1', 'navigate', { url: 'https://example.com' })))

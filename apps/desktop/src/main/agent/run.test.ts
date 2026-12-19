@@ -46,7 +46,7 @@ vi.mock('../funding/grounding.js', () => ({
 }));
 vi.mock('../storage/session-files.js', () => ({ sessionFileStore: {} }));
 vi.mock('../storage/projects.js', () => ({ projectStore: {} }));
-vi.mock('../storage/grants.js', () => ({ savedGrants: { save: mocks.saveGrant } }));
+vi.mock('../storage/grants.js', () => ({ savedGrants: { save: mocks.saveGrant, list: () => [] } }));
 vi.mock('../storage/assistant-notes.js', () => ({ assistantNotes: { list: () => [], add: () => ({ id: 'n1', text: '', savedAt: 0 }), remove: () => false } }));
 vi.mock('../storage/secrets.js', () => ({ getApiKey: () => mocks.savedKey }));
 vi.mock('./federated-credentials.js', () => ({ federatedAnthropicCredentials: () => { mocks.federationChecks += 1; return mocks.federated; } }));
@@ -105,7 +105,11 @@ describe('agent task results for live voice', () => {
       await expect(save!.execute(args)).rejects.toThrow('Read the official opportunity page');
       input.onStep({ type: 'tool_result', toolName: 'navigate', data: { url: args.website, text: 'Reached the page.' } });
       await expect(save!.execute(args)).rejects.toThrow('Read the official opportunity page');
-      input.onStep({ type: 'tool_result', toolName: 'read_page', data: { url: args.website + '#about', text: 'The city funds youth programs.' } });
+      // Steps carry only a preview of the page; the verifier reads the full page text.
+      input.onStep({ type: 'tool_result', toolName: 'read_page', data: { url: args.website, text: 'The city funds youth programs.' } });
+      await expect(save!.execute(args)).rejects.toThrow('Read the official opportunity page');
+      input.onSourceRead!({ url: args.website + '#about', text: 'The city funds youth grants for nonprofits. Deadline: rolling basis.' });
+      await expect(save!.execute({ ...args, amount: '$90,000' })).rejects.toThrow('Copy the amount exactly');
       await expect(save!.execute(args)).resolves.toMatchObject({ saved: true });
       return 'Saved.';
     });

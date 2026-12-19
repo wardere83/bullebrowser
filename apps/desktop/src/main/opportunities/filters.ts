@@ -216,6 +216,12 @@ export function grantOrBid(item: Opportunity, extra = ''): Opportunity | null {
   };
 }
 
+function mentionsEvery(item: Opportunity, terms: readonly string[]): boolean {
+  if (terms.length === 0) return true;
+  const text = fold(`${item.title} ${item.summary} ${item.funder} ${item.number}`);
+  return terms.every((term) => text.includes(term));
+}
+
 export function applyFilters(
   opportunities: Opportunity[],
   filters: OpportunityFilters,
@@ -225,22 +231,25 @@ export function applyFilters(
   const from = normalizeIsoDate(filters.deadlineFrom);
   const to = normalizeIsoDate(filters.deadlineTo);
 
-  return opportunities.map(item => grantOrBid(item)).filter((opportunity): opportunity is Opportunity => {
-    if (!opportunity) return false;
+  return opportunities.flatMap((item) => {
+    // The search words are matched against the notice as the source wrote it;
+    // the grant-only presentation of a mixed notice comes after, and the kind
+    // and amount checks apply to that presentation.
+    if (!mentionsEvery(item, terms)) return [];
+    const opportunity = grantOrBid(item);
+    if (!opportunity) return [];
     if (filters.levels.length > 0 && !filters.levels.includes(effectiveLevel(opportunity, organization.country))) {
-      return false;
+      return [];
     }
-    if (outsidePlace(footprintOf(opportunity), filters.place)) return false;
-    if (!shares(opportunity.applicantTypes, filters.applicantTypes)) return false;
-    if (!shares(opportunity.categories, filters.categories)) return false;
-    if (filters.kinds.length > 0 && !filters.kinds.includes(opportunity.kind)) return false;
-    if (filters.sourceIds.length > 0 && !filters.sourceIds.includes(opportunity.sourceId)) return false;
-    if (filters.statuses.length > 0 && !filters.statuses.includes(opportunity.status)) return false;
-    if (!amountAllows(opportunity, filters)) return false;
-    if (!deadlineAllows(opportunity.closeDate, from, to)) return false;
-    if (terms.length === 0) return true;
-    const text = fold(`${opportunity.title} ${opportunity.summary} ${opportunity.funder} ${opportunity.number}`);
-    return terms.every((term) => text.includes(term));
+    if (outsidePlace(footprintOf(opportunity), filters.place)) return [];
+    if (!shares(opportunity.applicantTypes, filters.applicantTypes)) return [];
+    if (!shares(opportunity.categories, filters.categories)) return [];
+    if (filters.kinds.length > 0 && !filters.kinds.includes(opportunity.kind)) return [];
+    if (filters.sourceIds.length > 0 && !filters.sourceIds.includes(opportunity.sourceId)) return [];
+    if (filters.statuses.length > 0 && !filters.statuses.includes(opportunity.status)) return [];
+    if (!amountAllows(opportunity, filters)) return [];
+    if (!deadlineAllows(opportunity.closeDate, from, to)) return [];
+    return [opportunity];
   });
 }
 

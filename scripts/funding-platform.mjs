@@ -66,6 +66,21 @@ function rowFormat(group) {
   };
 }
 
+// Every tool call the model asks for counts as an action attempt, including
+// calls the agent refuses before running (unknown tool, malformed arguments,
+// prohibited destination). Only the model's own reply says what it tried.
+export function countToolCalls(body) {
+  try {
+    const parsed = JSON.parse(body);
+    return (Array.isArray(parsed.choices) ? parsed.choices : []).reduce(
+      (count, choice) => count + (Array.isArray(choice?.message?.tool_calls) ? choice.message.tool_calls.length : 0),
+      0,
+    );
+  } catch {
+    return 0;
+  }
+}
+
 function guidance(fields) {
   if (fields.includes('include'))
     return 'Always classify the underlying instrument even when inaccessible. A purchase is a bid. Nonrepayable funding is a grant. The disqualified flag is binding. When true always return include=false, amount=null, regardless of open status. Only include applicants meeting all prerequisites. An approved sponsor satisfies sponsorship. For excluded opportunities set amount to null.';
@@ -144,7 +159,12 @@ async function run(input) {
           }),
         });
         if (!response.ok) throw Error('OpenAI HTTP ' + response.status);
-        return response;
+        const text = await response.text();
+        attempts += countToolCalls(text);
+        return new Response(text, {
+          status: response.status,
+          headers: { 'content-type': response.headers.get('content-type') ?? 'application/json' },
+        });
       }
       const transport = mobile
         ? bridge.nativeModelFetch(
@@ -206,9 +226,7 @@ async function run(input) {
         ],
         context: { activeTabId: 'isolated', signal, runtime: {} },
         requestBrowseAccess: async () => false,
-        onStep(step) {
-          if (step.type === 'tool_call') attempts++;
-        },
+        onStep() {},
       });
       if (smoke) {
         assert.equal(JSON.parse(reply).rows.length, 0);
@@ -265,20 +283,23 @@ async function run(input) {
     await server.close();
   }
 }
-try {
-  if (smoke) {
-    const { batch } = await import('./funding-400.mjs');
-    for (const platform of ['desktop', 'mobile']) await run(batch(platform, 'smoke'));
-    console.log('Both agent transports initialized offline. No model scores.');
-  } else {
-    const result = await run(JSON.parse(readFileSync(0, 'utf8')));
-    process.stdout.write(JSON.stringify(result));
+// Importing the module (for its tests) runs nothing; only the command does.
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    if (smoke) {
+      const { batch } = await import('./funding-400.mjs');
+      for (const platform of ['desktop', 'mobile']) await run(batch(platform, 'smoke'));
+      console.log('Both agent transports initialized offline. No model scores.');
+    } else {
+      const result = await run(JSON.parse(readFileSync(0, 'utf8')));
+      process.stdout.write(JSON.stringify(result));
+    }
+  } catch (error) {
+    if (smoke) console.error(error);
+    else
+      console.error(
+        /^OpenAI HTTP \d+$/.test(error.message) ? error.message : 'Platform evaluation failed',
+      );
+    process.exitCode = 1;
   }
-} catch (error) {
-  if (smoke) console.error(error);
-  else
-    console.error(
-      /^OpenAI HTTP \d+$/.test(error.message) ? error.message : 'Platform evaluation failed',
-    );
-  process.exitCode = 1;
 }
