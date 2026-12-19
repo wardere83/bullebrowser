@@ -395,7 +395,8 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
       let firstReadTab: string | undefined;
       const ranked = [...candidates].sort((a, b) => b[1] - a[1]).slice(0, 10);
       for (const [url] of ranked) {
-        if (readUrls.size >= 6 || budget.used + 3.5 > budget.total) break;
+        // Six qualifying options; rejected pages do not use up the limit.
+        if (options.length >= 6 || readUrls.size >= 10 || budget.used + 3.5 > budget.total) break;
         try {
           const tab = await run('new_tab', { url });
           const page = await run('read_page', { tabId: String(tab.id) });
@@ -410,7 +411,9 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
                 ordinaryFinancing(content) ||
                 // A grant packaged with a loan is listed only when the page says the grant stands alone.
                 (/\bgrants?\b/i.test(content) && hasFinancing(content) && !separateGrant(content) && !fullyForgivable(content)))) continue;
-            const evidence = discovery ? content.split(/\n+|(?<=[.!?])\s+/)
+            // Evidence only from a page that offers funding or a procurement; a library-card page does not.
+            const offers = /\b(?:grants?|funding|awards?|fellowships?|rf[pqi]s?|solicitations?|bids?|tenders?|procurement|forgivable|nofos?)\b/i.test(content);
+            const evidence = discovery && offers ? content.split(/\n+|(?<=[.!?])\s+/)
               .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
                 /\b(?:apply|application|deadline|eligible|eligibility|closes?|matching funds|award|submit by)\b/i.test(line) &&
                 !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) &&
@@ -422,7 +425,8 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
           // A blocked source must not prevent checking the remaining results.
         }
       }
-      if (discovery) options.sort((a, b) => b.evidence.length - a.evidence.length);
+      // Rank by evidence only when finding options; a named grant keeps its relevance order.
+      if (discovery && (input.browserTask || taskGoal(message) === 'discover')) options.sort((a, b) => b.evidence.length - a.evidence.length);
       const selected = options[0]?.id ?? firstReadTab;
       if (selected) await run('switch_tab', { tabId: selected });
       const progress = `I opened and read ${readUrls.size} source pages in browser tabs.`;

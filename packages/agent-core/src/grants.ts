@@ -210,15 +210,15 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
     const affirmative = /\b(?:no|none|not any)\b[^.;]{0,30}\b(?:ineligible|excluded|restrict\w*)\b|\b(?:are|is|remain|also)\s+(?:also\s+)?(?:eligible|welcome|accepted)\b|\bopen to (?:all|any)\b|\bno (?:geographic|regional|location) (?:restrictions?|limits?)\b/i;
     const excluded = /\boutside\b|\bineligible\b|\bexcluded\b|\bnot eligible\b|\bcannot apply\b/i;
     // Each clause on its own: one eligible group does not cancel another clause's exclusion.
-    // Independent clauses only; a parenthetical ", including nonprofits," stays with its statement.
-    if (area.split(/[.;]\s*|,?\s+but\s+/i).some((clause) => excluded.test(clause) && !affirmative.test(clause)))
+    // Independent statements only: lists, parentheticals and abbreviations (U.S.) stay whole.
+    if (area.split(/;\s*|(?<=[a-z0-9)]{2}[.!?])\s+(?=[A-Z])|,?\s+but\s+/).some((clause) => excluded.test(clause) && !affirmative.test(clause)))
       checks.geographicExclusion = true;
   }
-  // An unmet prerequisite, not a waived one, judged clause by clause: "No invitation
-  // required, but applicant is missing required certification" is still missing one.
-  if (typeof qualification === 'string' && qualification.split(/[.;]\s*|,?\s+but\s+/i).some((clause) =>
-    /missing required|no invitation|ineligible|disqualified/i.test(clause)
-      && !/\b(?:no|without (?:an?|any)?)\s*(?:invitation|prerequisite|pre-?qualification|certification)s?\s+(?:is\s+|are\s+)?(?:required|needed|necessary)\b|\bnot (?:required|needed|necessary)\b|\bnot ineligible\b/i.test(clause)))
+  // An unmet prerequisite, not a waived one: the waived prerequisite's own words
+  // are removed and the rest is checked, so "No invitation required; missing
+  // required certification" is still missing one.
+  if (typeof qualification === 'string' && /missing required|no invitation|ineligible|disqualified/i.test(qualification
+      .replace(/\b(?:no|without (?:an?|any)?)\s*(?:invitation|prerequisite|pre-?qualification|certification)s?\s+(?:is\s+|are\s+)?(?:required|needed|necessary)\b|\bnot (?:required|needed|necessary)\b|\bnot ineligible\b/gi, ' ')))
     checks.prerequisiteMissing = true;
   if (checks.geographicExclusion || checks.prerequisiteMissing || checks.meetsThreshold === false ||
       checks.acceptingApplications === false) checks.disqualified = true;

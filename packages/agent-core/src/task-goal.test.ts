@@ -185,3 +185,39 @@ describe('review findings', () => {
     expect(taskGoal(request)).toBe('discover');
   });
 });
+
+describe('keyless discovery selection', () => {
+  const discover = async (userMessage: string, pages: Array<[string, string]>) => {
+    const read: string[] = [];
+    let current = '';
+    const call = async (name: string, args: Record<string, unknown>) => {
+      if (name === 'new_tab') current = String(args.url);
+      if (name === 'read_page') read.push(current);
+      const text = pages.find(([url]) => url === current)?.[1] ?? '';
+      const data = name === 'web_search' ? { results: pages.map(([url], i) => ({ url, title: `Result ${i}` })) }
+        : name === 'read_page' ? { url: current, title: 'Page', text } : { id: current, url: current };
+      return { text: JSON.stringify(data), isError: false };
+    };
+    const reply = await runLocalAgent({ userMessage, history: [], systemPrompt: '', apiKey: '', model: 'local', researchMode: true,
+      extraTools: [{ name: 'web_search' }], budget: 100,
+      context: { activeTabId: 't1', signal: new AbortController().signal, runtime: {} as never }, onStep: () => {} } as never, call as never);
+    return { reply, read };
+  };
+
+  it('keeps reading past rejected pages to find qualifying options', async () => {
+    const pages: Array<[string, string]> = [
+      ...[1, 2, 3, 4, 5, 6].map((n) => [`http://insecure${n}.example.org/grant`, 'School grants. Apply by March 1.'] as [string, string]),
+      ['https://good.example.org/grant', 'School grants support classrooms. Eligible schools may apply by March 1, 2027.'],
+    ];
+    const { read, reply } = await discover('Find grants for California schools', pages);
+    expect(read).toContain('https://good.example.org/grant');
+    expect(reply).toContain('good.example.org');
+  });
+
+  it('does not report a page that offers no funding as an opportunity', async () => {
+    const { reply } = await discover('Find grants for California schools', [
+      ['https://library.example.org/card', 'Residents can apply for a library card at this branch.'],
+    ]);
+    expect(reply).not.toContain('Potential opportunities');
+  });
+});

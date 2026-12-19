@@ -34,7 +34,7 @@ export function opportunityScope(request: string): 'bids' | 'grants' | 'both' {
 }
 
 function plain(text: string): string {
-  return text.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[-‐‑–—_]/g, ' ').replace(/\s+/g, ' ');
+  return text.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[‘’ʼ]/g, "'").replace(/[-‐‑–—_]/g, ' ').replace(/\s+/g, ' ');
 }
 
 // Mentions of loans that are not an offer of financing: statements that the
@@ -111,15 +111,14 @@ export function fullyForgivable(text: string): boolean {
   // Only a repayment clause that itself depends on the failed condition is set
   // aside: "…repaid in monthly installments, and penalties apply if inspection
   // fails" still owes the principal.
-  // Independent clauses only: "if residency and employment requirements are not met" stays whole.
-  const clauses = value.split(/(?<=[.!?;])\s+|,\s*(?:and|but)\s+|\s+but\s+|,\s+(?=(?:the\s+)?(?:principal|loan|balance|borrower|recipient)\b)/i);
-  const terms = clauses.filter((clause, index) => {
-    const repays = /\brepa(?:id|y\w*)\b/i;
-    if (repays.test(clause) && CONDITIONAL_REPAYMENT.test(clause)) return false;
-    // "If inspection fails, the principal must be repaid."
-    const previous = clauses[index - 1] ?? '';
-    return !(repays.test(clause) && /^(?:if|unless|should|in the event)\b/i.test(previous) && CONDITIONAL_REPAYMENT.test(previous));
-  }).join(' ');
+  // A condition never crosses a sentence: each sentence is split only into
+  // independent clauses ("; ", ", and ", ", but "), so "if residency and
+  // employment requirements are not met" and "If inspection fails, the
+  // principal must be repaid" stay whole. Kept clauses are rejoined with
+  // punctuation so unrelated words never become adjacent.
+  const terms = value.split(/(?<=[.!?])\s+/).flatMap((sentence) => sentence.split(/;\s*|,\s*(?:and|but)\s+|\s+but\s+/i))
+    .filter((clause) => !(/\brepa(?:id|y\w*)\b/i.test(clause) && CONDITIONAL_REPAYMENT.test(clause)))
+    .join('; ');
   if (NOT_FULL.some((pattern) => pattern.test(terms))) return false;
   // Full forgiveness must be confirmed in both directions: "Full loan forgiveness is not available".
   if (/\b(?:full|100 ?%) (?:loan )?forgiveness\b[^.;]{0,40}\b(?:not|no longer|never)\b/i.test(terms)) return false;
@@ -134,9 +133,11 @@ export function fullyForgivable(text: string): boolean {
 function grantOffered(text: string): boolean {
   const rest = text
     .replace(/\bconverts? (?:in)?to a grant\b|\b(?:is|are) not a grant\b|\bnot a grant\b/gi, ' ')
-    .replace(/\bno grants? (?:is |are )?(?:offered|available|provided|included|awarded)\b|\bno grants?\b|\bgrants? (?:is |are )?not (?:offered|available|provided|included)\b/gi, ' ')
-    // A verb takes an object ("grants occupancy approval"); "state grants" stays a grant.
-    .replace(/\bgrants?\s+(?:(?:an?|the|its|their)\s+)?(?:approval|occupancy|permission|access|waivers?|extensions?|exemptions?|rights?|consent|variances?)\b/gi, ' ');
+    // None offered at all; "No grants are offered without a matching loan" still offers one in a package.
+    .replace(/\b(?:no grants? (?:is |are )?(?:offered|available|provided|included|awarded)|grants? (?:is |are )?not (?:offered|available|provided|included))\b(?!\s+(?:without|unless|except|other than|apart from|separately|on (?:its|their) own))/gi, ' ')
+    // The verb: a subject, "grants", then its object ("the city grants occupancy
+    // approval"). "State grants" and "Grant approval letters" stay grants.
+    .replace(/\b(?:the\s+\w+|it|which|that|who)\s+grants\s+(?:(?:an?|the|its|their)\s+)?(?:approval|occupancy|permission|access|waivers?|extensions?|exemptions?|rights?|consent|variances?)\b/gi, ' ');
   return /\bgrants?\b/i.test(rest);
 }
 
@@ -219,12 +220,12 @@ export function rankFundingResults<T extends { url: string; title?: string }>(re
  * out; the goal's own words stay in order so the engine sees the real topic.
  */
 function removeLabeledPrivateValues(text: string): string {
-  const label = /\b(?:my |our )?(?:phone(?: number)?|telephone(?: number)?|mobile(?: number)?|account(?: number)?|credit card(?: number)?|social security(?: number)?|ssn|tax id|ein)\b/gi;
+  const label = /\b(?:my |our )?(?:phone(?: number)?|telephone(?: number)?|mobile(?: number)?|account(?: number)?|credit card(?: number)?|social security(?: number)?|ssn(?: number)?|tax id|ein)\b/gi;
   let value = text;
   let match: RegExpExecArray | null;
   while ((match = label.exec(value))) {
     let end = label.lastIndex;
-    while (end < value.length && /\s|:|=/.test(value[end]!)) end++;
+    while (end < value.length && /\s|:|=|#/.test(value[end]!)) end++;
     if (end < value.length && /^is\b/i.test(value.slice(end))) {
       end += 2;
       while (end < value.length && /\s/.test(value[end]!)) end++;

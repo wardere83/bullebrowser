@@ -275,3 +275,27 @@ it('settles the #162 review round on clauses and grant nouns', async () => {
   expect(inside.geographicExclusion).toBeUndefined();
   expect(inside.disqualified).toBeUndefined();
 });
+
+it('settles the second #162 review round', async () => {
+  // Conditions stay inside their sentence; obligations elsewhere still count.
+  expect(fullyForgivable('Fully forgivable loan after inspection. If inspection fails, penalties apply. The principal must be repaid in monthly installments.')).toBe(false);
+  expect(fullyForgivable('Fully forgivable loan after inspection. If inspection fails penalties apply. Principal must be repaid in monthly installments.')).toBe(false);
+  expect(fullyForgivable('Fully forgivable loan after inspection. If inspection fails, the principal and interest must be repaid.')).toBe(true);
+  expect(fullyForgivable('Fully forgivable loan after inspection. Upon default, the principal must be repaid.')).toBe(true);
+  expect(fullyForgivable('Fully forgivable loan after inspection. Principal must be repaid if residency and employment requirements are not met.')).toBe(true);
+  expect(fullyForgivable('Loan with 0% interest, no monthly payments, forgiven in full after five years.')).toBe(true);
+  expect(fullyForgivable('This loan can’t be forgiven in full.')).toBe(false);
+  // Conditional grant offers and grant nouns remain grants.
+  expect(fullyForgivable('No grants are offered without a matching loan. Fully forgivable loan after inspection.')).toBe(false);
+  expect(fullyForgivable('Fully forgivable loan after inspection. State grants are also available.')).toBe(false);
+  expect(fullyForgivable('Fully forgivable loan after inspection. Grant approval letters are required.')).toBe(false);
+  // Labeled SSNs in any common form.
+  for (const ssn of ['my SSN number is 123456789', 'SSN #123456789', 'SSN # 123 45 6789'])
+    expect(fundingTopic(`Find grants for clinics, ${ssn}`), ssn).not.toMatch(/\d/);
+  const tool = grantTools({save() {}}).find(t=>t.name==='review_funding_terms')!;
+  const checks = async (extra: Record<string, unknown>) => ((await tool.execute({sources:[{url:'https://example.org/notice',edition:'current',status:'open',...extra}]})) as {checks:Record<string,unknown>}).checks;
+  for (const area of ['Nonprofits outside California, including those in Nevada, are eligible', 'Applicants outside the U.S. are eligible'])
+    expect((await checks({ area })).geographicExclusion, area).toBeUndefined();
+  for (const qualification of ['No invitation required; missing required certification', 'No invitation received and transcripts not required'])
+    expect((await checks({ qualification })).prerequisiteMissing, qualification).toBe(true);
+});
