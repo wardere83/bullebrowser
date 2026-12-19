@@ -38,8 +38,8 @@ jobs:
           JS
           echo 'configured=true' >> "$GITHUB_OUTPUT"
   evaluate:
-    needs: readiness
-    if: needs.readiness.outputs.configured == 'true'
+    needs: [readiness, funding-400]
+    if: needs.readiness.outputs.configured == 'true' && needs.funding-400.result == 'success'
     # Defaults to hosted Linux. Private installed datasets may require an isolated runner.
     runs-on: ${{ fromJSON(vars.AGENT_EVAL_RUNNER || '"ubuntu-22.04"') }}
     timeout-minutes: 180
@@ -65,3 +65,20 @@ jobs:
           path: ${{ runner.temp }}/candidate.json
           retention-days: 30
           if-no-files-found: warn
+  funding-400:
+    name: Verify both funding platforms
+    needs: readiness
+    runs-on: ${{ fromJSON(vars.AGENT_EVAL_RUNNER || '"ubuntu-22.04"') }}
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: node scripts/funding-400.mjs --test
+      - name: Check revision-bound funding evidence
+        env:
+          FUNDING_400_ADAPTER: ${{ vars.FUNDING_400_ADAPTER }}
+        run: node scripts/funding-400.mjs --release
