@@ -5,7 +5,8 @@ import type { AgentInput } from './types.js';
 import { AGENT_IDENTITY, protectAssistantIdentity } from './product-identity.js';
 import { FUNDING_SCREENS, applyTerminology } from './terminology.js';
 import { isBlockedDestination } from './destinations.js';
-import { isFundingDiscoveryRequest, isGrantSearchService } from './funding-sources.js';
+import { sourceDisplayUrl } from './source-display-url.js';
+import { fundingTopic, hasFinancing, separateGrant, fullyForgivable, isFundingDiscoveryRequest, isGrantSearchService } from './funding-sources.js';
 import { requestIntent } from './intent.js';
 
 type Call = (name: string, input: Record<string, unknown>) => Promise<ToolCallOutcome>;
@@ -289,9 +290,11 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     // A sentence's own punctuation after an address is not part of it.
     const explicitUrls = (message.match(/https?:\/\/[^\s<>]+/g) ?? []).map((url) => url.replace(/[),.;!?]+$/, ''));
     const exploring = input.browserTask === 'explore_page' || (!input.browserTask && (CURRENT_PAGE.test(message) || explicitUrls.length > 0));
-    const query = input.browserTask === 'find_grants' ? `open grants funding ${message}`
-      : input.browserTask === 'research_funder' ? `${message} official grants programs eligibility`
-      : input.browserTask === 'compare_grants' ? `grants funding eligibility ${message}` : message;
+    const discovery = isFundingDiscoveryRequest(message) || ['find_grants', 'research_funder', 'compare_grants'].includes(input.browserTask ?? '');
+    const topic = discovery ? fundingTopic(message) : message;
+    const query = input.browserTask === 'find_grants' ? `open grants funding ${topic}`
+      : input.browserTask === 'research_funder' ? `${topic} official grants programs eligibility`
+      : input.browserTask === 'compare_grants' ? `grants funding eligibility ${topic}` : topic;
     if (exploring && explicitUrls[0]) await run('navigate', { url: explicitUrls[0] });
     const search = !exploring ? await run('web_search', { query, count: 10 }) : null;
     const firstPage = exploring ? await run('read_page') : { url: '', text: '' };
@@ -315,7 +318,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
           candidates.set(url.href, Math.max(candidates.get(url.href) ?? 0, score));
         } catch { /* Ignore unusable links. */ }
       }
-      const options: Array<{ id: string; url: string }> = [];
+      const options: Array<{ id: string; url: string; evidence: string[] }> = [];
       const readUrls = new Set<string>();
       const ranked = [...candidates].sort((a, b) => b[1] - a[1]).slice(0, 10);
       for (const [url] of ranked) {
@@ -325,19 +328,34 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
           const page = await run('read_page', { tabId: String(tab.id) });
           const sourceUrl = String(page.url ?? url).replace(/#.*$/, '');
           if (String(page.text ?? '').trim() && !readUrls.has(sourceUrl)) {
+            const content=String(page.text);
+            if (discovery && (isGrantSearchService(sourceUrl) || !sourceUrl.startsWith('https://') || sourceDisplayUrl(sourceUrl)?.href !== sourceUrl ||
+                (hasFinancing(content) && !fullyForgivable(content) && !separateGrant(content)))) continue;
+            const evidence=discovery ? content.split(/\n+|(?<=[.!?])\s+/)
+              .map(line=>line.trim()).filter(line=>line.length>8 && line.length<300 &&
+                /\b(?:apply|application|deadline|eligible|eligibility|closes?|matching funds|award|submit by)\b/i.test(line) &&
+                !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) &&
+                !hasFinancing(line) && (!hasFinancing(content) || /\bgrants?\b/i.test(line))).slice(0,3) : [];
             readUrls.add(sourceUrl);
-            options.push({ id: String(tab.id), url: sourceUrl });
+            options.push({ id: String(tab.id), url: sourceUrl, evidence });
           }
         } catch (error) {
           if (input.context.signal.aborted || /USER_DECLINED|cancelled|budget/i.test(String(error))) throw error;
           // A blocked source must not prevent checking the remaining results.
         }
       }
+      if (discovery) options.sort((a,b)=>b.evidence.length-a.evidence.length);
       if (options[0]) await run('switch_tab', { tabId: options[0].id });
       report = options.length
         ? `I opened and read ${options.length} source pages in browser tabs. The top result is selected on the left. Review those options there; eligibility and deadlines still need verification.`
         : exploring ? 'I checked this page but found no readable linked options. The page remains open on the left.'
           : 'Search returned no readable verified source pages. Try a more specific funding goal or an official website URL.';
+      if (discovery && options.some(option=>option.evidence.length)) {
+        report = ['Potential opportunities from the pages I read. Eligibility is unverified.',
+          ...options.filter(option=>option.evidence.length).map(option=>
+            [plainMarkdown(option.url), ...option.evidence.map(line=>'> '+plainMarkdown(line))].join('\n')),
+          'Start with the selected notice. Check applicant requirements and the current deadline before preparing documents.'].join('\n\n');
+      }
     }
   } else if (intent === 'chat') {
     report = chatReply(message);
