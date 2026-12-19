@@ -115,9 +115,9 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         working-directory: apps/desktop
         run: xvfb-run -a --server-args="-screen 0 1280x800x24" pnpm exec playwright test --config benchmark.config.ts
-      - name: Keep this run's results for reruns of the same commit
+      - name: Add this run's results to the evidence for reruns of the same commit
         if: always()
-        run: mkdir -p evidence-cache && cp benchmark-results/funding-results.jsonl evidence-cache/funding-results.jsonl 2>/dev/null || true
+        run: mkdir -p evidence-cache && cat benchmark-results/funding-results.jsonl >> evidence-cache/funding-results.jsonl 2>/dev/null || true  # appended: later records update earlier ones
       - if: always()
         uses: actions/cache/save@v4
         with:
@@ -167,9 +167,9 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: pnpm --filter @bullebrowser/mobile exec vitest run src/funding.live.test.ts
-      - name: Keep this run's results for reruns of the same commit
+      - name: Add this run's results to the evidence for reruns of the same commit
         if: always()
-        run: mkdir -p evidence-cache && cp benchmark-results/mobile-funding-results.jsonl evidence-cache/mobile-funding-results.jsonl 2>/dev/null || true
+        run: mkdir -p evidence-cache && cat benchmark-results/mobile-funding-results.jsonl >> evidence-cache/mobile-funding-results.jsonl 2>/dev/null || true  # appended: later records update earlier ones
       - if: always()
         uses: actions/cache/save@v4
         with:

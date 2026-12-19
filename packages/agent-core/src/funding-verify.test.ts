@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error the scenario runner is plain JS shared by both apps
 import { runScenarios } from '../../../benchmarks/scenarios/runner.mjs';
 import {
-  SourceLedger, assessDeadline, canonicalSourceUrl, dateValues, inferFunderType, moneyValues, normalizeSourceText,
+  SourceLedger, assessDeadline, assessEligibility, canonicalSourceUrl, preparationChecklist, dateValues, inferFunderType, moneyValues, normalizeSourceText,
   opportunityNumbers, rankOpportunities, sameOpportunity, trustedEvidence, verifyOpportunity,
 } from './funding-verify.js';
 import { grantTools, groupGrants, grantFromInput, mergeGrants, type GrantOpportunity } from './grants.js';
@@ -81,4 +81,79 @@ it('explains exclusions in plain language for the model', async () => {
   const [tool] = grantTools({ sources: () => new Map(), save: () => {} });
   await expect(tool!.execute({ funder: 'A', website: 'https://a.example.org/g' })).rejects.toThrow(/Not saved: Read the official opportunity page/);
   expect(verifyOpportunity({ funder: 'A', website: 'http://a.example.org' }, { sources: new Map(), today: new Date() }).reason).toBe('invalid_url');
+});
+
+describe('review findings on the verifier', () => {
+  const today = new Date('2026-12-19T12:00:00Z');
+  const url = 'https://agency.example.gov/funding/program/notice';
+  const verify = (text: string, candidate: Record<string, unknown>, organization?: Parameters<typeof assessEligibility>[1]) => {
+    const ledger = new SourceLedger();
+    ledger.add({ url, text });
+    return verifyOpportunity({ funder: 'Example Agency', program: 'Example Program', website: url, sourceUrl: url, ...candidate }, { sources: ledger.sources, today, ...(organization ? { organization } : {}) });
+  };
+
+  it('keeps two notices under one Assistance Listing apart', () => {
+    const a = { id: 'a', funder: 'U.S. Department of Education', program: 'Teacher Pathways', website: 'https://ed.example.gov', sourceUrl: 'https://ed.example.gov/a', opportunityNumbers: ['ALN-84.123', 'ED-2026-AAAA'] };
+    expect(sameOpportunity(a, { ...a, id: 'b', program: 'Rural Literacy', sourceUrl: 'https://ed.example.gov/b', opportunityNumbers: ['ALN-84.123', 'ED-2027-BBBB'] })).toBe(false);
+    expect(sameOpportunity(a, { ...a, id: 'c', sourceUrl: 'https://portal.example.gov/x', opportunityNumbers: ['ED-2026-AAAA'] })).toBe(true);
+  });
+
+  it('scopes an exclusion to its own clause and reads applicant limits exactly', () => {
+    const both = assessEligibility('Nonprofits are eligible, but individuals are not eligible.', { type: 'nonprofit' });
+    expect(both.status).toBe('eligible');
+    expect(both.excludedTypes).toEqual(['individual']);
+    expect(assessEligibility('Eligible applicants are not-for-profit organizations.', { type: 'business' }).status).toBe('ineligible');
+    expect(assessEligibility('Eligible applicants are small businesses with 50 employees or fewer.', { type: 'small_business', employees: 120 }).status).toBe('ineligible');
+    expect(assessEligibility('Eligible applicants are nonprofits with annual revenue under $1 million.', { type: 'nonprofit', annualRevenue: 1_000_000 }).status).toBe('ineligible');
+    expect(assessEligibility('Eligible applicants are nonprofits located in California.', { type: 'nonprofit' }).status).toBe('unverified');
+  });
+
+  it('reads deadlines by role, label and governing amendment', () => {
+    expect(assessDeadline('Application deadline\nNovember 1, 2026', today).status).toBe('closed');
+    expect(assessDeadline('Applications are due November 1, 2026. Final reports are due June 30, 2028.', today).date).toBe('2026-11-01');
+    expect(assessDeadline('The original deadline was March 1, 2027. Amendment 1 extended the deadline to May 1, 2027. Amendment 2 revised the deadline to April 1, 2027.', today).date).toBe('2027-04-01');
+    expect(assessDeadline('This opportunity is forecasted. Applications are due March 15, 2027.', today).status).toBe('forecast');
+    expect(assessDeadline('Applications were due November 1, 2026. Applicants must have an annual budget under $1 million.', today).status).toBe('closed');
+  });
+
+  it('refuses an expired solicitation even when it recurs', () => {
+    const check = verify('Request for Proposals: Annual Janitorial Services. Solicitation Number: RFP-26-0042. This annual solicitation is issued annually. Proposals are due November 1, 2026.', { category: 'procurement', program: 'Annual Janitorial Services RFP' });
+    expect(check.reason).toBe('closed_solicitation');
+  });
+
+  it('accepts only affirmative, source-backed full forgiveness', () => {
+    const page = 'Main Street Forgivable Loan. The loan is fully forgiven after the business maintains employment for five years.';
+    expect(verify('Main Street Loan. The loan is not fully forgivable and must be repaid after five years.', { category: 'forgivable_loan', program: 'Main Street Loan', forgiveness: 'Forgiven after five years of operation' }).decision).toBe('exclude');
+    expect(verify(page, { category: 'forgivable_loan', program: 'Main Street Forgivable Loan', forgiveness: 'Forgiven after one month of operation' }).reason).toBe('forgiveness_conditions_not_in_source');
+    expect(verify(page, { category: 'forgivable_loan', program: 'Main Street Forgivable Loan', forgiveness: 'Forgiven after the business maintains employment for five years' }).decision).toBe('include');
+  });
+
+  it('needs a real grant, its per-applicant amount and its stated deadline', () => {
+    expect(verify('About us. Our foundation was founded in 1950 and serves the region.', { program: 'Invented Program' }).reason).toBe('not_funding');
+    expect(verify('Grant program. $5,000,000 total program funding; maximum individual grant $50,000.', { amount: 'Up to $5,000,000 per applicant' }).reason).toBe('amount_scope');
+    expect(verify('Grant program. Grants of $10,000 are available.', { amount: '$10,000–500,000' }).reason).toBe('amount_not_in_source');
+    expect(verify('Grant program. Applications are due March 15, 2027.', { deadline: 'Rolling' }).reason).toBe('deadline_not_in_source');
+  });
+
+  it('leaves out details the page does not support', () => {
+    const check = verify('Grant program for nonprofits. Eligible applicants are nonprofit organizations. Applications are due March 15, 2027. Contact grants@agency.example.gov.', {
+      eligibility: 'For-profit businesses qualify', contact: 'help@invented.example.com', howToApply: 'Email grants@agency.example.gov',
+    });
+    expect(check.decision).toBe('include');
+    expect(check.unsupportedFields).toEqual(['eligibility', 'contact']);
+  });
+
+  it('lists only documents the source asks for', () => {
+    const items = preparationChecklist('Do not submit letters of support. A budget is not required. Applicants must submit a project narrative.', 'grant').map((entry) => entry.item);
+    expect(items).toEqual(['Project narrative']);
+  });
+
+  it('keeps the latest read of a page and lets a passed deadline end a saved open status', () => {
+    const ledger = new SourceLedger();
+    ledger.add({ url, text: 'Open listing with a long description of the program and how to apply.' });
+    ledger.add({ url, text: 'This solicitation is cancelled.' });
+    expect([...ledger.sources.values()][0]!.text).toBe('This solicitation is cancelled.');
+    const grant = { ...grantFromInput({ funder: 'A', program: 'B', website: url, deadline: 'November 1, 2026' }, today), status: 'open' };
+    expect(groupGrants([grant], today)[0]!.grants[0]!.status).toBe('closed');
+  });
 });

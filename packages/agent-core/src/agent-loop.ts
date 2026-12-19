@@ -821,10 +821,14 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
       }
     }
     if (name === 'extract') {
-      const page = output as { data?: { _sourceUrl?: unknown; _text?: unknown } } | undefined;
-      if (typeof page?.data?._text === 'string' && page.data._text.trim()) {
-        rememberStrategySource(page.data._sourceUrl);
-        if (typeof page.data._sourceUrl === 'string') input.onSourceRead?.({ url: page.data._sourceUrl, text: page.data._text });
+      // Desktop returns _text/_sourceUrl; the phone returns the page text as text and its
+      // address inside document. Both are the page the model was given.
+      const page = output as { data?: { _sourceUrl?: unknown; _text?: unknown; text?: unknown; document?: { url?: unknown; title?: unknown } } } | undefined;
+      const pageText = typeof page?.data?._text === 'string' ? page.data._text : typeof page?.data?.text === 'string' ? page.data.text : '';
+      const pageUrl = typeof page?.data?._sourceUrl === 'string' ? page.data._sourceUrl : page?.data?.document?.url;
+      if (pageText.trim()) {
+        rememberStrategySource(pageUrl);
+        if (typeof pageUrl === 'string') input.onSourceRead?.({ url: pageUrl, ...(typeof page?.data?.document?.title === 'string' ? { title: page.data.document.title } : {}), text: pageText });
       }
     }
     if (name === 'funding_get_opportunity') {

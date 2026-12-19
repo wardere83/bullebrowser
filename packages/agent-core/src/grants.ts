@@ -235,8 +235,10 @@ export function grantTools(host: GrantHost): ApiTool[] {
           sources: host.sources(), organization: host.organization?.(), today: now, existing: host.existing?.(),
         });
         if (check.decision === 'exclude') throw new FundingExclusionError(check);
+        const supported = { ...input };
+        for (const field of check.unsupportedFields ?? []) delete supported[field];
         const grant = grantFromInput({
-          ...input,
+          ...supported,
           category: check.category,
           funderType: check.funderType,
           status: check.status === 'unverified' ? '' : check.status,
@@ -290,7 +292,9 @@ export function groupGrants(grants: readonly GrantOpportunity[], now = new Date(
     const members = grants.filter((grant) => (grant.category ?? 'grant') === category);
     const ranked = rankOpportunities(members.map((grant) => {
       const deadline = assessDeadline(grant.deadline === NOT_STATED ? '' : `Deadline: ${grant.deadline}`, now);
-      const status = STATUSES.includes(grant.status as OpportunityStatus) ? grant.status as OpportunityStatus : deadline.status;
+      // A saved "open" stays open only until its deadline passes.
+      const saved = STATUSES.includes(grant.status as OpportunityStatus) ? grant.status as OpportunityStatus : undefined;
+      const status = !saved || (saved === 'open' && deadline.status === 'closed') ? deadline.status : saved;
       return {
         grant, id: grant.id, program: grant.program, funder: grant.funder, focusAreas: grant.focusAreas,
         eligibility: grant.eligibility, sourceUrl: grant.sourceUrl, website: grant.website, status,
@@ -298,7 +302,7 @@ export function groupGrants(grants: readonly GrantOpportunity[], now = new Date(
         statedFields: (['eligibility', 'amount', 'deadline', 'howToApply'] as const).filter((key) => grant[key] !== NOT_STATED).length,
       };
     }), query);
-    return { category, label: CATEGORY_LABELS[category], grants: ranked.map((entry) => entry.grant) };
+    return { category, label: CATEGORY_LABELS[category], grants: ranked.map((entry) => (entry.grant.status && entry.grant.status !== entry.status ? { ...entry.grant, status: entry.status } : entry.grant)) };
   }).filter((group) => group.grants.length);
 }
 
