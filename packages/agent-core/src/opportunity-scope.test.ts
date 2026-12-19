@@ -150,6 +150,15 @@ it('removes complete labeled phone and account numbers before public searches', 
   expect(account).not.toMatch(/1234|5678|9012|3456/);
 });
 
+it('preserves phone and email topics while removing explicit contact fields', () => {
+  for (const topic of ['phone system upgrades', 'email marketing', 'mobile phone services']) {
+    expect(fundingSearchQuery(`Find grants for ${topic}`, true)).toMatch(`grants for ${topic} official grant`);
+  }
+  for (const contact of ['my email is person@example.org', 'email: person@example.org', 'phone: 4155550123', 'password:privatevalue', 'our password is privatevalue']) {
+    expect(fundingTopic(`Find grants for phone system upgrades. ${contact}`)).toMatch(/^grants for phone system upgrades\.?$/);
+  }
+});
+
 it('keeps a bid-only search on procurement guidance when grants are excluded', () => {
   expect(fundingQueryKind('city bids, no grants')).toBe('procurement');
   expect(fundingSearchQuery('Find city bids, no grants', true)).toContain('official solicitation bid opportunity');

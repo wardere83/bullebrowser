@@ -193,16 +193,18 @@ function removeLabeledPrivateValues(text: string): string {
     }
     const numberStart = end;
     while (end < value.length && /[\d\s+().-]/.test(value[end]!)) end++;
-    if (end > numberStart) value = `${value.slice(0, match.index)}${value.slice(end)}`;
-    label.lastIndex = 0;
+    if (/\d/.test(value.slice(numberStart, end))) {
+      value = `${value.slice(0, match.index)}${value.slice(end)}`;
+      label.lastIndex = 0;
+    }
   }
   return value;
 }
 
 export function fundingTopic(request: string): string {
   return removeLabeledPrivateValues(request)
+    .replace(/\b(?:(?:my|our)\s+(?:email|e-mail|phone|ein|tax id|password|account number)(?:\s+address)?(?:\s+is\b|\s*[:=])?|(?:email|e-mail|phone|ein|tax id|password|account number)(?:\s+address)?(?:\s+is\b|\s*[:=]))(?:\s*\S+)?/gi, ' ')
     .replace(/\S+@\S+|https?:\/\/\S+|\b\d{2}-\d{7}\b|\b\d{10}\b|\b\d{3}[ .-]\d{3}[ .-]\d{4}\b/gi, ' ')
-    .replace(/\b(?:my |our )?(?:email|e-mail|phone|ein|tax id|password|account number)\s*(?:address\s*)?(?:is|:|=)?\s*\S*/gi, ' ')
     .replace(/\b(?:and |then )?(?:show|give|tell|list|include|provide|save|summari[sz]e|draft|write|rank|explain|return|send)\s+(?:me |us )?(?:the |a |their )?(?:application links?|deadlines?|links?|results?|proposals?|summary|table|next steps?|them|these|how to apply)(?:\s+(?:and|with)\s+(?:the |their )?(?:application links?|deadlines?|links?|amounts?|eligibility|summary))?\b/gi, ' ')
     .replace(/^\s*(?:(?:please|hi|hello|hey)[,\s]+)?(?:(?:could|can|would|will) you\s+(?:please\s+)?)?(?:help (?:me|us)\s+(?:to\s+)?)?(?:please\s+)?(?:find|search(?: the web)?(?: for)?|look for|show me|get me|locate|identify|i(?:'m| am) looking for|i (?:need|want)(?: to find)?|we (?:need|want)(?: to find)?)\s+(?:me |us )?/i, '')
     .replace(/\s+that (?:we|i) can apply for\b/gi, ' ')
