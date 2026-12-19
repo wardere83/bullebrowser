@@ -26,6 +26,8 @@ concurrency:
 
 jobs:
   signed-release:
+    needs: funding-400
+    if: ${{ !cancelled() && (!inputs.upload || needs.funding-400.result == 'success') }}
     name: Verify a signed iPhone and iPad release
     runs-on: xcode-27
     timeout-minutes: 45
@@ -326,3 +328,20 @@ jobs:
                            'The cleanup result above records removal of private temporary files. '
                            'This workflow does not configure tester groups, submit beta/App Review or publish the app.\n')
           PY
+  funding-400:
+    name: Verify both funding platforms
+    if: inputs.upload && github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(vars.AGENT_EVAL_RUNNER || '"ubuntu-22.04"') }}
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: node scripts/funding-400.mjs --test
+      - name: Check revision-bound funding evidence
+        env:
+          FUNDING_400_ADAPTER: ${{ vars.FUNDING_400_ADAPTER }}
+        run: node scripts/funding-400.mjs --release
