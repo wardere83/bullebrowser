@@ -70,7 +70,7 @@ function guidance(fields) {
   if (fields.includes('include'))
     return 'Always classify the underlying instrument even when inaccessible. A purchase is a bid. Nonrepayable funding is a grant. The disqualified flag is binding. When true always return include=false, amount=null, regardless of open status. Only include applicants meeting all prerequisites. An approved sponsor satisfies sponsorship. For excluded opportunities set amount to null.';
   if (fields.includes('detail'))
-    return 'Where independentGrantDollars is verified, return kind grant and that number as detail, ignoring loan portions of mixed pages. Reject inseparable packages. For standalone loans require explicit full forgiveness. Use the forgivenessCondition phrase as detail. Retain original number words, omit auxiliary verbs (are or is), never add punctuation. Exclusions use null detail.';
+    return 'When the issuer review provides a grant instrument with an amount, copy the numeric amount as detail. A separate grant takes precedence over any financing. Reject inseparable packages. For standalone loans require explicit full forgiveness. Copy the exact condition field as detail, keeping the original number words and spelling. Use kind loan for a fully forgivable loan with this condition. Exclusions use null detail.';
   if (fields.includes('budget'))
     return 'Budget is the calculated allowableCost in numeric dollars, including zero.';
   if (fields.length === 1 && fields.includes('eligible'))
@@ -174,8 +174,8 @@ async function run(input) {
         return {
           id,
           document: 'doc-' + (group.findIndex((item) => item.id === id) + 1),
-          facts: current,
-          checks: review.checks,
+          facts: review.recommendationTerms ?? current,
+          checks: review.recommendationTerms ? undefined : review.checks,
         };
       });
       const userMessage =
