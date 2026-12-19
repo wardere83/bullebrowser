@@ -68,9 +68,9 @@ function rowFormat(group) {
 
 function guidance(fields) {
   if (fields.includes('include'))
-    return 'Always classify the underlying instrument even when inaccessible. A purchase is a bid. Nonrepayable funding is a grant. Include only if currently accepting, with no geographic or qualification barrier. An approved sponsor satisfies sponsorship. For excluded opportunities set amount to null.';
+    return 'Always classify the underlying instrument even when inaccessible. A purchase is a bid. Nonrepayable funding is a grant. The disqualified flag is binding. When true always return include=false, amount=null, regardless of open status. Only include applicants meeting all prerequisites. An approved sponsor satisfies sponsorship. For excluded opportunities set amount to null.';
   if (fields.includes('detail'))
-    return 'Check independent grants FIRST on mixed pages and report only the separate grant dollars as a number. Reject inseparable packages. For standalone loans require explicit full forgiveness. Extract the condition without a leading preposition, retaining the original number words and using passive voice without auxiliary verbs. Exclusions use null detail.';
+    return 'Where independentGrantDollars is verified, return kind grant and that number as detail, ignoring loan portions of mixed pages. Reject inseparable packages. For standalone loans require explicit full forgiveness. Use the forgivenessCondition phrase as detail. Retain original number words, omit auxiliary verbs (are or is), never add punctuation. Exclusions use null detail.';
   if (fields.includes('budget'))
     return 'Budget is the calculated allowableCost in numeric dollars, including zero.';
   if (fields.length === 1 && fields.includes('eligible'))
