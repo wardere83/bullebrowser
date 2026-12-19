@@ -2,76 +2,131 @@
 
 import Link from 'next/link';
 import { product } from '@bullebrowser/brand-tokens';
-import { AgentPanel } from '@/components/AgentPanel';
+import { BrowserWalkthrough } from '@/components/BrowserWalkthrough';
+import { AppBenefits, AppAudiences } from '@/components/AppBenefits';
+import { ArrowLink } from '@/components/ArrowLink';
+import { BrandFilm } from '@/components/BrandFilm';
+import { Eyebrow } from '@/components/Eyebrow';
+import { keepCase } from '@/components/KeepCase';
+import { Reveal } from '@/components/Reveal';
+import { button, heading, lead } from '@/components/styles';
 import { useT } from '@/lib/i18n';
 
-const SKILL_KEYS = ['page', 'nav', 'flow'] as const;
-
+// Start with the app and its value, then show how it supports businesses and CBOs.
 export default function HomePage() {
   const t = useT();
+
   return (
     <>
-      {/* Hero: copy alongside the live agent panel. */}
-      <section className="border-b border-line bg-surface-light">
-        <div className="mx-auto grid max-w-6xl items-center gap-12 px-6 py-20 md:grid-cols-[1.05fr_1fr] md:py-28">
-          <div>
-            <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-line bg-surface-light px-3 py-1 text-xs tracking-wide text-ink-secondary">
-              <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-              {t('home.badge')} {product.vendor}
-            </div>
-            <h1 className="text-4xl font-semibold leading-[1.05] tracking-tight sm:text-5xl md:text-6xl">
+      {/* White introduction, with the navy film as the visual focal point. */}
+      <section className="relative overflow-hidden bg-white text-ink-primary">
+        <div className="relative mx-auto max-w-7xl px-6 pb-12 pt-20 text-center md:pb-16 md:pt-28">
+          <Reveal>
+            <p className="inline-flex items-center gap-2 rounded-full border border-line bg-white px-3 py-1 text-xs tracking-wide text-ink-secondary">
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-primary"
+                style={{ animation: 'soft-pulse 1.8s ease-in-out infinite' }}
+              />
+              {t('home.badge')}
+            </p>
+          </Reveal>
+          <Reveal delay={80}>
+            <h1 className="mx-auto mt-6 max-w-5xl text-5xl font-semibold leading-[1.08] tracking-tighter sm:text-6xl lg:text-7xl">
               {t('home.h1')}
             </h1>
-            <p className="mt-6 max-w-md text-lg leading-relaxed text-ink-secondary">
+          </Reveal>
+          <Reveal delay={160}>
+            <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-ink-secondary">
               {t('home.sub')}
             </p>
-          </div>
-
-          <AgentPanel />
+          </Reveal>
+          <Reveal delay={240}>
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+              <Link href="/download" className={button.primary}>
+                {t('cta.download')}
+              </Link>
+              <Link href="/features" className={`${button.secondary} border border-line`}>
+                {t('home.cta.app')}
+              </Link>
+            </div>
+          </Reveal>
+          <p className="mt-6 text-xs tracking-wide text-ink-secondary">{t('home.platforms')}</p>
+        </div>
+        <div className="relative mx-auto max-w-[1280px] px-4 pb-20 sm:px-6 md:pb-28">
+          <Reveal delay={360}>
+            <BrandFilm />
+          </Reveal>
         </div>
       </section>
 
-      {/* Three agentic skills. */}
-      <section className="bg-surface-dark text-ink-inverse">
-        <div className="mx-auto max-w-6xl px-6 py-20 md:py-28">
-          <div className="text-xs font-semibold uppercase tracking-widest text-primary">
-            {t('home.skills.eyebrow')}
+      <BrowserWalkthrough />
+
+      <section className="border-y border-line bg-white py-20 md:py-24">
+        <div className="mx-auto max-w-6xl px-6">
+          <Reveal>
+            <Eyebrow>{t('app.eyebrow')}</Eyebrow>
+            <h2 className={heading.section}>{t('app.value.h2')}</h2>
+            <p className={lead}>{t('app.value.body')}</p>
+          </Reveal>
+          <AppBenefits />
+          <Reveal>
+            <ArrowLink href="/features" className="mt-8">
+              {t('home.cta.app')}
+            </ArrowLink>
+          </Reveal>
+        </div>
+      </section>
+
+      <AppAudiences />
+
+      <section className="border-y border-line bg-white text-ink-primary">
+        <div className="mx-auto grid max-w-6xl gap-10 px-6 py-20 md:grid-cols-[1.2fr_1fr] md:py-28">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-ink-secondary">
+              {keepCase(t('company.eyebrow'))}
+            </p>
+            <h2 className="mt-5 text-3xl font-semibold tracking-tight md:text-4xl">
+              {t('company.h2')}
+            </h2>
           </div>
-          <h2 className="mt-3 max-w-2xl text-3xl font-semibold tracking-tight sm:text-4xl">
-            {t('home.skills.h2')}
-          </h2>
-          <p className="mt-4 max-w-2xl text-[15px] leading-relaxed text-ink-inverse/80">
-            {t('home.skills.body')}
-          </p>
-          <div className="mt-14 grid gap-x-12 gap-y-10 sm:grid-cols-3">
-            {SKILL_KEYS.map((k) => (
-              <div key={k}>
-                <h3 className="text-lg font-semibold">{t(`skill.${k}.title`)}</h3>
-                <p className="mt-1 text-[15px] font-medium text-ink-inverse">{t(`skill.${k}.lede`)}</p>
-                <p className="mt-2 text-[15px] leading-relaxed text-ink-inverse/80">{t(`skill.${k}.body`)}</p>
+          <div>
+            <p className="text-base leading-relaxed text-ink-secondary">{t('company.body')}</p>
+            <div className="mt-7 flex flex-wrap gap-6">
+              <ArrowLink href="/about">{t('company.cta')}</ArrowLink>
+              <a
+                className="text-sm font-semibold text-ink-primary underline underline-offset-4"
+                href={`mailto:${product.contactEmail}`}
+              >
+                {product.contactEmail}
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Privacy — a clean white statement card. */}
+      <section className="bg-surface-light py-20 md:py-24">
+        <div className="mx-auto max-w-4xl px-6">
+          <Reveal>
+            <div className="rounded-3xl border border-line bg-white p-8 text-center shadow-sm md:p-12">
+              <h2 className="text-3xl font-bold tracking-tight text-ink-primary sm:text-4xl">
+                {t('privacy.h2')}
+              </h2>
+              <p className="mx-auto mt-5 max-w-2xl text-lg leading-relaxed text-ink-secondary">
+                {t('privacy.body')}
+              </p>
+              <p className="mx-auto mt-4 max-w-2xl text-sm leading-relaxed text-ink-secondary">
+                {t('app.assistant')}
+              </p>
+              <div className="mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-4">
+                <Link href="/download" className={button.primary}>
+                  {t('cta.download')}
+                </Link>
+                <ArrowLink href="/privacy">{t('privacy.more')}</ArrowLink>
               </div>
-            ))}
-          </div>
-          <div className="mt-12">
-            <Link
-              href="/features"
-              className="text-sm font-medium text-primary underline-offset-4 hover:underline"
-            >
-              {t('home.skills.explore')}
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* Privacy. */}
-      <section className="border-t border-line">
-        <div className="mx-auto max-w-3xl px-6 py-20 text-center md:py-28">
-          <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">
-            {t('home.privacy.h2')}
-          </h2>
-          <p className="mx-auto mt-5 max-w-xl text-lg leading-relaxed text-ink-secondary">
-            {t('home.privacy.body')}
-          </p>
+            </div>
+          </Reveal>
         </div>
       </section>
     </>

@@ -1,36 +1,157 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const repoOwner = process.env.NEXT_PUBLIC_REPO_OWNER || 'wardere83';
-const repoName = process.env.NEXT_PUBLIC_REPO_NAME || 'bullebrowser';
+// The Worker streams files from the downloads-only mirror.
+const downloadsRepoName = process.env.RELEASE_DOWNLOADS_REPO || 'bullebrowser-downloads';
+const downloadHost = 'https://dl.bullebrowser.com';
 const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
+// Deploys opt in to failing the build when release data is unavailable.
+const strict = process.env.RELEASE_MANIFEST_STRICT === '1';
+const MAX_ATTEMPTS = 3;
+const RETRY_BASE_MS = 2_000;
 
-const headers = {
-  Accept: 'application/vnd.github+json',
-  ...(token ? { Authorization: `Bearer ${token}` } : {}),
-};
-
-const url = `https://api.github.com/repos/${repoOwner}/${repoName}/releases?per_page=15`;
+const releasesUrl = (name) => `https://api.github.com/repos/${repoOwner}/${name}/releases?per_page=15`;
 const outDir = path.resolve('public');
+// Public: what the download page shows (versions, sizes, dates). It names no
+// host, repository or release notes, because anyone can open it.
 const outFile = path.join(outDir, 'releases-manifest.json');
+// Build input containing the public Worker URL for each installer.
+const sourcesFile = path.resolve('.release-downloads.json');
 
-async function main() {
-  const res = await fetch(url, { headers });
-  if (!res.ok) {
-    throw new Error(`Failed to fetch releases: ${res.status} ${res.statusText}`);
+export const FILES = [
+  'mac-arm64',
+  'mac-x64',
+  'win-x64',
+  'win-arm64',
+  'linux-x64',
+  'linux-arm64',
+  'checksums',
+];
+
+function classify(name) {
+  const n = name.toLowerCase();
+  if (n.endsWith('.blockmap') || n.endsWith('.yml')) return null;
+  if (/checksum/.test(n)) return 'checksums';
+  if (n.endsWith('.dmg')) return n.includes('arm64') ? 'mac-arm64' : 'mac-x64';
+  if (n.endsWith('.exe')) {
+    if (n.includes('arm64')) return 'win-arm64';
+    // The combined Windows installer carries both architectures; prefer the
+    // x64-only one when the release has it.
+    return 'win-x64';
   }
-
-  const releases = await res.json();
-  await mkdir(outDir, { recursive: true });
-  await writeFile(
-    outFile,
-    `${JSON.stringify({ generatedAt: new Date().toISOString(), releases }, null, 2)}\n`,
-    'utf8',
-  );
-  console.log(`Wrote ${outFile}`);
+  if (n.endsWith('.appimage')) return n.includes('arm64') ? 'linux-arm64' : 'linux-x64';
+  return null;
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+// Newest release first; each file comes from the newest release that has it.
+export function summarize(releases) {
+  const published = releases
+    .filter((r) => !r.draft)
+    .sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime());
+  const latest = published[0] ?? null;
+  const files = {};
+  const sources = {};
+  for (const rel of published) {
+    // The best file of each kind in this release. Windows ships a combined
+    // installer beside the x64 one; the x64 one is preferred when present.
+    const best = {};
+    for (const asset of rel.assets ?? []) {
+      const key = classify(asset.name);
+      if (!key) continue;
+      const preferred = key !== 'win-x64' || /x64/i.test(asset.name);
+      if (!best[key] || (preferred && !best[key].preferred)) best[key] = { asset, preferred };
+    }
+    for (const [key, { asset }] of Object.entries(best)) {
+      if (files[key]) continue;
+      // Checksums only describe the release they ship with.
+      if (key === 'checksums' && rel !== latest) continue;
+      files[key] = { size: asset.size, tag: rel.tag_name };
+      sources[key] = `${downloadHost}/${encodeURIComponent(rel.tag_name)}/${encodeURIComponent(asset.name)}`;
+    }
+  }
+  return {
+    manifest: {
+      generatedAt: new Date().toISOString(),
+      latestTag: latest?.tag_name ?? null,
+      publishedAt: latest?.published_at ?? null,
+      files,
+    },
+    sources,
+  };
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const isTransient = (status) => status === 429 || status === 403 || status >= 500;
+
+// Resolves to null when the repository does not exist (yet) or is not public.
+async function fetchReleases(url, { missingOk = false } = {}) {
+  let useToken = Boolean(token);
+  let lastError;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          ...(useToken ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+      if (res.ok) return await res.json();
+      if (missingOk && res.status === 404) return null;
+      lastError = new Error(`Failed to fetch releases: ${res.status} ${res.statusText}`);
+      // A rejected token must not block a public read: retry anonymously.
+      if (res.status === 401 && useToken) {
+        useToken = false;
+        continue;
+      }
+      if (!isTransient(res.status)) break;
+    } catch (error) {
+      lastError = error;
+    }
+    if (attempt < MAX_ATTEMPTS) await sleep(RETRY_BASE_MS * 2 ** (attempt - 1));
+  }
+  throw lastError;
+}
+
+// True when the download address is live and answering.
+async function hostAnswers(host) {
+  if (!host) return false;
+  try {
+    const res = await fetch(`${host}/health`, { signal: AbortSignal.timeout(10_000) });
+    return res.ok && (await res.text()).trim() === 'ok';
+  } catch {
+    return false;
+  }
+}
+
+async function main() {
+  let releases = [];
+  try {
+    if (await hostAnswers(downloadHost)) {
+      releases = (await fetchReleases(releasesUrl(downloadsRepoName), { missingOk: true })) ?? [];
+    } else {
+      console.warn('[release-manifest] Download address unavailable. Publishing without installer links.');
+    }
+  } catch (error) {
+    if (strict) throw error;
+    // A stale file must not survive, and a missing one must not block local
+    // builds: the download page then says the list is unavailable.
+    await rm(outFile, { force: true });
+    await rm(sourcesFile, { force: true });
+    console.warn(`[release-manifest] ${error?.message ?? error}. Skipping manifest; the download page will say the list is unavailable.`);
+    return;
+  }
+  const { manifest, sources } = summarize(releases);
+  await mkdir(outDir, { recursive: true });
+  await writeFile(outFile, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  await writeFile(sourcesFile, `${JSON.stringify(sources, null, 2)}\n`, 'utf8');
+  console.log(`Wrote ${outFile} and ${sourcesFile}`);
+}
+
+// Run only when invoked directly, so a test can import summarize().
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

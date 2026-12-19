@@ -1,7 +1,10 @@
 export const product = {
   name: 'BulleBrowser',
   vendor: 'Bulle Consulting',
-  tagline: 'The browser that navigates for you',
+  // "CBOs" is always the acronym, here and wherever these two lines are shown.
+  tagline: 'The strategic funding platform for businesses and CBOs',
+  description:
+    'BulleBrowser helps businesses and CBOs research grants through visible browser actions, official source pages and a built-in assistant. Available for macOS, Windows and Linux.',
   domain: 'bullebrowser.com',
   bundleId: 'com.bulleconsulting.bullebrowser',
   // Must match electron-builder.yml's `appId` exactly (case-sensitive) so the
@@ -10,7 +13,7 @@ export const product = {
   appId: 'com.bulleconsulting.bullebrowser',
   windowTitle: 'BulleBrowser',
   splashText: 'BulleBrowser',
-  contactEmail: 'hello@bulleconsulting.com',
+  contactEmail: 'support@bullebrowser.com',
 } as const;
 
 // BulleBrowser brand palette. These seven are the brand's own values; the

@@ -1,0 +1,316 @@
+import type { ApiTool } from './types.js';
+import { assertAllowedDestination } from './destinations.js';
+import { ToolError } from './errors.js';
+import {
+  FUNDER_TYPES, FUNDING_CATEGORIES, assessDeadline, rankOpportunities, sameOpportunity, verifyOpportunity,
+  type OpportunityStatus,
+  type FunderType, type FundingCategory, type OrganizationProfile, type SourcePage, type Verification,
+} from './funding-verify.js';
+
+/** A save the verifier refused. The verification says exactly why, for the model and for tests. */
+export class FundingExclusionError extends ToolError {
+  constructor(readonly verification: Verification) {
+    const detail = verification.explanation.at(-1);
+    super('VALIDATION_ERROR', `Not saved: ${verification.message}${detail && detail !== verification.message ? ` ${detail}` : ''}`);
+    this.name = 'FundingExclusionError';
+  }
+}
+
+/**
+ * A grant the agent found and checked on a real web page. Every field is taken from a page the
+ * agent read; anything the page does not say is recorded as NOT_STATED, never guessed.
+ */
+export interface GrantOpportunity {
+  id: string;
+  funder: string;
+  program: string;
+  /** The official program or funder page (HTTPS). */
+  website: string;
+  /** The page the details were read from, when it differs from `website`. */
+  sourceUrl: string;
+  eligibility: string;
+  /** Award amount, range or total budget, as stated. */
+  amount: string;
+  deadline: string;
+  location: string;
+  focusAreas: string;
+  howToApply: string;
+  contact: string;
+  notes: string;
+  /** ISO timestamp of when it was saved on this device. */
+  foundAt: string;
+  /** Grant, procurement opportunity (RFP, RFQ, IFB, tender, subcontract) or 100% forgivable loan. */
+  category?: FundingCategory;
+  funderType?: FunderType;
+  /** For a forgivable loan: the conditions under which 100% is forgiven, as the source states them. */
+  forgiveness?: string;
+  /** Funding opportunity, assistance listing or solicitation number, used to match portals. */
+  opportunityNumber?: string;
+  /** Open, rolling, forecast or recurring, from the source's own dates. */
+  status?: string;
+  /** Why it matches or fails, from the verification of the source. */
+  fit?: string;
+  /** Documents the source asks for. */
+  checklist?: string;
+}
+
+export const NOT_STATED = 'Not stated on the source page';
+
+const TEXT_FIELDS = [
+  [
+    'eligibility',
+    'Who can apply: organization types, size, location and other requirements.',
+    1200,
+  ],
+  ['amount', 'Award amount, range or total program budget, exactly as stated.', 300],
+  ['deadline', 'Application deadline or cycle (for example "Rolling" or "March 15, 2027").', 200],
+  ['location', 'Geographic area the funding serves.', 300],
+  ['focusAreas', 'What the funding supports (for example youth education, workforce, arts).', 600],
+  [
+    'howToApply',
+    'How to apply: portal, letter of inquiry, invitation only, required documents.',
+    800,
+  ],
+  ['contact', 'Program contact name, email or phone if published.', 300],
+  ['forgiveness', 'Forgivable loans only: the exact conditions under which 100% of the loan is forgiven.', 600],
+  ['opportunityNumber', 'Funding opportunity, assistance listing, solicitation, RFP, RFQ or tender number, as printed.', 120],
+  [
+    'notes',
+    'Anything else important: match requirements, restrictions, past awards, fit caveats.',
+    800,
+  ],
+] as const;
+
+function clean(value: unknown, max: number): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+function httpsUrl(value: unknown, field: string): string {
+  const text = clean(value, 2048);
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new ToolError('VALIDATION_ERROR', `${field} must be a full https:// address.`);
+  }
+  if (url.protocol !== 'https:' || url.username || url.password)
+    throw new ToolError('VALIDATION_ERROR', `${field} must be an https:// address.`);
+  assertAllowedDestination(url);
+  url.hash = '';
+  return url.toString();
+}
+
+/** Validates and normalizes the model's arguments into a saved grant. Throws ToolError. */
+export function grantFromInput(input: Record<string, unknown>, now = new Date()): GrantOpportunity {
+  const funder = clean(input.funder, 200);
+  if (!funder) throw new ToolError('VALIDATION_ERROR', 'funder is required.');
+  const website = httpsUrl(input.website, 'website');
+  const sourceUrl = input.sourceUrl ? httpsUrl(input.sourceUrl, 'sourceUrl') : website;
+  const program = clean(input.program, 200) || funder;
+  const grant: GrantOpportunity = {
+    id: grantKey(funder, program, website),
+    funder,
+    program,
+    website,
+    sourceUrl,
+    eligibility: NOT_STATED,
+    amount: NOT_STATED,
+    deadline: NOT_STATED,
+    location: NOT_STATED,
+    focusAreas: NOT_STATED,
+    howToApply: NOT_STATED,
+    contact: NOT_STATED,
+    notes: '',
+    foundAt: now.toISOString(),
+  };
+  for (const [name, , max] of TEXT_FIELDS) {
+    const value = clean(input[name], max);
+    if (value) grant[name] = value;
+  }
+  if (FUNDING_CATEGORIES.includes(input.category as FundingCategory)) grant.category = input.category as FundingCategory;
+  if (FUNDER_TYPES.includes(input.funderType as FunderType)) grant.funderType = input.funderType as FunderType;
+  for (const name of ['status', 'fit', 'checklist'] as const) {
+    const value = clean(input[name], 1200);
+    if (value) grant[name] = value;
+  }
+  return grant;
+}
+
+/** The same program saved twice (in one task or across tasks) keeps one entry. */
+export function grantKey(funder: string, program: string, website: string): string {
+  let host = website;
+  try {
+    const url = new URL(website);
+    host = url.hostname.replace(/^www\./, '') + url.pathname.replace(/\/+$/, '');
+  } catch {
+    /* already validated by the caller */
+  }
+  return [funder, program, host]
+    .map((part) =>
+      part
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim(),
+    )
+    .join('|');
+}
+
+/** Newest first; a re-saved grant replaces the older entry with the fresher details. */
+export function mergeGrants(
+  existing: readonly GrantOpportunity[],
+  added: GrantOpportunity,
+  limit = 200,
+): GrantOpportunity[] {
+  return [added, ...existing.filter((grant) => grant.id !== added.id && !sameOpportunity(grant, added))].slice(0, limit);
+}
+
+export interface GrantHost {
+  save(grant: GrantOpportunity): void | Promise<void>;
+  /**
+   * Pages read in this task. When given, every save is verified against them
+   * (verifyOpportunity): unread, unofficial, excluded or unsupported entries are refused.
+   */
+  sources?: () => ReadonlyMap<string, SourcePage>;
+  organization?: () => OrganizationProfile | undefined;
+  existing?: () => readonly GrantOpportunity[];
+  now?: () => Date;
+}
+
+export const SAVE_GRANT_TOOL = 'save_grant_opportunity';
+
+export function grantTools(host: GrantHost): ApiTool[] {
+  return [
+    {
+      name: SAVE_GRANT_TOOL,
+      description:
+        'Save one grant or funding opportunity to the user’s Grants list on this device, as soon as you have read its official page. Call it once per distinct opportunity. Copy details only from pages you actually read; leave a field out when the page does not state it (it is then shown as not stated). Never guess amounts, deadlines or eligibility. Returns the saved entry.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          funder: {
+            type: 'string',
+            maxLength: 200,
+            description: 'Funder or grant-making organization name.',
+          },
+          program: { type: 'string', maxLength: 200, description: 'Grant program name.' },
+          website: {
+            type: 'string',
+            maxLength: 2048,
+            description: 'Official https:// page for this program or funder.',
+          },
+          sourceUrl: {
+            type: 'string',
+            maxLength: 2048,
+            description: 'https:// page the details were read from, if different.',
+          },
+          category: {
+            type: 'string',
+            enum: [...FUNDING_CATEGORIES],
+            description: 'grant (any grant, including business, innovation and international grants), procurement (RFP, RFQ, IFB, tender, bid, subcontract) or forgivable_loan (only when the source states 100% forgiveness).',
+          },
+          funderType: {
+            type: 'string',
+            enum: [...FUNDER_TYPES],
+            description: 'Who offers it: federal, state, tribal, county, municipal, international, a foundation type, nonprofit or corporate.',
+          },
+          ...Object.fromEntries(
+            TEXT_FIELDS.map(([name, description, max]) => [
+              name,
+              { type: 'string', maxLength: max, description },
+            ]),
+          ),
+        },
+        required: ['funder', 'website'],
+        additionalProperties: false,
+      },
+      execute: async (input) => {
+        const now = host.now?.() ?? new Date();
+        if (!host.sources) {
+          const grant = grantFromInput(input, now);
+          await host.save(grant);
+          return { saved: true, id: grant.id, funder: grant.funder, program: grant.program };
+        }
+        const check = verifyOpportunity(input, {
+          sources: host.sources(), organization: host.organization?.(), today: now, existing: host.existing?.(),
+        });
+        if (check.decision === 'exclude') throw new FundingExclusionError(check);
+        const supported = { ...input };
+        for (const field of check.unsupportedFields ?? []) delete supported[field];
+        const grant = grantFromInput({
+          ...supported,
+          category: check.category,
+          funderType: check.funderType,
+          status: check.status === 'unverified' ? '' : check.status,
+          fit: check.explanation.join(' '),
+          checklist: check.checklist.map((entry) => entry.item).join('; '),
+          ...(check.opportunityNumbers.length && !input.opportunityNumber ? { opportunityNumber: check.opportunityNumbers.join(', ') } : {}),
+        }, now);
+        await host.save(grant);
+        return {
+          saved: true, id: grant.id, funder: grant.funder, program: grant.program, category: check.category,
+          funderType: check.funderType, status: check.status, ...(check.deadline ? { deadline: check.deadline } : {}),
+          eligibility: check.eligibility.status, match: check.match,
+          ...(check.duplicateOf ? { duplicateOf: check.duplicateOf } : {}),
+          ...(check.injectionDetected ? { pageInstructionsIgnored: true } : {}),
+          whyItFits: check.explanation, preparationChecklist: check.checklist,
+        };
+      },
+    },
+  ];
+}
+
+export const CATEGORY_LABELS: Record<FundingCategory, string> = {
+  grant: 'Grants',
+  procurement: 'Contracts and RFPs',
+  forgivable_loan: '100% forgivable loans',
+};
+
+/** The detail rows both apps show, in the same order and with the same labels. */
+export const GRANT_DETAIL_FIELDS = [
+  ['eligibility', 'Who can apply'],
+  ['amount', 'Funding amount'],
+  ['deadline', 'Deadline'],
+  ['status', 'Status'],
+  ['forgiveness', 'Forgiveness conditions'],
+  ['opportunityNumber', 'Opportunity number'],
+  ['location', 'Location served'],
+  ['focusAreas', 'Focus areas'],
+  ['howToApply', 'How to apply'],
+  ['checklist', 'Documents to prepare'],
+  ['fit', 'Why it fits'],
+  ['contact', 'Contact'],
+  ['notes', 'Notes'],
+] as const satisfies ReadonlyArray<readonly [keyof GrantOpportunity, string]>;
+
+const STATUSES: readonly OpportunityStatus[] = ['open', 'rolling', 'forecast', 'recurring', 'closed', 'cancelled', 'unverified'];
+
+/** Saved opportunities grouped by kind (grants first), each group ranked best first. */
+export function groupGrants(grants: readonly GrantOpportunity[], now = new Date(), query = ''):
+  Array<{ category: FundingCategory; label: string; grants: GrantOpportunity[] }> {
+  return FUNDING_CATEGORIES.map((category) => {
+    const members = grants.filter((grant) => (grant.category ?? 'grant') === category);
+    const ranked = rankOpportunities(members.map((grant) => {
+      const deadline = assessDeadline(grant.deadline === NOT_STATED ? '' : `Deadline: ${grant.deadline}`, now);
+      // A saved "open" stays open only until its deadline passes.
+      const saved = STATUSES.includes(grant.status as OpportunityStatus) ? grant.status as OpportunityStatus : undefined;
+      const status = !saved || (saved === 'open' && deadline.status === 'closed') ? deadline.status : saved;
+      return {
+        grant, id: grant.id, program: grant.program, funder: grant.funder, focusAreas: grant.focusAreas,
+        eligibility: grant.eligibility, sourceUrl: grant.sourceUrl, website: grant.website, status,
+        eligibilityStatus: 'unverified' as const, ...(deadline.date ? { deadline: deadline.date } : {}),
+        statedFields: (['eligibility', 'amount', 'deadline', 'howToApply'] as const).filter((key) => grant[key] !== NOT_STATED).length,
+      };
+    }), query);
+    return { category, label: CATEGORY_LABELS[category], grants: ranked.map((entry) => (entry.grant.status && entry.grant.status !== entry.status ? { ...entry.grant, status: entry.status } : entry.grant)) };
+  }).filter((group) => group.grants.length);
+}
+
+/** For a request about one opportunity: save it if verified, without hunting for more. */
+export const GRANT_SAVE_ONE_INSTRUCTION = `Grants list: if you verify the opportunity the user asked about on its official page, call ${SAVE_GRANT_TOOL} with what the page states and tell the user it is in the Grants list. The tool checks the entry against the pages you read and refuses anything unread or not stated. Give the status exactly as the page words it, in full ("2026 cycle closed; opens annually in January", "Amended: now closes April 2, 2027"), never shortened to one word, and copy amounts and dates character for character, both in the entry and in your answer. Do not search for other opportunities unless the user asks.`;
+
+/** Appended to the system prompt wherever the save tool is offered. */
+export const GRANT_RESULTS_INSTRUCTION = `Grants list: whenever you confirm a specific funding opportunity on its official page, call ${SAVE_GRANT_TOOL} right away with the funder, program, official website, the page you read (sourceUrl), its category and funderType, and every detail the page states (eligibility, amount or budget, deadline, location, focus areas, how to apply, contact, opportunity or solicitation number). The tool checks each entry against the pages you read in this task and refuses anything unread, unofficial, excluded or not stated on the page; when it refuses, read the reason, correct the entry from the page or move on. Never retry with invented details.
+Save each viable opportunity you verify, not only the best one, as soon as you have read its page and checked who may apply. Aim for three to five verified opportunities across the kinds that fit the request. Give the status exactly as the page does ("Rolling", "Closes March 15, 2027", "Amended: now closes April 2, 2027", "2026 cycle closed; opens annually in January").
+Copy amounts and dates character for character. For a program that offers grants and loans, record only the grant and the grant-only amount; never combine grant and loan figures, and skip it when the grant requires taking the loan. Save a loan only as category forgivable_loan, only when the official page states that 100% is forgiven, with the conditions in forgiveness. Do not save ordinary, partially forgivable, interest-free or unspecified-forgiveness loans, credit lines, guarantees, equity or private financing, aggregator listings, programs that have ended for good, invitation-only programs, past award announcements, cancelled solicitations, or anything you did not read.
+The tool returns why each entry fits and the documents the source asks for: use them to explain each match and to help the user prepare. In your final answer, group the saved opportunities by kind (grants, contracts and RFPs, 100% forgivable loans), say for each why it fits or what is unverified, and say that each one is in the Grants list.`;

@@ -13,11 +13,11 @@ const config: Config = {
           hover: '#1FA6BB',
         },
         accent: {
-          DEFAULT: '#2563EB',
-          hover: '#1D4ED8',
+          DEFAULT: '#20BAD1',
+          hover: '#1FA6BB',
         },
         surface: {
-          dark: '#0B1E3D',
+          dark: '#142127',
           light: '#FFFFFF',
           muted: '#F9FAFB',
         },
@@ -29,6 +29,14 @@ const config: Config = {
         line: {
           DEFAULT: '#E5E7EB',
           strong: '#CBD5E1',
+        },
+        // BulleBrowser's own palette (packages/brand-tokens), for illustrations
+        // of the app itself.
+        brand: {
+          teal: '#20BAD1',
+          gold: '#E8D833',
+          navy: '#071422',
+          ice: '#EFF7F8',
         },
       },
       fontFamily: {

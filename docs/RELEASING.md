@@ -118,6 +118,26 @@ The workflow stamps package versions for the build, produces signed
 installers per platform, and publishes a GitHub Release at
 `v<version>` from the selected commit.
 
+### Publishing without the benchmark gate (owner override)
+
+Every release needs the agent benchmark (`AGENT_EVAL_CONFIG`) and the
+funding gate (`funding-evaluator.yml`: 400 offline scenarios plus the eight
+live tasks on desktop and mobile, OpenAI only, see
+benchmarks/evaluator/README.md) to pass, and both need AI credit. The owner has approved publishing every build without
+it (2026-11-18). To do that, merge with `[skip release]` in the commit
+subject (so no tag release starts), then run `build-desktop` manually from
+`main` with `version` set to the next patch, `publish_release` true and
+`skip_benchmark` true. The override skips only the agent benchmark; the
+funding gate always runs and must pass. Tag releases and the default manual
+run require both.
+
+### If the macOS build fails with "A required agreement is missing"
+
+`notarytool` answers HTTP 403 when Apple has a new or renewed Developer
+Program License Agreement waiting. The Account Holder of Bulle Consulting,
+LLC accepts it at developer.apple.com/account; notarization then works
+within minutes. The preflight step prints Apple's reason.
+
 ### If macOS shows "could not verify free of malware"
 
 That means the downloaded app is not notarized by Apple (usually from an
@@ -181,3 +201,16 @@ chore:        tooling, configs, deps
 
 Allowed scopes: `desktop`, `web`, `agent-core`, `brand-tokens`,
 `release`, `docs`, `repo`.
+
+
+## Non-disruptive update contract
+
+- Only published releases appear in installed apps. A commit or build in progress is not an installable update.
+- The Updates control is always visible. Installed builds check at startup, once per minute, on focus, and on request. Network failures have bounded retries.
+- Progress reflects download events; transfer completion is held below 100% until native verification/preparation completes. The glossy animation respects reduced motion.
+- Downloads and verification do not restart the app. When ready, the top-right control reads **Update ready** and opens status only; it never triggers installation or a restart. Users can prepare the update and keep browsing, then install on their next full quit/launch. On Mac, closing a window is not a full quit. The separate **Restart now to install** action saves the chat draft and tabs, silently installs, and requests a relaunch. Active agent runs block this action; failed session persistence blocks installation. Native code requires a process restart.
+- **Update Completed** appears only when the running version exactly matches the prepared receipt. A newer installed version clears the obsolete receipt without claiming the older version is running.
+- Restoration currently covers the single browser window’s tab URLs/selection and chat draft; cookies remain in the existing Chromium profile. In-page unsaved forms and live tasks cannot be serialized by this snapshot. Signed macOS/Windows installer smoke tests are required before release; restart duration depends on platform and disk performance.
+- On the next launch, reconcile the prepared receipt against app.getVersion(). A stale or different app copy produces a recovery explanation. Disk-image/translocated Mac copies must be moved to Applications and opened there before updating.
+- Users stuck on a previously broken updater need a one-time install from https://bullebrowser.com/download. Replacing the running signed bundle or bypassing code-signature validation is not a supported shortcut.
+- Before shipping, run updater/receipt tests, the full desktop unit suite, type checks, lint, build, and the headless update UI smoke tests. Verify the published native assets, update manifests, and website manifest all name the new version.

@@ -101,12 +101,34 @@ describe('navigate URL policy', () => {
     );
   });
 
+  it('opens a path on the current page\'s site, but never another site or a local page', async () => {
+    const ctx = makeCtx();
+    (ctx.runtime.listTabs as ReturnType<typeof vi.fn>).mockResolvedValue([{ id: 't1', title: 'A', url: 'http://127.0.0.1:4100/', active: true }]);
+    await tools.navigate.execute(tools.navigate.inputSchema.parse({ url: '/program/youth' }), ctx);
+    expect(ctx.runtime.navigate).toHaveBeenCalledWith('t1', 'http://127.0.0.1:4100/program/youth');
+    expect(tools.navigate.inputSchema.safeParse({ url: '//other.example/x' }).success).toBe(false);
+    (ctx.runtime.listTabs as ReturnType<typeof vi.fn>).mockResolvedValue([{ id: 't1', title: 'Blank', url: 'about:blank', active: true }]);
+    await expect(tools.navigate.execute(tools.navigate.inputSchema.parse({ url: '/etc/passwd' }), ctx)).rejects.toThrow(/full http/);
+  });
+
   it('still advertises a plain string to the model despite the transform', () => {
     const schema = zodToJsonSchema(tools.navigate.inputSchema);
     const props = schema.properties as Record<string, { type?: string; description?: string }>;
     expect(props.url?.type).toBe('string');
     expect(props.url?.description).toMatch(/https?/);
     expect(schema.required).toContain('url');
+  });
+
+  // Descriptions written on an optional field (`.optional().describe()`) sit
+  // on the wrapper and were dropped, so the model saw bare types for them.
+  it('keeps the descriptions of optional fields', () => {
+    const props = (name: 'navigate' | 'click' | 'find_elements' | 'wait_for') =>
+      zodToJsonSchema(tools[name].inputSchema).properties as Record<string, { description?: string }>;
+    expect(props('navigate').wait?.description).toMatch(/idle/);
+    expect(props('click').wait?.description).toMatch(/idle/);
+    expect(props('find_elements').query?.description).toMatch(/filter/);
+    expect(props('wait_for').selector?.description).toMatch(/CSS selector/);
+    expect(props('wait_for').text?.description).toMatch(/Text to wait for/);
   });
 });
 
@@ -207,4 +229,14 @@ describe('every tool delegates to the runtime', () => {
     await tools.getPageText.execute({ tabId: 't7' }, ctx);
     expect(ctx.runtime.readPage).toHaveBeenCalledWith('t7');
   });
+});
+
+it('uses the metadata adapter without extracting the body, preserving the fallback for other hosts', async () => {
+  const ctx = makeCtx();
+  ctx.runtime.getPageMetadata = vi.fn(async () => ({ title: 'Metadata', url: 'https://agency.gov' }));
+  expect(await tools.getPageMetadata.execute({}, ctx)).toMatchObject({ title: 'Metadata', url: 'https://agency.gov' });
+  expect(ctx.runtime.readPage).not.toHaveBeenCalled();
+  delete ctx.runtime.getPageMetadata;
+  expect(await tools.getPageMetadata.execute({}, ctx)).toMatchObject({ title: 'T' });
+  expect(ctx.runtime.readPage).toHaveBeenCalledOnce();
 });
