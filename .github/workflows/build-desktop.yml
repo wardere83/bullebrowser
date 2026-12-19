@@ -16,7 +16,7 @@ on:
         default: true
         type: boolean
       skip_benchmark:
-        description: 'Owner override: publish this manual run without the benchmark gate. Tag releases always require it.'
+        description: 'Owner override: publish this manual run without the agent benchmark (the funding gate still runs). Tag releases always require both.'
         required: false
         default: false
         type: boolean
@@ -35,8 +35,8 @@ jobs:
     uses: ./.github/workflows/agent-benchmark.yml
   funding-benchmark:
     # The 400 funding scenarios and eight live tasks on desktop and mobile, with
-    # OpenAI only. Skipped only by the same manual owner override.
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_benchmark) }}
+    # OpenAI only. Required for every release: the owner override skips only
+    # the agent benchmark, which has no evaluator yet.
     uses: ./.github/workflows/funding-evaluator.yml
     secrets:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -462,8 +462,7 @@ jobs:
       ${{ !cancelled() && needs.build.result == 'success' &&
       (needs.agent-benchmark.result == 'success' ||
       (needs.agent-benchmark.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.skip_benchmark)) &&
-      (needs.funding-benchmark.result == 'success' ||
-      (needs.funding-benchmark.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.skip_benchmark)) &&
+      needs.funding-benchmark.result == 'success' &&
       (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.version != '')) }}
     steps:
       - uses: actions/checkout@v4
