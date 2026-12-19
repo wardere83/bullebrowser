@@ -103,3 +103,13 @@ it('checks hard exclusions even for open notices and isolates the independent aw
   await expect(tool.execute({sources:[{...source,terms:'Independent grant of $3,700 alongside a loan.'}]}))
     .resolves.toMatchObject({checks:{independentGrantDollars:3700}});
 });
+
+it('keeps borrowing and combined amounts out of mixed recommendations', async () => {
+  const tool = grantTools({save() {}}).find(t=>t.name==='review_funding_terms')!;
+  const review = (terms:string) => tool.execute({sources:[{url:'https://example.org/notice',edition:'current',terms}]});
+  await expect(review('Independent grant of $6,100. Loan also available. Combined $35,000.'))
+    .resolves.toMatchObject({recommendationTerms:{instrument:'grant',amount:6100}});
+  await expect(review('Fully forgivable loan if six positions are maintained'))
+    .resolves.toMatchObject({recommendationTerms:{instrument:'fully forgivable loan',condition:'six positions maintained'}});
+  await expect(review('Grant requires borrowing.')).resolves.toMatchObject({recommendationTerms:undefined});
+});
