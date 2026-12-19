@@ -134,4 +134,54 @@ describe('review findings', () => {
       context: { activeTabId: 't1', signal: new AbortController().signal, runtime: {} as never }, onStep: () => {} } as never);
     expect(tracker.research.enabled).toBe(false);
   });
+
+  const localRun = async (userMessage: string, pages: Record<string, string>, extra: Record<string, unknown> = {}) => {
+    const calls: Array<[string, Record<string, unknown>]> = [];
+    let current = 'https://open.example.org/';
+    const call = async (name: string, args: Record<string, unknown>) => {
+      calls.push([name, args]);
+      if (name === 'navigate') current = String(args.url);
+      const data = name === 'read_page' ? { url: current, title: 'Page', text: pages[current] ?? '' }
+        : name === 'summarizePage' ? { summary: 'A plain page summary.' }
+          : name === 'web_search' ? { results: [] } : name === 'listLinks' ? { links: [] } : { url: current, title: 'Page', id: 't2' };
+      return { text: JSON.stringify(data), isError: false };
+    };
+    const reply = await runLocalAgent({ userMessage, history: [], systemPrompt: '', apiKey: '', model: 'local', ...extra,
+      context: { activeTabId: 't1', signal: new AbortController().signal, runtime: {} as never }, onStep: () => {} } as never, call as never);
+    return { calls, reply };
+  };
+
+  it('keeps comparisons of several links on the research path', async () => {
+    const { calls } = await localRun('Compare the grants at https://foundation.example.org/grant-a and https://foundation.example.org/grant-b', { 'https://foundation.example.org/grant-a': 'Grant A page.' }, { researchMode: true });
+    expect(calls.some(([name, args]) => name === 'new_tab' && args.url === 'https://foundation.example.org/grant-b')).toBe(true);
+    const { calls: task } = await localRun('Help me understand https://foundation.example.org/grant-a', {}, { browserTask: 'compare_grants' });
+    expect(task.some(([name]) => name === 'web_search' || name === 'new_tab' || name === 'navigate')).toBe(true);
+  });
+
+  it('quotes the award, not a fee or the applicant match', () => {
+    const fee = explainFundingPage({ title: 'Fund', text: 'The fund supports community clinics.\nThe application fee is $50 per applicant.\nAwards range from $10,000 to $50,000.\nApplications are due March 1, 2027.' }, new Date('2026-12-01'))!;
+    expect(fee).toContain('**Amount:** Awards range from $10,000 to $50,000.');
+    const match = explainFundingPage({ title: 'Fund', text: 'The program supports youth grants for applicants.\nApplicants must provide $10,000 in matching funds.\nGrants of up to $50,000 are available.\nApplications are due March 1, 2027.' }, new Date('2026-12-01'))!;
+    expect(match).toContain('**Amount:** Grants of up to $50,000 are available.');
+  });
+
+  it('summarizes a page that is not a funding opportunity instead of presenting it as a grant', async () => {
+    const { reply } = await localRun('Help me understand this page', { 'https://open.example.org/': 'This laptop supports fast charging. It costs $1,299 and ships in two days. Order online today.' });
+    expect(reply).toContain('A plain page summary.');
+    expect(reply).not.toContain('What it funds');
+  });
+
+  it('does not browse for a question about an attachment in research mode', async () => {
+    const { calls } = await localRun('Help me understand the attached grant', {}, { researchMode: true, extraTools: [{ name: 'web_search' }] });
+    expect(calls.some(([name]) => name === 'web_search' || name === 'new_tab')).toBe(false);
+  });
+
+  it.each(['What is a 501(c)(3)?', 'How do I write a strong mission statement?'])('answers %s instead of searching for options', (request) => {
+    expect(taskGoal(request)).toBe('understand');
+    expect(goalInstructions(request)).not.toContain('Find options');
+  });
+
+  it.each(['What grants are available for rural clinics?', 'Which programs fund youth mentoring in Ohio?', 'Do not browse outside government websites.'])('still discovers for %s', (request) => {
+    expect(taskGoal(request)).toBe('discover');
+  });
 });

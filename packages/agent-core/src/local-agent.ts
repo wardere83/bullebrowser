@@ -6,7 +6,7 @@ import { AGENT_IDENTITY, protectAssistantIdentity } from './product-identity.js'
 import { FUNDING_SCREENS, applyTerminology } from './terminology.js';
 import { isBlockedDestination } from './destinations.js';
 import { isFundingDiscoveryRequest, isGrantSearchService } from './funding-sources.js';
-import { requestIntent } from './intent.js';
+import { asksAboutSuppliedText, requestIntent } from './intent.js';
 import { focusedSearchQuery, taskGoal } from './task-goal.js';
 import { assessDeadline, assessMatch, dateValues, preparationChecklist, trustedEvidence } from './funding-verify.js';
 
@@ -149,6 +149,8 @@ function localRequest(input: AgentInput): string {
 
 // "this page", "the current tab", "what I'm looking at": the tab in front of
 // the user. "The page limits in this RFP" is not a reference to it.
+// Two or more items side by side need the research path, not one page explained.
+const COMPARE = /\b(?:compare|comparison|versus|vs\.?|side by side|which (?:is|one is) better)\b/i;
 const CURRENT_PAGE =
   /\b(?:this|current|open|active)\s+(?:web\s?)?(?:page|tab|site|website|window)\b|\bthe\s+(?:web\s?)?(?:page|tab)(?=\s*(?:[?.!,;:]|$)|\s+(?:please|for|and|in|i|that|which|here|now|again|briefly|quickly)\b)|\bon\s+(?:my\s+|the\s+)?screen\b|\b(?:i'?m|i\s+am|we'?re|we\s+are)\s+(?:looking\s+at|viewing|reading)\b/i;
 
@@ -228,6 +230,8 @@ function fundingWork(request: string): FundingWork | null {
  */
 export function explainFundingPage(page: { title?: string; url?: string; text: string }, today = new Date()): string | null {
   const { text } = trustedEvidence(page.text);
+  // A product page with a price is not a grant: explain only funding opportunities.
+  if ((text.match(/\b(?:grants?|fund(?:s|ing|ed|ers?)?|awards?|rf[pq]s?|nofos?|solicitations?|fellowships?|applicants?|applications?|eligib\w*|proposals?)\b/gi) ?? []).length < 3) return null;
   const lines = text.split(/(?<=[.!?])\s+|\n+/).map((line) => line.trim()).filter((line) => line.length > 3 && line.length < 400);
   // A statement, not a heading: a title such as "Youth Futures Fund" is not what it funds.
   const first = (pattern: RegExp) => lines.find((line) => pattern.test(line) && line.split(/\s+/).length >= 4 && line !== page.title?.trim());
@@ -236,7 +240,14 @@ export function explainFundingPage(page: { title?: string; url?: string; text: s
   const procurement = /\b(?:rf[pq]s?|ifbs?|solicitation|bids?|tender|offerors?|proposals? (?:are )?due)\b/i.test(text) && !/\bgrants?\b/i.test(text);
   const facts: Array<[string, string | undefined]> = [
     ['What it funds', first(/\b(?:supports?|funds|purpose|designed to|to help|invests? in|scope of work|seeks?)\b/i)],
-    ['Amount', first(/[$€£]\s?\d|\b\d[\d,.]*\s?(?:million|thousand)\b|\b(?:award|grant|contract) (?:amount|value|ceiling)\b/i)],
+    // The funding offered, not a fee or the applicant's own match.
+    ['Amount', (() => {
+      const money = /[$€£]\s?\d|\b\d[\d,.]*\s?(?:million|thousand)\b|\b(?:award|grant|contract) (?:amount|value|ceiling)\b/i;
+      const cost = /\b(?:fees?|match\w*|cost[- ]shar\w*|applicants? (?:must )?(?:provide|contribute|pay)|contribution|in-kind|charge)\b/i;
+      const offered = /\b(?:awards?|grants?|funding|up to|range|ranging|maximum|minimum|ceiling|available|budget|provides?|receive|of \$)\b/i;
+      return first(new RegExp(`(?=.*(?:${money.source}))(?=.*(?:${offered.source}))(?!.*(?:${cost.source}))`, 'i'))
+        ?? first(new RegExp(`(?=.*(?:${money.source}))(?!.*(?:${cost.source}))`, 'i'));
+    })()],
     // The statement of the governing date: an extension or amendment, not the original.
     ['Deadline', (deadline.date ? lines.find((line) => dateValues(line).includes(deadline.date!) && /\b(?:deadline|due|closes?|closing|extended|amend\w*|until|through)\b/i.test(line)) : undefined)
       ?? first(/\b(?:deadline|due|closes?|closing|rolling|accepted (?:until|through))\b/i)],
@@ -323,7 +334,8 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
   } else if (type) {
     await run('type', { target: type[2], text: type[1] });
     report = `Entered text into "${type[2]}".`;
-  } else if (!summaryRequested && ['understand', 'prepare'].includes(taskGoal(message)) && (CURRENT_PAGE.test(message) || /https?:\/\//.test(message))) {
+  } else if (!summaryRequested && !input.browserTask && ['understand', 'prepare'].includes(taskGoal(message)) && !COMPARE.test(message)
+    && (message.match(/https?:\/\//g) ?? []).length <= 1 && (CURRENT_PAGE.test(message) || /https?:\/\//.test(message))) {
     // Explain the opportunity on screen instead of searching for the user's sentence.
     // Only when the user plainly means the page: "this RFP" may be a document
     // they have not opened, and an answer about the wrong page looks right.
@@ -331,15 +343,20 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     const link = message.match(/https?:\/\/[^\s<>]+/)?.[0]?.replace(/[),.;!?]+$/, '');
     if (link) await run('navigate', { url: link });
     const page = await run('read_page');
-    const explained = String(page.text ?? '').trim() ? explainFundingPage({ title: String(page.title ?? ''), url: String(page.url ?? ''), text: String(page.text) }) : null;
-    report = explained ?? (String(page.text ?? '').trim()
-      ? `${FUNDING_REPLIES.priorities}${PAGE_SUMMARY_HINT}`
-      : 'There is no readable page open. Open the grant\'s page, or paste its link, and ask again.');
+    const text = String(page.text ?? '').trim();
+    const explained = text ? explainFundingPage({ title: String(page.title ?? ''), url: String(page.url ?? ''), text }) : null;
+    if (explained) report = explained;
+    else if (!text) report = 'There is no readable page open. Open the page, or paste its link, and ask again.';
+    else {
+      // Not a funding opportunity, or too little stated: summarize the page itself.
+      const result = await run('summarizePage', { text, sourceUrl: String(page.url ?? '') });
+      report = result.summary ? `${String(result.summary)}\n\nSource: ${String(page.url ?? '')}` : `${FUNDING_REPLIES.priorities}${PAGE_SUMMARY_HINT}`;
+    }
   } else if (summarizeOpenPage) {
     const page = await run('read_page');
     const result = await run('summarizePage', { text: String(page.text ?? ''), sourceUrl: String(page.url ?? '') });
     report = result.summary ? `${String(result.summary)}\n\nSource: ${String(page.url ?? '')}` : 'This page has no readable text to summarize.';
-  } else if (input.browserTask || (input.researchMode && isResearchRequest(message))) {
+  } else if (input.browserTask || (input.researchMode && isResearchRequest(message) && !asksAboutSuppliedText(message))) {
     input.onStep({ type: 'thinking', detail: 'Opening relevant options in the browser…' });
     // A sentence's own punctuation after an address is not part of it.
     const explicitUrls = (message.match(/https?:\/\/[^\s<>]+/g) ?? []).map((url) => url.replace(/[),.;!?]+$/, ''));

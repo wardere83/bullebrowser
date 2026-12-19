@@ -23,7 +23,9 @@ const DISCOVER = /(?:^|[,.;!?]\s*|\b(?:and|then|please|you|me|to)\s+)(?:find|sea
 // Asking for options: "find grants for our youth programs", "any open RFPs",
 // "find grants like this RFP", "find all grants on this page". The item named
 // there is a constraint or an example, not the thing to explain.
-const DISCOVER_OPTIONS = /\b(?:find|search(?: for)?|look(?:ing)? for|discover|identify|recommend|suggest|list|show me|are there|get me)\s+(?:me\s+|us\s+)?(?:(?:all|any|some|more|other|new|open|the|latest|current|best|relevant|available|similar)\s+)*(?:\w+\s+){0,2}?(?:grants|funding|funders|opportunities|programs|rfps|rfqs|solicitations|tenders|bids|contracts|fellowships|loans|options|awards)\b|\bany\s+(?:new\s+|open\s+|other\s+)?(?:grants?|funding|opportunit\w*|rfps?)\b/i;
+const DISCOVER_OPTIONS = /\b(?:find|search(?: for)?|look(?:ing)? for|discover|identify|recommend|suggest|list|show me|are there|get me)\s+(?:me\s+|us\s+)?(?:(?:all|any|some|more|other|new|open|the|latest|current|best|relevant|available|similar)\s+)*(?:\w+\s+){0,2}?(?:grants|funding|funders|opportunities|programs|rfps|rfqs|solicitations|tenders|bids|contracts|fellowships|loans|options|awards)\b|\bany\s+(?:new\s+|open\s+|other\s+)?(?:grants?|funding|opportunit\w*|rfps?)\b|^(?:what|which)\s+(?:\w+\s+){0,2}?(?:grants|funding|funders|opportunities|programs|rfps|solicitations|fellowships|loans|awards)\s+(?:are|is|does|do|can|could|would|should|might|exist|fit|offer|fund|support|provide|accept|cover)\b(?!.*\b(?:this|that|these|those)\b)/i;
+// "What is a 501(c)(3)?" or "How do I write a mission statement?" asks for an answer, not options.
+const QUESTION = /^(?:what|why|how|who|whom|when|where|which|is|are|was|were|does|do(?!\s+not\b)|did|can|could|should|would|will|may|must)\b|\?\s*$/i;
 // Funding is the subject, so the explanation covers eligibility, amount and deadline.
 const FUNDING_SUBJECT = /\b(?:grants?|funding|funders?|rf[pqi]s?|nofos?|solicitations?|tenders?|fellowships?|awards?|forgivable\s+loans?|bids?|procurement|contract\s+opportunit\w*)\b/i;
 
@@ -41,6 +43,7 @@ export function taskGoal(request: string): TaskGoal {
   if (PREPARE.test(text) && !discovering) return 'prepare';
   if (UNDERSTAND.test(text) && !discovering) return 'understand';
   if (specific && !discovering) return 'understand';
+  if (QUESTION.test(text) && !DISCOVER.test(text)) return 'understand';
   return 'discover';
 }
 

@@ -3,7 +3,7 @@ import type { ToolCallRecord } from './agent-loop.js';
 import type { StepBudget } from './budget.js';
 import { ResearchProgress, isResearchRequest, researchSourceMinimum, singleScope } from './research.js';
 import { isFundingDiscoveryTask } from './funding-sources.js';
-import { requestIntent } from './intent.js';
+import { asksAboutSuppliedText } from './intent.js';
 
 export interface TaskOutcome { status: 'completed' | 'incomplete'; reason?: string; verifiedSourceCount: number }
 interface Intent { tools: string[]; targets?: string[]; url?: string; text?: string; key?: string; tabId?: string }
@@ -81,7 +81,7 @@ export class TaskOutcomeTracker {
     const request = input.userRequest ?? input.userMessage;
     const funding = ['find_grants', 'research_funder', 'compare_grants'].includes(input.browserTask ?? '') || isFundingDiscoveryTask(request);
     // A question about an attachment is answered from it; no live sources are owed.
-    const live = Boolean(input.browserTask || (input.researchMode && isResearchRequest(request) && requestIntent(request) !== 'question'));
+    const live = Boolean(input.browserTask || (input.researchMode && isResearchRequest(request) && !asksAboutSuppliedText(request)));
     this.research = new ResearchProgress(live, !input.browserTask, funding, researchSourceMinimum(input.browserTask, request));
     this.intents = intentsFor(request, input.context.activeTabId);
     this.scoped = input.browserTask !== 'explore_page' && singleScope(request) === 'site';
