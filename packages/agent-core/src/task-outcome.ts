@@ -137,7 +137,8 @@ export class TaskOutcomeTracker {
       if (!latest || !succeeded(latest)) { reason = 'The requested browser action or target was not executed successfully.'; break; }
     }
     if (!reason && !this.intents.length && !this.research.enabled) {
-      const failed = this.records.find((record, index) => !succeeded(record) && !this.records.slice(index + 1).some((later) => later.name === record.name && JSON.stringify(later.input) === JSON.stringify(record.input) && succeeded(later)));
+      // A call rejected for its input never ran, so a later successful call of the same tool recovers it.
+      const failed = this.records.find((record, index) => !succeeded(record) && !this.records.slice(index + 1).some((later) => later.name === record.name && (record.errorCode === 'VALIDATION_ERROR' || JSON.stringify(later.input) === JSON.stringify(record.input)) && succeeded(later)));
       if (failed) reason = 'An attempted operation failed and no matching recovery was verified.';
     }
     return { status: reason ? 'incomplete' : 'completed', ...(reason ? { reason } : {}), verifiedSourceCount: this.research.sources.size };

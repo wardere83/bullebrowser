@@ -101,6 +101,16 @@ describe('navigate URL policy', () => {
     );
   });
 
+  it('opens a path on the current page\'s site, but never another site or a local page', async () => {
+    const ctx = makeCtx();
+    (ctx.runtime.listTabs as ReturnType<typeof vi.fn>).mockResolvedValue([{ id: 't1', title: 'A', url: 'http://127.0.0.1:4100/', active: true }]);
+    await tools.navigate.execute(tools.navigate.inputSchema.parse({ url: '/program/youth' }), ctx);
+    expect(ctx.runtime.navigate).toHaveBeenCalledWith('t1', 'http://127.0.0.1:4100/program/youth');
+    expect(tools.navigate.inputSchema.safeParse({ url: '//other.example/x' }).success).toBe(false);
+    (ctx.runtime.listTabs as ReturnType<typeof vi.fn>).mockResolvedValue([{ id: 't1', title: 'Blank', url: 'about:blank', active: true }]);
+    await expect(tools.navigate.execute(tools.navigate.inputSchema.parse({ url: '/etc/passwd' }), ctx)).rejects.toThrow(/full http/);
+  });
+
   it('still advertises a plain string to the model despite the transform', () => {
     const schema = zodToJsonSchema(tools.navigate.inputSchema);
     const props = schema.properties as Record<string, { type?: string; description?: string }>;
