@@ -5,7 +5,7 @@ import {
   type Opportunity,
   type OpportunityFilters,
 } from '../../shared/funding.js';
-import { applyFilters, effectiveLevel, levelFrom, readFilters, sourceOutsidePlace } from './filters.js';
+import { grantOrBid, applyFilters, effectiveLevel, levelFrom, readFilters, sourceOutsidePlace } from './filters.js';
 
 const HOME = { country: 'US', region: 'NJ', county: 'Essex', city: 'Newark' };
 
@@ -560,4 +560,16 @@ describe('readFilters', () => {
   ])('says what is wrong with %j', (input, message) => {
     expect(refusal(input)).toMatchObject({ code: 'INVALID_INPUT', message: expect.stringMatching(message) });
   });
+});
+
+it('keeps independent grant components without borrowing terms or combined figures', () => {
+  expect(grantOrBid(listing('Fully forgivable loan after inspection'))?.kind).toBe('fully_forgivable_loan');
+  expect(grantOrBid(listing('Up to 100% forgivable loan'))).toBeNull();
+  const mixed = listing('Grants and loans', { summary: 'Grants are available separately.', awardCeiling: 90000, totalFunding: 300000 });
+  const projected = grantOrBid(mixed);
+  expect(projected).toMatchObject({ awardCeiling: null, totalFunding: null });
+  expect(projected?.title).not.toMatch(/loan/i);
+  expect(kept([mixed], { amountMin: 1, includeAmountNotStated: false })).toEqual([]);
+  expect(kept([listing('Loans'), listing('Grant and loan'), listing('Grant requires a loan')], {})).toEqual([]);
+  expect(kept([listing('Commercial bid', { kind: 'contract_solicitation' })], {})).toEqual(['Commercial bid']);
 });
