@@ -131,6 +131,17 @@ describe('runAgent with ChatGPT', () => {
     expect(request!.content).toMatch(/final answer in full[\s\S]*do not refer to earlier messages/);
   });
 
+  it('preserves an explicitly requested object array in the final response only', async () => {
+    fetchMock.mockResolvedValueOnce(reply(assistantText('["Check source"]')))
+      .mockResolvedValueOnce(reply(assistantText('Source checked.')))
+      .mockResolvedValueOnce(reply(assistantText('{"items":[]}')));
+    await runAgent({ planning: true, apiKey: 'test', model: 'gpt-4o', systemPrompt: '', history: [],
+      userMessage: 'Return only a JSON object with items [{name, url}].', context: makeContext(), onStep: () => {} });
+    const requests = fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body as string));
+    expect(requests.map(r => r.response_format)).toEqual([undefined, undefined, { type: 'json_object' }]);
+    expect(requests[2].messages.at(-1).content).toContain('{"items":[{"name":null,"url":null}]}');
+  });
+
   it('protects unexpected self-identification before emitting the provider reply', async () => {
     fetchMock.mockResolvedValueOnce(reply(assistantText('I am ChatGPT, built by OpenAI.')));
     const steps: AgentStep[] = [];
