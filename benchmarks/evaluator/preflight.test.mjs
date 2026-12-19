@@ -36,9 +36,27 @@ test('CLI emits only the selected provider to Actions and never reports a measur
     assert.equal(JSON.parse(readFileSync(join(dir, 'readiness.json'), 'utf8')).status, 'blocked');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+test('CLI blocks an empty diagnostic selection before credential readiness', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'funding-preflight-'));
+  try {
+    const run = spawnSync(process.execPath, [fileURLToPath(new URL('./preflight.mjs', import.meta.url))], {
+      encoding: 'utf8',
+      env: { ...input, BULLE_EVAL_MODE: 'diagnostic', BULLE_EVAL_TASKS: '', BULLE_EVAL_OUTPUT: dir },
+    });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /requires one or more task IDs/);
+    const readiness = JSON.parse(readFileSync(join(dir, 'readiness.json'), 'utf8'));
+    assert.equal(readiness.status, 'blocked');
+    assert.match(readiness.missing.join(' '), /requires one or more task IDs/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 test('workflow uses the validated provider output for actual execution', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/funding-evaluator.yml', import.meta.url), 'utf8');
   assert.match(workflow, /BULLE_EVAL_PROVIDER: \$\{\{ steps\.preflight\.outputs\.provider \}\}/);
+  assert.match(workflow, /options: \[full, diagnostic\]/);
+  assert.match(workflow, /BULLE_EVAL_MODE: \$\{\{ inputs\.mode \|\| 'full' \}\}/);
+  assert.match(workflow, /funding-diagnostic-evidence/);
+  assert.match(workflow, /funding-diagnostic-report\.json/);
   assert.match(workflow, /vars\.BULLE_EVAL_PROVIDER/);  // Claude access through workload identity federation needs GitHub's OIDC token.
   assert.match(workflow, /id-token: write/);
   for (const name of ['ANTHROPIC_FEDERATION_RULE_ID: fdrl_', 'ANTHROPIC_ORGANIZATION_ID: ', 'ANTHROPIC_SERVICE_ACCOUNT_ID: svac_', 'ANTHROPIC_WORKSPACE_ID: wrkspc_']) assert.ok(workflow.includes(name), name);

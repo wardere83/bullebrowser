@@ -1,6 +1,7 @@
-import { mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { selectFundingTasks } from './score.mjs';
 
 // Anthropic workload identity federation from GitHub Actions: the job's OIDC
 // token is exchanged for short-lived Claude access, so no key is stored.
@@ -76,6 +77,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const destination = resolve(process.env.BULLE_EVAL_OUTPUT || 'benchmark-results');
   mkdirSync(destination, { recursive: true });
   const result = evaluatorReadiness(process.env);
+  try {
+    const dataset = JSON.parse(readFileSync(new URL('./tasks.json', import.meta.url), 'utf8'));
+    selectFundingTasks(dataset, process.env);
+  } catch (error) {
+    result.missing.unshift(error.message);
+    result.status = 'blocked';
+  }
   if (!result.missing.length && result.credential === 'federation') {
     const failure = await verifyFederation(process.env);
     if (failure) Object.assign(result, { status: 'blocked', missing: [failure] });

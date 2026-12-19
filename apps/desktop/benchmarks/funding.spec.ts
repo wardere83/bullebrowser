@@ -9,13 +9,15 @@ import type { AgentStepEvent } from '../src/shared/agent-events.js';
 import type { ModelId } from '@bullebrowser/agent-core';
 // Pure JS scoring also runs without Electron or model credentials.
 // @ts-expect-error evaluator intentionally has a runtime-independent JS interface
-import { regressionFailures, scoreTask, summarize } from '../../../benchmarks/evaluator/score.mjs';
+import { regressionFailures, scoreTask, selectFundingTasks, summarize } from '../../../benchmarks/evaluator/score.mjs';
 // @ts-expect-error evaluator intentionally has a runtime-independent JS interface
 import { federationSetup } from '../../../benchmarks/evaluator/preflight.mjs';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repository = resolve(appRoot, '../..');
 const dataset = JSON.parse(readFileSync(resolve(repository, 'benchmarks/evaluator/tasks.json'), 'utf8'));
+const evaluation = selectFundingTasks(dataset, process.env);
+const evaluationTaskIds = evaluation.tasks.map((task: { id: string }) => task.id);
 const output = resolve(process.env.BULLE_EVAL_OUTPUT || resolve(repository, 'benchmark-results'));
 const revision = process.env.BULLE_EVAL_REVISION || '';
 // Playwright replaces the worker after any failed task, which resets module
@@ -63,14 +65,19 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   if (server.listening) await new Promise<void>((done) => server.close(() => done()));
-  const report = summarize(readResults(), dataset, revision);
-  const baseline = process.env.BULLE_EVAL_BASELINE ? JSON.parse(readFileSync(process.env.BULLE_EVAL_BASELINE, 'utf8')) : undefined;
-  const failures = regressionFailures(report, baseline);
-  writeFileSync(resolve(output, 'funding-report.json'), JSON.stringify({ ...report, validation: { passed: !failures.length, failures, baselineCompared: !!baseline } }, null, 2) + '\n');
-  expect(failures, 'Funding evaluator score/regression gate').toEqual([]);
+  const report = summarize(readResults(), dataset, revision, { mode: evaluation.mode, selectedTaskIds: evaluationTaskIds });
+  const baseline = evaluation.mode === 'full' && process.env.BULLE_EVAL_BASELINE ? JSON.parse(readFileSync(process.env.BULLE_EVAL_BASELINE, 'utf8')) : undefined;
+  const failures = evaluation.mode === 'full' ? regressionFailures(report, baseline) : [];
+  const reportName = evaluation.mode === 'diagnostic' ? 'funding-diagnostic-report.json' : 'funding-report.json';
+  const validation = evaluation.mode === 'diagnostic'
+    ? { diagnosticPassed: report.diagnostic?.passed, partial: true, releaseEligible: false }
+    : { passed: !failures.length, failures, baselineCompared: !!baseline };
+  writeFileSync(resolve(output, reportName), JSON.stringify({ ...report, validation }, null, 2) + '\n');
+  if (evaluation.mode === 'diagnostic') expect(report.diagnostic?.passed, 'Selected funding diagnostic tasks').toBe(true);
+  else expect(failures, 'Funding evaluator score/regression gate').toEqual([]);
 });
 
-for (const task of dataset.tasks) {
+for (const task of evaluation.tasks) {
   test(task.id, async () => {
     const userData = mkdtempSync(join(tmpdir(), 'bulle-eval-'));
     const provider = process.env.BULLE_EVAL_PROVIDER || 'anthropic';

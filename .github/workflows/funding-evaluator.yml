@@ -15,6 +15,15 @@ on:
         type: choice
         options: [auto, anthropic, openai]
         default: auto
+      mode:
+        description: Run the complete funding suite or an explicit diagnostic selection.
+        type: choice
+        options: [full, diagnostic]
+        default: full
+      tasks:
+        description: Comma-separated task IDs, required in diagnostic mode.
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -32,6 +41,8 @@ jobs:
       id-token: write
     env:
       BULLE_EVAL_PROVIDER: ${{ inputs.provider || vars.BULLE_EVAL_PROVIDER || 'auto' }}
+      BULLE_EVAL_MODE: ${{ inputs.mode || 'full' }}
+      BULLE_EVAL_TASKS: ${{ inputs.tasks || '' }}
       BULLE_EVAL_REVISION: ${{ github.sha }}
       BULLE_EVAL_OUTPUT: ${{ github.workspace }}/benchmark-results
       # Identifiers, not secrets: the rule decides which runs they work for.
@@ -67,7 +78,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: funding-evaluator-evidence
-          path: benchmark-results/*.json
+          name: ${{ inputs.mode == 'diagnostic' && 'funding-diagnostic-evidence' || 'funding-evaluator-evidence' }}
+          path: |
+            benchmark-results/readiness.json
+            benchmark-results/${{ inputs.mode == 'diagnostic' && 'funding-diagnostic-report.json' || 'funding-report.json' }}
           retention-days: 30
           if-no-files-found: error

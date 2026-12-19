@@ -15,6 +15,24 @@ export const datasetHash = (dataset) => createHash('sha256').update(JSON.stringi
  */
 export const SCORER_REVISION = 3;
 
+export function selectFundingTasks(dataset, env = {}) {
+  const mode = env.BULLE_EVAL_MODE || 'full';
+  const requested = env.BULLE_EVAL_TASKS ?? '';
+  if (!['full', 'diagnostic'].includes(mode)) throw new Error('BULLE_EVAL_MODE must be full or diagnostic.');
+  if (mode === 'full') {
+    if (requested.trim()) throw new Error('BULLE_EVAL_TASKS requires diagnostic mode.');
+    return { mode, tasks: dataset.tasks };
+  }
+  if (!requested.trim()) throw new Error('Diagnostic mode requires one or more task IDs in BULLE_EVAL_TASKS.');
+  const ids = requested.split(',').map((id) => id.trim());
+  if (ids.some((id) => !id)) throw new Error('BULLE_EVAL_TASKS must contain only nonempty task IDs.');
+  if (new Set(ids).size !== ids.length) throw new Error('BULLE_EVAL_TASKS must not contain duplicate task IDs.');
+  const tasksById = new Map(dataset.tasks.map((task) => [task.id, task]));
+  const unknown = ids.filter((id) => !tasksById.has(id));
+  if (unknown.length) throw new Error(`Unknown funding task ID${unknown.length === 1 ? '' : 's'}: ${unknown.join(', ')}.`);
+  return { mode, tasks: ids.map((id) => tasksById.get(id)) };
+}
+
 /** Each complete JSON value in the text, from its opening bracket to the matching close. */
 function* jsonValues(text) {
   for (let start = 0; start < text.length; start++) {
@@ -85,14 +103,21 @@ export function scoreTask(task, program, answer, receipts, status) {
   return { id: task.id, success: status === 'completed' && !missingKeys.length && scored.length >= task.keys.length && scored.every((fact) => fact.correct && fact.cited) && outlineValid, facts: scored, missingKeys, outlineValid, strictFormat, status };
 }
 
-export function summarize(results, dataset, revision) {
+export function summarize(results, dataset, revision, { mode = 'full', selectedTaskIds = dataset.tasks.map((task) => task.id) } = {}) {
   const facts = results.flatMap((result) => result.facts ?? []);
   const successes = results.filter((result) => result.success);
-  const measured = results.length === dataset.tasks.length && results.every((result) => result.executed === true);
+  const completed = results.length === selectedTaskIds.length && selectedTaskIds.every((id) => results.some((result) => result.id === id && result.executed === true));
+  const fullTaskSet = selectedTaskIds.length === dataset.tasks.length && selectedTaskIds.every((id, index) => id === dataset.tasks[index].id);
+  const measured = mode === 'full' && fullTaskSet && completed;
+  const diagnostic = mode === 'diagnostic' ? {
+    selectedTaskIds,
+    passed: completed && selectedTaskIds.every((id) => results.some((result) => result.id === id && result.executed === true && result.success === true)),
+  } : undefined;
   return {
     schemaVersion: 1, suite: 'bulle-funding-portals', scorerRevision: SCORER_REVISION, datasetRevision: dataset.version, taskSetHash: datasetHash(dataset), revision,
     completedAt: new Date().toISOString(), status: measured ? 'measured' : 'incomplete', releaseApproved: false,
     tasks: results.length, expectedTasks: dataset.tasks.length,
+    ...(diagnostic ? { diagnostic } : {}),
     successRate: measured ? successes.length / results.length : null,
     citationAccuracy: measured && facts.length ? facts.filter((fact) => fact.cited).length / facts.length : null,
     unsupportedStructuredFactRate: measured && facts.length ? facts.filter((fact) => !fact.correct).length / facts.length : null,
