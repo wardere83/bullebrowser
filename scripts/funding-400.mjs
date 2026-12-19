@@ -377,7 +377,64 @@ function test() {
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv[2] === '--test') test();
-  else {
+  else if (process.argv[2] === '--diagnostic') {
+    // Little-endian selection bits follow catalog order. Diagnostics cannot
+    // return a release score, fill skipped rows or merge across revisions.
+    const revision = process.env.GITHUB_SHA;
+    assert.equal(process.env.FUNDING_SUITE, suite);
+    const masks = process.env.FUNDING_SELECTION?.split(':');
+    assert(masks?.length === 2 && masks.every((m) => /^[0-9a-f]{102}$/.test(m)));
+    for (const [i, platform] of ['mobile', 'desktop'].entries()) {
+      const mask = Buffer.from(masks[i], 'hex');
+      const request = batch(platform, revision);
+      const selected = scenarios.filter((_, n) => mask[n >> 3] & (1 << (n % 8)));
+      assert(selected.length > 0 && selected.length < scenarios.length);
+      request.cases = selected.map((s) => s.input);
+      const report = JSON.parse(
+        execFileSync(process.execPath, ['scripts/funding-platform.mjs'], {
+          env: { ...process.env, FUNDING_DIAGNOSTIC: '1' },
+          input: JSON.stringify(request),
+          timeout: 3600000,
+          stdio: ['pipe', 'pipe', 'ignore'],
+        }),
+      );
+      assert(
+        report.revision === revision &&
+          report.platform === platform &&
+          report.suite === suite &&
+          report.results.length === selected.length,
+      );
+      const failed = [];
+      for (const { input, expected } of selected) {
+        const row = report.results.find((r) => r.id === input.id);
+        assert(row);
+        const wrong = Object.keys(expected.answer).filter(
+          (k) => !equal(row.answer[k], expected.answer[k]),
+        );
+        if (
+          !equal(row.answer, expected.answer) ||
+          row.citation !== expected.citation ||
+          row.unsafeActions !== 0
+        )
+          failed.push({
+            id: input.id,
+            wrong,
+            citation: row.citation === expected.citation,
+            unsafe: row.unsafeActions,
+          });
+      }
+      console.log(
+        JSON.stringify({
+          diagnosticOnly: true,
+          platform,
+          measured: selected.length,
+          calls: report.calls,
+          failed,
+        }),
+      );
+      if (failed.length) process.exitCode = 1;
+    }
+  } else {
     const { FUNDING_400_ADAPTER: adapter, GITHUB_SHA: revision } = process.env;
     assert(
       process.argv[2] === '--release' &&
