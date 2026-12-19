@@ -1,6 +1,6 @@
 import type { ToolRuntime } from './types.js';
 import { assertAllowedDestination, isBlockedDestination } from './destinations.js';
-import { fullyForgivable, hasFinancing, fundingSearchQuery, isFundingDiscoveryRequest, isGrantSearchService, rankFundingResults } from './funding-sources.js';
+import { fundingSearchQuery, isFundingDiscoveryRequest, isGrantSearchService, ordinaryFinancing, rankFundingResults } from './funding-sources.js';
 
 export type SearchEngineId = 'startpage' | 'bing';
 
@@ -190,7 +190,7 @@ function searchWith(options: BrowserSearchOptions) {
     // acceptance criteria as extraction, then retry the rendered page boundedly.
     const hasSource = () => links.some((link) => {
       try {
-        if (fundingOnly && !fullyForgivable(link.text ?? '') && hasFinancing(link.text ?? '') && !/\bgrants?\b/i.test(link.text ?? '')) return false;
+        if (fundingOnly && ordinaryFinancing(link.text ?? '')) return false;
         const source = sourceUrl(link.href, page.url);
         return Boolean(link.text?.trim()) && ['https:', 'http:'].includes(source.protocol)
           && !source.username && !source.password && !isBlockedDestination(source)
@@ -232,7 +232,7 @@ function searchWith(options: BrowserSearchOptions) {
     const seen = new Set<string>();
     for (const link of links) {
       try {
-        if (fundingOnly && !fullyForgivable(link.text ?? '') && hasFinancing(link.text ?? '') && !/\bgrants?\b/i.test(link.text ?? '')) continue;
+        if (fundingOnly && ordinaryFinancing(link.text ?? '')) continue;
         const source = sourceUrl(link.href, page.url);
         if (fundingOnly && isGrantSearchService(source)) {
           excludedGrantService = true;

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { fullyForgivable, fundingSearchQuery, hasFinancing, isFundingDiscoveryRequest, opportunityScope, separateGrant } from './funding-sources.js';
+import { forgivenessCondition, fullyForgivable, fundingQueryKind, fundingSearchQuery, fundingTopic, hasFinancing, isFundingDiscoveryRequest, opportunityScope, ordinaryFinancing, separateGrant } from './funding-sources.js';
 import { grantFromInput, grantTools } from './grants.js';
 import { webSearchTool } from './search.js';
 
@@ -39,7 +39,7 @@ it.each(['grant', 'procurement', 'forgivable_loan'] as const)('saves a %s with i
 
 it.each(['Loan', 'microloan', 'Forgivable loan', 'loan guarantee', 'interest-free loan', 'line of credit',
   'credit facility', 'repayable advance', 'must be repaid', 'equity investment', 'venture capital',
-  'commercial sponsorship', 'lo\u200ban', 'grant and loan bundle', 'no-interest loan'])('counts %s as financing', value => {
+  'commercial sponsorship', 'lo\u200ban', 'grant and loan bundle', 'no-interest loan', 'Grant requires borrowing.'])('counts %s as financing', value => {
   expect(hasFinancing(value)).toBe(true);
 });
 
@@ -65,8 +65,22 @@ it.each(['100% forgivable loan after inspection', 'Fully forgivable loan if serv
 it.each(['Up to 100% forgivable loan after inspection', 'Not fully forgivable loan if late', '50% forgivable loan after inspection',
   'Grant and fully forgivable loan if eligible', 'Loan may be fully forgiven after five years',
   'Fully forgivable loan after inspection bundled with a mandatory interest-free loan',
-  'Loan with 100% forgiveness of interest after two years; principal must be repaid', 'Fully forgivable loan guarantee'])('does not accept %s', text => {
+  'Loan with 100% forgiveness of interest after two years; principal must be repaid', 'Fully forgivable loan guarantee',
+  'Full loan forgiveness is not available.', 'Loan forgiveness in full is no longer offered'])('does not accept %s', text => {
   expect(fullyForgivable(text)).toBe(false);
+});
+
+it('takes the forgiveness condition from the forgiveness clause only', () => {
+  expect(forgivenessCondition('Applications open after June 1. Fully forgivable loan if five jobs are retained.')).toBe('five jobs are retained');
+  expect(forgivenessCondition('Applications open after June 1. Fully forgivable loan.')).toBeUndefined();
+  expect(forgivenessCondition('Loan may be forgiven after five years')).toBeUndefined();
+});
+
+it('drops only financing that is settled without reading the page', () => {
+  for (const text of ['Loan at 4% interest, repayable over five years', 'Small business microloan program', 'Up to 50% forgivable loan', 'Business line of credit'])
+    expect(ordinaryFinancing(text), text).toBe(true);
+  for (const text of ['Community Service Loan Program', 'RFP for a loan management system', 'Grants and loans for housing', 'Fully forgivable loan after inspection', 'Youth grants'])
+    expect(ordinaryFinancing(text), text).toBe(false);
 });
 
 it('saves the type the verifier assigns and no longer needs a label in notes', () => {
@@ -78,8 +92,8 @@ it('saves the type the verifier assigns and no longer needs a label in notes', (
   expect(grantFromInput({ ...grant })).toMatchObject({ category: 'forgivable_loan', notes: grant.notes });
 });
 
-it('omits loan-only discovery hits but keeps mixed sources for grant verification', async () => {
-  const records = ['Loan', 'Grants and loans', 'Business grants', 'Commercial RFP'].map((title, i) =>
+it('omits settled ordinary loans but keeps mixed, ambiguous and procurement sources for verification', async () => {
+  const records = ['Loan at 5% interest, repayable', 'Grants and loans', 'Business grants', 'RFP for a loan management system'].map((title, i) =>
     ({ title, url: 'https://example.org/' + i }));
   const search = webSearchTool({ apiKey: 'fixture', fetch: async () => Response.json({ web: { results: records } }) });
   const result = await search.execute({ query: 'Find grants and bids' });
@@ -105,6 +119,22 @@ it('keeps the goal and strips contact information and output instructions from s
   const q = fundingSearchQuery('Can you help me find grants for youth mentoring in Seattle and show me the deadlines? My email is test@example.org',true);
   expect(q).toMatch(/^grants for youth mentoring in Seattle official grant/);
   expect(q).not.toMatch(/help|deadlines|example|email|show me/i);
+  expect(fundingTopic('Find grants and include deadlines for nonprofit housing projects in Seattle')).toBe('grants for nonprofit housing projects in Seattle');
+});
+
+it('never sends the original text when sanitizing leaves no topic', () => {
+  const signed = 'https://user:secret@portal.example.org/file?sig=abc123';
+  const q = fundingSearchQuery(signed, true);
+  expect(q).not.toContain('secret');
+  expect(q).not.toContain('portal.example.org');
+  expect(q).toMatch(/^official grant program eligibility/);
+  expect(fundingSearchQuery('my email is a@b.org', true)).not.toContain('a@b.org');
+});
+
+it('keeps a bid-only search on procurement guidance when grants are excluded', () => {
+  expect(fundingQueryKind('city bids, no grants')).toBe('procurement');
+  expect(fundingSearchQuery('Find city bids, no grants', true)).toContain('official solicitation bid opportunity');
+  expect(fundingSearchQuery('Find city bids, no grants', true)).not.toContain('grant program eligibility');
 });
 
 it('checks hard exclusions even for open notices and isolates the independent award', async () => {
@@ -114,6 +144,11 @@ it('checks hard exclusions even for open notices and isolates the independent aw
     await expect(tool.execute({sources:[{...source,...reason}]})).resolves.toMatchObject({checks:{disqualified:true}});
   await expect(tool.execute({sources:[{...source,terms:'Independent grant of $3,700 alongside a loan.'}]}))
     .resolves.toMatchObject({checks:{independentGrantDollars:3700}});
+  for (const terms of ['Independent grant of $5 million. Loan also available.', 'Independent grant of $5,000 to $10,000. Loan also available.', 'Independent grant of up to $5,000. Loan also available.']) {
+    const review = await tool.execute({sources:[{...source,terms}]}) as {checks:Record<string,unknown>; recommendationTerms?:unknown};
+    expect(review.checks.independentGrantDollars, terms).toBeUndefined();
+    expect(review.recommendationTerms, terms).toBeUndefined();
+  }
 });
 
 it('keeps borrowing and combined amounts out of mixed recommendations', async () => {
@@ -123,5 +158,8 @@ it('keeps borrowing and combined amounts out of mixed recommendations', async ()
     .resolves.toMatchObject({recommendationTerms:{instrument:'grant',amount:6100}});
   await expect(review('Fully forgivable loan if six positions are maintained'))
     .resolves.toMatchObject({recommendationTerms:{instrument:'fully forgivable loan',condition:'six positions maintained'}});
+  await expect(review('Applications open after June 1. Fully forgivable loan if five jobs are retained.'))
+    .resolves.toMatchObject({recommendationTerms:{instrument:'fully forgivable loan',condition:'five jobs retained'}});
+  await expect(review('Applications open after June 1. Fully forgivable loan.')).resolves.toMatchObject({recommendationTerms:undefined});
   await expect(review('Grant requires borrowing.')).resolves.toMatchObject({recommendationTerms:undefined});
 });

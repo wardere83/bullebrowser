@@ -6,7 +6,7 @@ import { AGENT_IDENTITY, protectAssistantIdentity } from './product-identity.js'
 import { FUNDING_SCREENS, applyTerminology } from './terminology.js';
 import { isBlockedDestination } from './destinations.js';
 import { sourceDisplayUrl } from './source-display-url.js';
-import { fundingTopic, hasFinancing, separateGrant, fullyForgivable, isFundingDiscoveryRequest, isGrantSearchService } from './funding-sources.js';
+import { fundingTopic, hasFinancing, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService } from './funding-sources.js';
 import { requestIntent } from './intent.js';
 
 type Call = (name: string, input: Record<string, unknown>) => Promise<ToolCallOutcome>;
@@ -291,7 +291,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     const explicitUrls = (message.match(/https?:\/\/[^\s<>]+/g) ?? []).map((url) => url.replace(/[),.;!?]+$/, ''));
     const exploring = input.browserTask === 'explore_page' || (!input.browserTask && (CURRENT_PAGE.test(message) || explicitUrls.length > 0));
     const discovery = isFundingDiscoveryRequest(message) || ['find_grants', 'research_funder', 'compare_grants'].includes(input.browserTask ?? '');
-    const topic = discovery ? fundingTopic(message) : message;
+    const topic = discovery ? fundingTopic(message) || 'funding opportunities' : message;
     const query = input.browserTask === 'find_grants' ? `open grants funding ${topic}`
       : input.browserTask === 'research_funder' ? `${topic} official grants programs eligibility`
       : input.browserTask === 'compare_grants' ? `grants funding eligibility ${topic}` : topic;
@@ -335,7 +335,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
             firstReadTab ??= String(tab.id);
             const content = String(page.text);
             if (discovery && (isGrantSearchService(sourceUrl) || !sourceUrl.startsWith('https://') || sourceDisplayUrl(sourceUrl)?.href !== sourceUrl ||
-                (hasFinancing(content) && !fullyForgivable(content) && !separateGrant(content)))) continue;
+                ordinaryFinancing(content))) continue;
             const evidence=discovery ? content.split(/\n+|(?<=[.!?])\s+/)
               .map(line=>line.trim()).filter(line=>line.length>8 && line.length<300 &&
                 /\b(?:apply|application|deadline|eligible|eligibility|closes?|matching funds|award|submit by)\b/i.test(line) &&

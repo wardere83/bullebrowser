@@ -1,6 +1,6 @@
 import type { ApiTool } from './types.js';
 import { assertAllowedDestination } from './destinations.js';
-import { fullyForgivable, hasFinancing, isGrantSearchService, separateGrant } from './funding-sources.js';
+import { forgivenessCondition, fullyForgivable, hasFinancing, isGrantSearchService, separateGrant } from './funding-sources.js';
 import { ToolError } from './errors.js';
 import {
   FUNDER_TYPES, FUNDING_CATEGORIES, assessDeadline, rankOpportunities, sameOpportunity, verifyOpportunity,
@@ -215,19 +215,21 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
     if (/\bgrants?\b/i.test(terms) && hasFinancing(terms))
       checks.separateGrant = separateGrant(terms);
     if (checks.separateGrant) {
-      const amounts = [...terms.matchAll(/\b(?:independent|stand[- ]alone) grant (?:of |for )?\$([\d,]+(?:\.\d{1,2})?)\b/gi)];
-      if (amounts.length === 1 && !/\b(?:total|combined|including)\s+(?:independent|stand[- ]alone)/i.test(terms)) {
-        const award = Number(amounts[0]![1]!.replace(/,/g, ''));
+      // Only an exact dollar figure is carried over: a scale word ("$5 million"),
+      // a range or an "up to" cap leaves the amount unknown.
+      const amounts = [...terms.matchAll(/\b(?:independent|stand[- ]alone) grant (?:of |for )?(up to |from |between )?\$([\d,]+(?:\.\d{1,2})?)(\s*(?:million|billion|thousand|[kmb]\b|mm\b|and|to|or|-|–))?/gi)];
+      if (amounts.length === 1 && !amounts[0]![1] && !amounts[0]![3] && !/\b(?:total|combined|including)\s+(?:independent|stand[- ]alone)/i.test(terms)) {
+        const award = Number(amounts[0]![2]!.replace(/,/g, ''));
         if (valid(award)) {
           checks.independentGrantDollars = award;
           checks.instrument = 'grant';
         }
       }
     } else if (checks.fullForgiveness) {
-      const condition = terms.match(/\b(?:after|upon|if|provided that)\s+([^.;]+)/i)?.[1];
+      const condition = forgivenessCondition(terms);
       if (condition) {
         checks.instrument = 'fully forgivable loan';
-        checks.forgivenessCondition = condition.trim().replace(/\s+(?:are|is)\s+(?=\w+ed\b)/i, ' ');
+        checks.forgivenessCondition = condition.replace(/\s+(?:are|is)\s+(?=\w+ed\b)/i, ' ');
       }
     }
   }

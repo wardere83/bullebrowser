@@ -201,19 +201,25 @@ function deadlineAllows(closeDate: string | null, from: string | null, to: strin
 }
 
 // Never assign a combined financing total to a grant. A mixed record needs
-// explicit evidence that the grant can be obtained independently.
+// explicit evidence that the grant can be obtained independently, and that
+// grant component comes first: a forgivable loan beside it does not turn the
+// whole notice into a loan. A procurement notice about loan-related goods or
+// services is a purchase, so the financing rules do not apply to it.
 export function grantOrBid(item: Opportunity, extra = ''): Opportunity | null {
+  if (item.kind === 'contract_solicitation') return item;
   const text = [item.title, item.summary, item.applicantNote, extra].join(' ');
+  const financing = hasFinancing(text);
+  if (item.kind === 'grant' && financing && separateGrant(text)) {
+    return {
+      ...item,
+      title: hasFinancing(item.title) ? `${item.funder} — grant component` : item.title,
+      summary: 'A separate grant is available. Verify grant-specific terms on the official page.',
+      applicantNote: '', applicantTypes: [], awardFloor: null, awardCeiling: null, totalFunding: null,
+    };
+  }
   if (fullyForgivable(text)) return item.kind === 'fully_forgivable_loan' ? item : { ...item, kind: 'fully_forgivable_loan' };
   if (item.kind === 'fully_forgivable_loan') return null;
-  if (!hasFinancing(text)) return item;
-  if (item.kind !== 'grant' || !separateGrant(text)) return null;
-  return {
-    ...item,
-    title: hasFinancing(item.title) ? `${item.funder} — grant component` : item.title,
-    summary: 'A separate grant is available. Verify grant-specific terms on the official page.',
-    applicantNote: '', applicantTypes: [], awardFloor: null, awardCeiling: null, totalFunding: null,
-  };
+  return financing ? null : item;
 }
 
 function mentionsEvery(item: Opportunity, terms: readonly string[]): boolean {

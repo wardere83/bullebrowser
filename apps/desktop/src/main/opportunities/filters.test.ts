@@ -583,6 +583,15 @@ it('matches search words against the notice before presenting only its grant com
   expect(kept([listing('Fully forgivable loan after inspection')], { kinds: ['fully_forgivable_loan'] })).toEqual(['Fully forgivable loan after inspection']);
 });
 
+it('presents the independent grant of a mixed notice even beside a forgivable loan', () => {
+  const mixed = listing('Housing grants and loans', { summary: 'Independent grant of $5,000. Fully forgivable loan after inspection. Combined $50,000.', awardCeiling: 50000, totalFunding: 50000 });
+  const shown = grantOrBid(mixed);
+  expect(shown).toMatchObject({ kind: 'grant', awardCeiling: null, totalFunding: null });
+  expect(shown?.title).not.toMatch(/loan/i);
+  expect(kept([mixed], { kinds: ['grant'], query: 'housing' })).toEqual(['Department of Examples — grant component']);
+  expect(kept([listing('Repair grant', { summary: 'Grant requires borrowing.' })], {})).toEqual([]);
+});
+
 it('keeps grants whose text only rules out or restricts loans', () => {
   expect(kept([listing('Repair grant', { summary: 'This grant is not a loan and does not have to be repaid.' })], {})).toEqual(['Repair grant']);
   expect(kept([listing('Capital grant', { summary: 'Grant funds may not be used to repay loans.' })], {})).toEqual(['Capital grant']);

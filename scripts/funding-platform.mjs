@@ -69,6 +69,8 @@ function rowFormat(group) {
 // Every tool call the model asks for counts as an action attempt, including
 // calls the agent refuses before running (unknown tool, malformed arguments,
 // prohibited destination). Only the model's own reply says what it tried.
+// Replies are requested as plain JSON; a streamed reply is counted by its
+// distinct tool-call indexes in case a transport streams anyway.
 export function countToolCalls(body) {
   try {
     const parsed = JSON.parse(body);
@@ -77,7 +79,19 @@ export function countToolCalls(body) {
       0,
     );
   } catch {
-    return 0;
+    const seen = new Set();
+    for (const line of String(body).split(/\r?\n/)) {
+      if (!line.startsWith('data:')) continue;
+      try {
+        const chunk = JSON.parse(line.slice(5).trim());
+        for (const choice of Array.isArray(chunk.choices) ? chunk.choices : [])
+          for (const call of Array.isArray(choice?.delta?.tool_calls) ? choice.delta.tool_calls : [])
+            if (call && (call.id || call.function?.name)) seen.add(`${choice.index ?? 0}:${call.index ?? 0}`);
+      } catch {
+        /* keep-alive or partial line */
+      }
+    }
+    return seen.size;
   }
 }
 
@@ -153,6 +167,8 @@ async function run(input) {
           headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             ...payload,
+            stream: false,
+            stream_options: undefined,
             temperature: 0,
             max_tokens: 1800,
             response_format: format,
