@@ -251,3 +251,15 @@ it('treats a waived prerequisite as met', async () => {
   const missing = await tool.execute({sources:[{url:'https://example.org/notice',edition:'current',status:'open',qualification:'No invitation received'}]}) as {checks:Record<string,unknown>};
   expect(missing.checks.prerequisiteMissing).toBe(true);
 });
+
+it('settles the third review round on forgiveness, identifiers and areas', async () => {
+  expect(fullyForgivable('This loan cannot be forgiven in full.')).toBe(false);
+  expect(fullyForgivable('Fully forgivable loan after inspection. Principal must be repaid in monthly installments, and penalties apply if inspection fails.')).toBe(false);
+  expect(fullyForgivable('Fully forgivable loan after inspection. If inspection fails, the principal must be repaid.')).toBe(true);
+  expect(fundingTopic('Find grants for clinics; my SSN is 123-45-6789')).not.toMatch(/\d/);
+  expect(fundingTopic('Find grants for clinics, social security number 123-45-6789')).not.toMatch(/\d/);
+  const tool = grantTools({save() {}}).find(t=>t.name==='review_funding_terms')!;
+  const review = await tool.execute({sources:[{url:'https://example.org/notice',edition:'current',status:'open',
+    area:'This applicant is outside California and cannot apply; California nonprofits are eligible.'}]}) as {checks:Record<string,unknown>};
+  expect(review.checks).toMatchObject({ geographicExclusion: true, disqualified: true });
+});
