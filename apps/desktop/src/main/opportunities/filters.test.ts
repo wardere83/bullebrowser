@@ -5,7 +5,7 @@ import {
   type Opportunity,
   type OpportunityFilters,
 } from '../../shared/funding.js';
-import { applyFilters, effectiveLevel, levelFrom, readFilters, sourceOutsidePlace } from './filters.js';
+import { grantOrBid, applyFilters, effectiveLevel, levelFrom, readFilters, sourceOutsidePlace } from './filters.js';
 
 const HOME = { country: 'US', region: 'NJ', county: 'Essex', city: 'Newark' };
 
@@ -560,4 +560,40 @@ describe('readFilters', () => {
   ])('says what is wrong with %j', (input, message) => {
     expect(refusal(input)).toMatchObject({ code: 'INVALID_INPUT', message: expect.stringMatching(message) });
   });
+});
+
+it('keeps independent grant components without borrowing terms or combined figures', () => {
+  expect(grantOrBid(listing('Fully forgivable loan after inspection'))?.kind).toBe('fully_forgivable_loan');
+  expect(grantOrBid(listing('Up to 100% forgivable loan'))).toBeNull();
+  const mixed = listing('Grants and loans', { summary: 'Grants are available separately.', awardCeiling: 90000, totalFunding: 300000 });
+  const projected = grantOrBid(mixed);
+  expect(projected).toMatchObject({ awardCeiling: null, totalFunding: null });
+  expect(projected?.title).not.toMatch(/loan/i);
+  expect(kept([mixed], { amountMin: 1, includeAmountNotStated: false })).toEqual([]);
+  expect(kept([listing('Loans'), listing('Grant and loan'), listing('Grant requires a loan')], {})).toEqual([]);
+  expect(kept([listing('Commercial bid', { kind: 'contract_solicitation' })], {})).toEqual(['Commercial bid']);
+});
+
+it('matches search words against the notice before presenting only its grant component', () => {
+  const housing = listing('Housing grants and loans', { summary: 'Grants are available separately for housing repairs.' });
+  expect(kept([housing], { query: 'housing' })).toEqual(['Department of Examples — grant component']);
+  expect(kept([housing], { query: 'loans' })).toEqual(['Department of Examples — grant component']);
+  expect(kept([housing], { query: 'childcare' })).toEqual([]);
+  expect(kept([housing], { kinds: ['fully_forgivable_loan'] })).toEqual([]);
+  expect(kept([listing('Fully forgivable loan after inspection')], { kinds: ['fully_forgivable_loan'] })).toEqual(['Fully forgivable loan after inspection']);
+});
+
+it('presents the independent grant of a mixed notice even beside a forgivable loan', () => {
+  const mixed = listing('Housing grants and loans', { summary: 'Independent grant of $5,000. Fully forgivable loan after inspection. Combined $50,000.', awardCeiling: 50000, totalFunding: 50000 });
+  const shown = grantOrBid(mixed);
+  expect(shown).toMatchObject({ kind: 'grant', awardCeiling: null, totalFunding: null });
+  expect(shown?.title).not.toMatch(/loan/i);
+  expect(kept([mixed], { kinds: ['grant'], query: 'housing' })).toEqual(['Department of Examples — grant component']);
+  expect(kept([listing('Repair grant', { summary: 'Grant requires borrowing.' })], {})).toEqual([]);
+});
+
+it('keeps grants whose text only rules out or restricts loans', () => {
+  expect(kept([listing('Repair grant', { summary: 'This grant is not a loan and does not have to be repaid.' })], {})).toEqual(['Repair grant']);
+  expect(kept([listing('Capital grant', { summary: 'Grant funds may not be used to repay loans.' })], {})).toEqual(['Capital grant']);
+  expect(kept([listing('Loan servicing RFP', { kind: 'contract_solicitation', summary: 'Vendor to provide loan servicing software.' })], {})).toEqual(['Loan servicing RFP']);
 });

@@ -432,10 +432,11 @@ export const GEO_LEVEL_LABELS: Record<GeoLevel, string> = {
  * grant                  — money awarded for a purpose, competitive or formula.
  * contract_solicitation  — a request for proposals or bids to deliver a service.
  */
-export type OpportunityKind = 'grant' | 'contract_solicitation';
+export type OpportunityKind = 'grant' | 'contract_solicitation' | 'fully_forgivable_loan';
 
 export const OPPORTUNITY_KIND_LABELS: Record<OpportunityKind, string> = {
   grant: 'Grant',
+  fully_forgivable_loan: '100% forgivable loan',
   contract_solicitation: 'Contract solicitation',
 };
 

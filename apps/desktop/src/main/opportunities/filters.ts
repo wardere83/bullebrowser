@@ -32,6 +32,7 @@
 //   query           Every term of the search entry must occur in the title,
 //                   summary, funder or reference number.
 
+import { fullyForgivable, hasFinancing, separateGrant } from '@bullebrowser/agent-core';
 import {
   APPLICANT_TYPE_LABELS,
   DEFAULT_OPPORTUNITY_FILTERS,
@@ -199,6 +200,34 @@ function deadlineAllows(closeDate: string | null, from: string | null, to: strin
   return (!from || date >= from) && (!to || date <= to);
 }
 
+// Never assign a combined financing total to a grant. A mixed record needs
+// explicit evidence that the grant can be obtained independently, and that
+// grant component comes first: a forgivable loan beside it does not turn the
+// whole notice into a loan. A procurement notice about loan-related goods or
+// services is a purchase, so the financing rules do not apply to it.
+export function grantOrBid(item: Opportunity, extra = ''): Opportunity | null {
+  if (item.kind === 'contract_solicitation') return item;
+  const text = [item.title, item.summary, item.applicantNote, extra].join(' ');
+  const financing = hasFinancing(text);
+  if (item.kind === 'grant' && financing && separateGrant(text)) {
+    return {
+      ...item,
+      title: hasFinancing(item.title) ? `${item.funder} — grant component` : item.title,
+      summary: 'A separate grant is available. Verify grant-specific terms on the official page.',
+      applicantNote: '', applicantTypes: [], awardFloor: null, awardCeiling: null, totalFunding: null,
+    };
+  }
+  if (fullyForgivable(text)) return item.kind === 'fully_forgivable_loan' ? item : { ...item, kind: 'fully_forgivable_loan' };
+  if (item.kind === 'fully_forgivable_loan') return null;
+  return financing ? null : item;
+}
+
+function mentionsEvery(item: Opportunity, terms: readonly string[]): boolean {
+  if (terms.length === 0) return true;
+  const text = fold(`${item.title} ${item.summary} ${item.funder} ${item.number}`);
+  return terms.every((term) => text.includes(term));
+}
+
 export function applyFilters(
   opportunities: Opportunity[],
   filters: OpportunityFilters,
@@ -208,21 +237,25 @@ export function applyFilters(
   const from = normalizeIsoDate(filters.deadlineFrom);
   const to = normalizeIsoDate(filters.deadlineTo);
 
-  return opportunities.filter((opportunity) => {
+  return opportunities.flatMap((item) => {
+    // The search words are matched against the notice as the source wrote it;
+    // the grant-only presentation of a mixed notice comes after, and the kind
+    // and amount checks apply to that presentation.
+    if (!mentionsEvery(item, terms)) return [];
+    const opportunity = grantOrBid(item);
+    if (!opportunity) return [];
     if (filters.levels.length > 0 && !filters.levels.includes(effectiveLevel(opportunity, organization.country))) {
-      return false;
+      return [];
     }
-    if (outsidePlace(footprintOf(opportunity), filters.place)) return false;
-    if (!shares(opportunity.applicantTypes, filters.applicantTypes)) return false;
-    if (!shares(opportunity.categories, filters.categories)) return false;
-    if (filters.kinds.length > 0 && !filters.kinds.includes(opportunity.kind)) return false;
-    if (filters.sourceIds.length > 0 && !filters.sourceIds.includes(opportunity.sourceId)) return false;
-    if (filters.statuses.length > 0 && !filters.statuses.includes(opportunity.status)) return false;
-    if (!amountAllows(opportunity, filters)) return false;
-    if (!deadlineAllows(opportunity.closeDate, from, to)) return false;
-    if (terms.length === 0) return true;
-    const text = fold(`${opportunity.title} ${opportunity.summary} ${opportunity.funder} ${opportunity.number}`);
-    return terms.every((term) => text.includes(term));
+    if (outsidePlace(footprintOf(opportunity), filters.place)) return [];
+    if (!shares(opportunity.applicantTypes, filters.applicantTypes)) return [];
+    if (!shares(opportunity.categories, filters.categories)) return [];
+    if (filters.kinds.length > 0 && !filters.kinds.includes(opportunity.kind)) return [];
+    if (filters.sourceIds.length > 0 && !filters.sourceIds.includes(opportunity.sourceId)) return [];
+    if (filters.statuses.length > 0 && !filters.statuses.includes(opportunity.status)) return [];
+    if (!amountAllows(opportunity, filters)) return [];
+    if (!deadlineAllows(opportunity.closeDate, from, to)) return [];
+    return [opportunity];
   });
 }
 

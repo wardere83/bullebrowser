@@ -98,7 +98,7 @@ describe('California Grants Portal source', () => {
       level: 'state',
       jurisdiction: 'California',
       coverage: { country: 'US', region: 'CA', county: '', city: '' },
-      kinds: ['grant'],
+      kinds: ['grant', 'fully_forgivable_loan'],
       homepageUrl: 'https://www.grants.ca.gov/',
     });
     expect(caGrantsPortalAdapter.info.attribution).toMatch(/Public domain/);
@@ -200,6 +200,12 @@ describe('California Grants Portal search', () => {
     const source = replay([active]);
     expect(await caGrantsPortalAdapter.search(filters({ kinds: ['contract_solicitation'] }), context(source.http))).toEqual([]);
     expect(source.calls).toHaveLength(0);
+  });
+
+  it('reads its listings for a loan-only search, since it lists loans beside grants', async () => {
+    const source = replay([active]);
+    await caGrantsPortalAdapter.search(filters({ kinds: ['fully_forgivable_loan'] }), context(source.http));
+    expect(source.calls.length).toBeGreaterThan(0);
   });
 
   it('reads a complete listing', async () => {

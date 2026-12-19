@@ -22,6 +22,7 @@ import { FundingError, isFundingError } from '../funding/errors.js';
 import { cacheKey, FILTER_NAMES, ListingCache, type FilterName } from './cache.js';
 import {
   applyFilters,
+  grantOrBid,
   levelFrom,
   readFilters,
   SOURCE_ID_RE,
@@ -278,6 +279,14 @@ export class OpportunityService {
           'SOURCE_UNAVAILABLE',
           `${adapter.info.name} returned a different listing from the one asked for.`,
         );
+      }
+      const eligible = grantOrBid(detail.opportunity, [
+        detail.description, ...detail.facts.map(fact => fact.label + ' ' + fact.value),
+      ].join(' '));
+      if (!eligible) throw new FundingError('NOT_FOUND', 'No independently available grant or eligible bid was verified.');
+      if (eligible.kind === 'fully_forgivable_loan') return { ...detail, opportunity: eligible };
+      if (eligible !== detail.opportunity) {
+        return { opportunity: eligible, description: eligible.summary, facts: [], links: [] };
       }
       return detail;
     } catch (error) {
