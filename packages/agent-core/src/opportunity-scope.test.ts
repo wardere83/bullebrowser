@@ -94,3 +94,12 @@ it('keeps the goal and strips contact information and output instructions from s
   expect(q).toContain('grants youth mentoring Seattle');
   expect(q).not.toMatch(/help|deadlines|example|email|show me/i);
 });
+
+it('checks hard exclusions even for open notices and isolates the independent award', async () => {
+  const tool = grantTools({save() {}}).find(t=>t.name==='review_funding_terms')!;
+  const source = {url:'https://example.org/notice',edition:'current',status:'open'};
+  for(const reason of [{area:'outside region'}, {qualification:'missing required certification'}])
+    await expect(tool.execute({sources:[{...source,...reason}]})).resolves.toMatchObject({checks:{disqualified:true}});
+  await expect(tool.execute({sources:[{...source,terms:'Independent grant of $3,700 alongside a loan.'}]}))
+    .resolves.toMatchObject({checks:{independentGrantDollars:3700}});
+});
