@@ -360,6 +360,8 @@ export interface AgentInput {
   budget?: number;
   /** Every executed tool call, for the run log. */
   onToolRecord?: (record: ToolCallRecord) => void;
+  /** The full text of every page read successfully in this task, for funding source verification. */
+  onSourceRead?: (page: { url: string; title?: string; text: string }) => void;
 }
 
 export interface PlanStep {

@@ -36,6 +36,10 @@ app releases, searches or talks to people.
   destination policy stay blocked. Never try to get around a CAPTCHA.
 - Never suggest options that charge for API usage (search APIs, paid
   services). Free options only.
+- Funding benchmarks (funding-evaluator.yml) use OpenAI only; never spend
+  Anthropic credit on application benchmarks. Only the selected provider's
+  credentials reach the app under test. Rerun only failed live tasks: passing
+  evidence for the same commit and configuration is reused.
 
 ## Saved passwords
 - BulleBrowser saves and fills sign-ins itself (src/main/passwords). Passwords

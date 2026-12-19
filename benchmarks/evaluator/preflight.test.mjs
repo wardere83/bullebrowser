@@ -57,9 +57,14 @@ test('workflow uses the validated provider output for actual execution', () => {
   assert.match(workflow, /BULLE_EVAL_MODE: \$\{\{ inputs\.mode \|\| 'full' \}\}/);
   assert.match(workflow, /funding-diagnostic-evidence/);
   assert.match(workflow, /funding-diagnostic-report\.json/);
-  assert.match(workflow, /vars\.BULLE_EVAL_PROVIDER/);  // Claude access through workload identity federation needs GitHub's OIDC token.
-  assert.match(workflow, /id-token: write/);
-  for (const name of ['ANTHROPIC_FEDERATION_RULE_ID: fdrl_', 'ANTHROPIC_ORGANIZATION_ID: ', 'ANTHROPIC_SERVICE_ACCOUNT_ID: svac_', 'ANTHROPIC_WORKSPACE_ID: wrkspc_']) assert.ok(workflow.includes(name), name);
+  // Application benchmarks run on OpenAI only: no Anthropic credential or identity reaches the workflow.
+  assert.match(workflow, /BULLE_EVAL_PROVIDER: openai/);
+  assert.doesNotMatch(workflow, /ANTHROPIC|id-token: write|vars\.BULLE_EVAL_PROVIDER/);
+  assert.match(workflow, /OPENAI_API_KEY: \$\{\{ secrets\.OPENAI_API_KEY \}\}/);
+  // The release gate needs both platforms' live evidence and every offline threshold.
+  assert.match(workflow, /gate\.mjs[\s\S]*--require-live/);
+  assert.match(workflow, /BULLE_EVAL_PLATFORM: mobile/);
+  assert.match(workflow, /BULLE_EVAL_CACHE:/);
 });
 
 const federation = {

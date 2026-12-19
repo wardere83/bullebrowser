@@ -799,12 +799,18 @@ async function runAgentTask(input: AgentInput, progress: TaskOutcomeTracker): Pr
   if (perceived.textSnippet?.trim()) rememberStrategySource(perceived.url);
   const onVerifiedOutput: NonNullable<ToolCallHooks['onVerifiedOutput']> = (name, output) => {
     if (name === 'read_page') {
-      const page = output as { url?: unknown; text?: unknown } | undefined;
-      if (typeof page?.text === 'string' && page.text.trim()) rememberStrategySource(page.url);
+      const page = output as { url?: unknown; title?: unknown; text?: unknown } | undefined;
+      if (typeof page?.text === 'string' && page.text.trim()) {
+        rememberStrategySource(page.url);
+        if (typeof page.url === 'string') input.onSourceRead?.({ url: page.url, ...(typeof page.title === 'string' ? { title: page.title } : {}), text: page.text });
+      }
     }
     if (name === 'extract') {
       const page = output as { data?: { _sourceUrl?: unknown; _text?: unknown } } | undefined;
-      if (typeof page?.data?._text === 'string' && page.data._text.trim()) rememberStrategySource(page.data._sourceUrl);
+      if (typeof page?.data?._text === 'string' && page.data._text.trim()) {
+        rememberStrategySource(page.data._sourceUrl);
+        if (typeof page.data._sourceUrl === 'string') input.onSourceRead?.({ url: page.data._sourceUrl, text: page.data._text });
+      }
     }
     if (name === 'funding_get_opportunity') {
       const detail = output as { listing?: { officialLink?: unknown; whoMayApply?: unknown; whoMayApplyAsWorded?: unknown }; description?: unknown; facts?: unknown } | undefined;
@@ -1328,6 +1334,7 @@ async function runOpenAiTurns(args: {
 
   let finalText = '';
   let terminalAnswer = false;
+  let truncatedJson = 0;
 
   for (let turn = 0; turn < budget.total * 2 + 5; turn++) {
     if (context.signal.aborted) throw new Error('cancelled');
@@ -1339,9 +1346,22 @@ async function runOpenAiTurns(args: {
       if (context.signal.aborted) throw new Error('cancelled');
       await planner?.ensure();
       if (toolUse.name === 'click' && context.runtime.findElements) {
-        const target = (toolUse.input as { target?: unknown } | undefined)?.target;
-        if (inspectedTab !== context.activeTabId || typeof target !== 'string' || !currentRefs.has(target)) {
-          return { isError: true, text: 'No click performed. Use find_elements on the current page and select a returned ref.' };
+        const { target, tabId } = (toolUse.input ?? {}) as { target?: unknown; tabId?: unknown };
+        // A ref belongs to the tab it was inspected on; a different tabId would make the
+        // presentation hook switch tabs and click an unvalidated element.
+        const conflictingTab = tabId !== undefined && tabId !== inspectedTab;
+        if (inspectedTab !== context.activeTabId || conflictingTab || typeof target !== 'string' || !currentRefs.has(target)) {
+          // Rejected before dispatch: nothing ran on the page, but the attempt still costs a
+          // step and is reported, so repeated bad targets end the run instead of looping.
+          const charge = budget.charge('click');
+          if (!charge.ok) return { text: budgetExhausted(budget, onStep), isError: true };
+          const message = conflictingTab
+            ? 'No click performed. That ref came from another tab. Call find_elements on the tab you want and use a ref it returns.'
+            : 'No click performed. Use find_elements on the current page and select a returned ref.';
+          onStep({ type: 'error', toolName: 'click', detail: message, data: { code: 'VALIDATION_ERROR', retryable: true } });
+          const rejected: ToolCallOutcome = { isError: true, errorCode: 'VALIDATION_ERROR', errorMessage: message, text: message };
+          if (charge.warn) budgetWarning(budget, rejected, onStep);
+          return rejected;
         }
       }
       if (['find_elements', 'navigate', 'click', 'type', 'press_key', 'select_option', 'web_search',
@@ -1387,6 +1407,14 @@ async function runOpenAiTurns(args: {
       onStep({ type: 'text', detail: replacement });
       onStep({ type: 'done' });
       return replacement;
+    }
+    if (choice.finish_reason === 'length' && planner?.synthesis && jsonInstructions) {
+      // JSON mode answers each request with a new object, never a continuation of the
+      // last one, so a cut-off object is discarded and requested again in full.
+      if (++truncatedJson > 2) throw new Error('The structured answer exceeded the response limit.');
+      finalText = '';
+      messages.push({ role: 'user', content: `Your JSON answer was cut off and has been discarded. Return the complete JSON object again, more concisely: shorter quotes and no repeated text.${jsonInstructions}` });
+      continue;
     }
     if (choice.finish_reason === 'length') {
       if (turnText) onStep({ type: 'text', detail: turnText });

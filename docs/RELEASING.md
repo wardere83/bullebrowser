@@ -120,13 +120,15 @@ installers per platform, and publishes a GitHub Release at
 
 ### Publishing without the benchmark gate (owner override)
 
-Every release needs the agent benchmark to pass (`AGENT_EVAL_CONFIG`), and
-that needs AI credit. The owner has approved publishing every build without
+Every release needs the agent benchmark (`AGENT_EVAL_CONFIG`) and the
+funding gate (`funding-evaluator.yml`: 400 offline scenarios plus the eight
+live tasks on desktop and mobile, OpenAI only, see
+benchmarks/evaluator/README.md) to pass, and both need AI credit. The owner has approved publishing every build without
 it (2026-11-18). To do that, merge with `[skip release]` in the commit
 subject (so no tag release starts), then run `build-desktop` manually from
 `main` with `version` set to the next patch, `publish_release` true and
-`skip_benchmark` true. Tag releases and the default manual run still require
-the benchmark.
+`skip_benchmark` true (it skips both gates). Tag releases and the default
+manual run still require both.
 
 ### If the macOS build fails with "A required agreement is missing"
 

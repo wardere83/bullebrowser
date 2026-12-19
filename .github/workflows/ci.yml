@@ -54,7 +54,9 @@ jobs:
       - name: Tests with coverage gate
         run: pnpm --filter @bullebrowser/agent-core test
       - name: Agent benchmark gate contracts
-        run: node --test scripts/agent-benchmark-gate.test.mjs scripts/run-agent-benchmarks.test.mjs scripts/benchmark-workflow.test.mjs benchmarks/evaluator/score.test.mjs benchmarks/evaluator/preflight.test.mjs
+        run: node --test scripts/agent-benchmark-gate.test.mjs scripts/run-agent-benchmarks.test.mjs scripts/benchmark-workflow.test.mjs benchmarks/evaluator/score.test.mjs benchmarks/evaluator/preflight.test.mjs benchmarks/evaluator/evidence-cache.test.mjs benchmarks/scenarios/scenarios.test.mjs
+      - name: Funding scenario set is current
+        run: node benchmarks/scenarios/build.mjs --check
       - name: Desktop unit tests
         run: pnpm --filter @bullebrowser/desktop test
       - name: Widget authorization tests

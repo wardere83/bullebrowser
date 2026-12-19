@@ -1,6 +1,6 @@
 import type { ToolRuntime } from './types.js';
 import { assertAllowedDestination, isBlockedDestination } from './destinations.js';
-import { fundingSearchQuery, isFundingDiscoveryRequest, isGrantSearchService } from './funding-sources.js';
+import { fundingSearchQuery, isFundingDiscoveryRequest, isGrantSearchService, rankFundingResults } from './funding-sources.js';
 
 export type SearchEngineId = 'startpage' | 'bing';
 
@@ -241,12 +241,14 @@ function searchWith(options: BrowserSearchOptions) {
         if (seen.has(source.href) || !link.text?.trim()) continue;
         seen.add(source.href);
         results.push({ title: link.text.trim().slice(0, 300), url: source.href, snippet: '' });
-        if (results.length >= count) break;
+        // Funding searches rank a wider set, so official sources lower on the page still surface.
+        if (results.length >= (fundingOnly ? Math.max(count, 10) : count)) break;
       } catch { /* Discard malformed or prohibited links. */ }
     }
     if (!results.length) throw excludedGrantService
       ? new EngineUnavailable('No usable direct funding sources were found. Grant-search services are excluded. Refine the query toward the funder or official program; no grants were verified.', true)
       : new EngineUnavailable('The search page returned no usable source links. It may require consent or a verification challenge; review the visible page. No sources were verified.');
+    if (fundingOnly) results.splice(0, results.length, ...rankFundingResults(results).slice(0, count));
     return { query, results, mode: 'browser', engine: engine.name, evidence: 'Search links are discovery only. Read source pages before citing claims.' };
   };
 }

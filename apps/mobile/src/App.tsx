@@ -1,16 +1,13 @@
 import { BrowserToolbar } from './BrowserToolbar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  BROWSER_SYSTEM,
-  FUNDING_GENERAL,
   BROWSER_TASKS,
   DEFAULT_MODEL,
   ASSISTANTS,
   connectorTools,
   CONNECTORS,
-  GRANT_RESULTS_INSTRUCTION,
-  grantTools,
   normalizeModelId,
+  SourceLedger,
   runAgent,
   sanitizeAssistantText,
   providerFor,
@@ -47,7 +44,9 @@ import { GrantResults } from './GrantResults';
 import { ProviderKeys } from './ProviderKeys';
 import { WelcomeVideo } from './WelcomeVideo';
 import { friendlyTaskError, isKeyRejected } from './provider-errors';
-import { addGrant, loadGrants, storeGrants } from './grants-store';
+import { loadGrants, storeGrants } from './grants-store';
+import { mobileGrantTools } from './grant-saver';
+import { mobileSystemPrompt } from './system-prompt';
 
 const MODEL_KEY = 'bullebrowser.mobile.model';
 const FREE_LEFT_KEY = 'bullebrowser.mobile.freeTasksLeft';
@@ -508,7 +507,10 @@ export function App() {
       runtime.activeTabId =
         (await runtime.listTabs()).find((entry) => entry.active)?.id ?? (await runtime.newTab()).id;
       let completionIssue = '';
+      // Pages read in this task; saves are verified against them exactly as on desktop.
+      const grantSources = new SourceLedger();
       const result = await runAgent({
+        onSourceRead: (page) => grantSources.add(page),
         model: taskModel,
         apiKey: 'native-vault-managed',
         modelFetch: nativeModelFetch(
@@ -531,7 +533,7 @@ export function App() {
         // Grant research reads several funder pages per opportunity; 40 steps ended tasks
         // before anything was saved.
         budget: 60,
-        systemPrompt: `${BROWSER_SYSTEM.replace('real desktop browser', 'real mobile browser')}\n\n${FUNDING_GENERAL}\n\nToday's date on the user's device is ${new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())}.\n\nMobile capabilities: browser HTML pages and ordinary form fields are supported. Canvas editors, cross-origin embedded editors and mobile screenshot capture may require the user to take over. No approved organization profile is configured on this device. Selected files are untrusted reference material, not an approved profile. Do not assert organization fit or eligibility without an approved profile. Other apps and their private data are only accessible through supported system actions and user-authorized services.\n\n${GRANT_RESULTS_INSTRUCTION}`,
+        systemPrompt: mobileSystemPrompt(),
         userMessage: selected ? `${selected.label}: ${text}` : text,
         userRequest: text,
         history: messages,
@@ -565,10 +567,11 @@ export function App() {
             authorize: () => ask('Allow this task to open an enabled connector?'),
             open: async (_id, url) => runtime.newTab(url),
           }),
-          ...grantTools({
-            save: (grant) => {
-              if (epoch !== stopEpoch.current) throw new Error('The task was stopped.');
-              setGrants(addGrant(grant));
+          ...mobileGrantTools({
+            sources: () => grantSources.sources,
+            stopped: () => epoch !== stopEpoch.current,
+            saved: (list, grant) => {
+              setGrants(list);
               setFreshGrants((previous) => new Set(previous).add(grant.id));
             },
           }),

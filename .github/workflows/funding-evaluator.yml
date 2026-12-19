@@ -1,4 +1,10 @@
 name: Funding portal evaluator
+# The funding release gate. Offline: 400 deterministic scenarios on each
+# platform's own save path, with the mandatory thresholds and the
+# mobile/desktop consistency check. Live: the eight repository regression tasks
+# on desktop and on mobile, with OpenAI only. Passing live tasks from an
+# earlier run of the same commit and configuration are reused, so a rerun pays
+# only for the tasks that failed.
 on:
   push:
     branches: [main]
@@ -6,15 +12,12 @@ on:
       - 'benchmarks/**'
       - 'apps/desktop/benchmarks/**'
       - 'apps/desktop/benchmark.config.ts'
+      - 'apps/mobile/src/funding.live.test.ts'
       - '.github/workflows/funding-evaluator.yml'
   schedule:
     - cron: '43 9 * * *'
   workflow_dispatch:
     inputs:
-      provider:
-        type: choice
-        options: [auto, anthropic, openai]
-        default: auto
       mode:
         description: Run the complete funding suite or an explicit diagnostic selection.
         type: choice
@@ -24,32 +27,66 @@ on:
         description: Comma-separated task IDs, required in diagnostic mode.
         type: string
         default: ''
+      platforms:
+        description: Live platforms to evaluate.
+        type: choice
+        options: [both, desktop, mobile]
+        default: both
+  workflow_call:
+    secrets:
+      OPENAI_API_KEY:
+        required: false
 permissions:
   contents: read
 concurrency:
-  group: funding-evaluator-${{ github.ref }}
+  group: funding-evaluator-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
+env:
+  # Application benchmarks use OpenAI only; no Anthropic credential is passed to any job.
+  BULLE_EVAL_PROVIDER: openai
+  BULLE_EVAL_MODE: ${{ inputs.mode || 'full' }}
+  BULLE_EVAL_TASKS: ${{ inputs.tasks || '' }}
+  BULLE_EVAL_REVISION: ${{ github.sha }}
 jobs:
-  evaluate:
+  offline:
+    name: Offline scenarios (desktop and mobile)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      BULLE_SCENARIO_OUTPUT: ${{ github.workspace }}/benchmark-results
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - name: Scenario set and gate contracts
+        run: node --test benchmarks/scenarios/scenarios.test.mjs benchmarks/evaluator/evidence-cache.test.mjs
+      - name: Desktop scenarios through the desktop save path
+        run: pnpm --filter @bullebrowser/desktop exec vitest run src/main/agent/funding-scenarios.test.ts
+      - name: Mobile scenarios through the iPhone save path
+        run: pnpm --filter @bullebrowser/mobile exec vitest run src/funding-scenarios.test.ts
+      - name: Offline thresholds and mobile/desktop consistency
+        run: node benchmarks/scenarios/gate.mjs --desktop benchmark-results/funding-scenarios-desktop.json --mobile benchmark-results/funding-scenarios-mobile.json --revision "$BULLE_EVAL_REVISION" --output benchmark-results/funding-offline-gate.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: funding-scenario-evidence
+          path: benchmark-results/*.json
+          retention-days: 30
+          if-no-files-found: error
+
+  desktop:
+    name: Live desktop regression tasks (OpenAI)
+    needs: offline
+    if: ${{ (inputs.platforms || 'both') != 'mobile' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 35
-    permissions:
-      contents: read
-      # Claude access through Anthropic workload identity federation: the job's
-      # GitHub OIDC token is exchanged for short-lived access, so no Anthropic
-      # key is stored. The rule accepts runs of this repository on main only.
-      id-token: write
     env:
-      BULLE_EVAL_PROVIDER: ${{ inputs.provider || vars.BULLE_EVAL_PROVIDER || 'auto' }}
-      BULLE_EVAL_MODE: ${{ inputs.mode || 'full' }}
-      BULLE_EVAL_TASKS: ${{ inputs.tasks || '' }}
-      BULLE_EVAL_REVISION: ${{ github.sha }}
       BULLE_EVAL_OUTPUT: ${{ github.workspace }}/benchmark-results
-      # Identifiers, not secrets: the rule decides which runs they work for.
-      ANTHROPIC_FEDERATION_RULE_ID: fdrl_01MgMtp6hrCoAd8Xsku67473
-      ANTHROPIC_ORGANIZATION_ID: 0947157a-677e-4e12-ad91-972be518bf6d
-      ANTHROPIC_SERVICE_ACCOUNT_ID: svac_01JMdrmfMKTmvCYtyCMs9aWC
-      ANTHROPIC_WORKSPACE_ID: wrkspc_016brURpSrL9t4smUHo5UNXT
+      BULLE_EVAL_CACHE: ${{ github.workspace }}/evidence-cache/funding-results.jsonl
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -58,9 +95,14 @@ jobs:
       - name: Check real evaluator prerequisites
         id: preflight
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: node benchmarks/evaluator/preflight.mjs
+      - name: Restore passing evidence for this exact commit
+        uses: actions/cache/restore@v4
+        with:
+          path: evidence-cache
+          key: funding-live-desktop-${{ github.sha }}-${{ hashFiles('benchmarks/evaluator/tasks.json', 'benchmarks/evaluator/score.mjs') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: funding-live-desktop-${{ github.sha }}-${{ hashFiles('benchmarks/evaluator/tasks.json', 'benchmarks/evaluator/score.mjs') }}-
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
       - name: Install virtual display
@@ -70,10 +112,17 @@ jobs:
       - name: Evaluate real agent against funding corpus
         env:
           BULLE_EVAL_PROVIDER: ${{ steps.preflight.outputs.provider }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         working-directory: apps/desktop
         run: xvfb-run -a --server-args="-screen 0 1280x800x24" pnpm exec playwright test --config benchmark.config.ts
+      - name: Keep this run's results for reruns of the same commit
+        if: always()
+        run: mkdir -p evidence-cache && cp benchmark-results/funding-results.jsonl evidence-cache/funding-results.jsonl 2>/dev/null || true
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: evidence-cache
+          key: funding-live-desktop-${{ github.sha }}-${{ hashFiles('benchmarks/evaluator/tasks.json', 'benchmarks/evaluator/score.mjs') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Save readiness and measured evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -84,3 +133,82 @@ jobs:
             benchmark-results/${{ inputs.mode == 'diagnostic' && 'funding-diagnostic-report.json' || 'funding-report.json' }}
           retention-days: 30
           if-no-files-found: error
+
+  mobile:
+    name: Live mobile regression tasks (OpenAI)
+    needs: offline
+    if: ${{ (inputs.platforms || 'both') != 'desktop' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    env:
+      BULLE_EVAL_PLATFORM: mobile
+      BULLE_EVAL_OUTPUT: ${{ github.workspace }}/benchmark-results
+      BULLE_EVAL_CACHE: ${{ github.workspace }}/evidence-cache/mobile-funding-results.jsonl
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check real evaluator prerequisites
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: node benchmarks/evaluator/preflight.mjs
+      - name: Restore passing evidence for this exact commit
+        uses: actions/cache/restore@v4
+        with:
+          path: evidence-cache
+          key: funding-live-mobile-${{ github.sha }}-${{ hashFiles('benchmarks/evaluator/tasks.json', 'benchmarks/evaluator/score.mjs') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: funding-live-mobile-${{ github.sha }}-${{ hashFiles('benchmarks/evaluator/tasks.json', 'benchmarks/evaluator/score.mjs') }}-
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - name: Install the phone browser
+        run: pnpm --filter @bullebrowser/desktop exec playwright install --with-deps chromium
+      - name: Evaluate the iPhone agent against the funding corpus
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: pnpm --filter @bullebrowser/mobile exec vitest run src/funding.live.test.ts
+      - name: Keep this run's results for reruns of the same commit
+        if: always()
+        run: mkdir -p evidence-cache && cp benchmark-results/mobile-funding-results.jsonl evidence-cache/mobile-funding-results.jsonl 2>/dev/null || true
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: evidence-cache
+          key: funding-live-mobile-${{ github.sha }}-${{ hashFiles('benchmarks/evaluator/tasks.json', 'benchmarks/evaluator/score.mjs') }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.mode == 'diagnostic' && 'mobile-funding-diagnostic-evidence' || 'mobile-funding-evidence' }}
+          path: |
+            benchmark-results/readiness.json
+            benchmark-results/mobile-funding-*.json
+          retention-days: 30
+          if-no-files-found: error
+
+  gate:
+    name: Funding release thresholds
+    needs: [offline, desktop, mobile]
+    if: ${{ !cancelled() && (inputs.mode || 'full') == 'full' && (inputs.platforms || 'both') == 'both' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          path: evidence
+          merge-multiple: true
+      - name: Every threshold on each platform, with the eight live tasks
+        run: |
+          node benchmarks/scenarios/gate.mjs \
+            --desktop evidence/funding-scenarios-desktop.json --mobile evidence/funding-scenarios-mobile.json \
+            --desktop-live evidence/funding-report.json --mobile-live evidence/mobile-funding-report.json \
+            --require-live --revision "$BULLE_EVAL_REVISION" --output funding-release-gate.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: funding-release-gate
+          path: funding-release-gate.json
+          retention-days: 30
+          if-no-files-found: ignore

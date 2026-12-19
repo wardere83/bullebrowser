@@ -1,5 +1,6 @@
 import { TaskControl, type TaskCommand } from './task-control.js';
-import { type StrategyPlaybook, calculatorTool, notesTools, browserSearch, normalizeModelId, connectorTools, webSearchTool, isFundingDiscoveryRequest, isGrantSearchService, ToolError, type ApiTool } from '@bullebrowser/agent-core';
+import { desktopGrantTools } from './grant-saver.js';
+import { type StrategyPlaybook, calculatorTool, notesTools, browserSearch, normalizeModelId, connectorTools, webSearchTool, isFundingDiscoveryRequest, isGrantSearchService, ToolError, SourceLedger, type ApiTool } from '@bullebrowser/agent-core';
 import { connectorCatalog, enabledConnectors } from '../connectors/service.js';
 // Coordinates one user-initiated agent task: builds the system prompt
 // (skill-aware), wires the ToolContext to the active tab, runs the loop,
@@ -10,7 +11,6 @@ import { type BrowserWindow } from 'electron';
 import {
   DEFAULT_MODEL,
   GRANT_RESULTS_INSTRUCTION,
-  grantTools,
   BROWSER_SYSTEM as BASE_SYSTEM,
   FUNDING_GENERAL,
   FUNDING_WORKFLOW_IDS,
@@ -290,14 +290,14 @@ export async function startAgentRun(
   const priorRequest = [...history].reverse().find((turn) => turn.role === 'user' && !isContinuation(turn.content))?.content ?? '';
   const discoveryRequest = isContinuation(req.userMessage) ? priorRequest : req.userMessage;
   const fundingOnly = ['find_grants', 'research_funder', 'compare_grants'].includes(req.browserTask ?? '') || isFundingDiscoveryRequest(discoveryRequest);
-  const readGrantSources = new Set<string>();
-  const discoveryTools = fundingOnly ? grantTools({
+  // Pages read in this task. Every save is verified against them by the shared
+  // agent-core verifier, the same one the iPhone app uses.
+  const grantSources = new SourceLedger();
+  const discoveryTools = fundingOnly ? desktopGrantTools({
+    sources: () => grantSources.sources,
+    list: () => savedGrants.list(),
+    aborted: () => controller.signal.aborted,
     save: (grant) => {
-      if (controller.signal.aborted) throw new Error('cancelled');
-      const source = grantSourceUrl(grant.sourceUrl);
-      if (!source || !readGrantSources.has(source) || !grantSourceUrl(grant.website)) {
-        throw new ToolError('VALIDATION_ERROR', 'Read the official opportunity page in this task before saving it to Grants.');
-      }
       savedGrants.save(grant);
       send(IPC.GRANTS_CHANGED, null);
     },
@@ -379,15 +379,11 @@ export async function startAgentRun(
         requestBrowseAccess: browseAccess,
         budget: req.budget ?? getSettings().stepBudget,
         onToolRecord: (record) => { taskLog.calls!.push(record); },
+        onSourceRead: (page) => { if (fundingOnly && grantSourceUrl(page.url)) grantSources.add(page); },
         onCompletion: (outcome) => {
           if (outcome.status === 'incomplete') { status = 'failed'; error = outcome.reason; }
         },
         onStep: (step) => {
-          if (fundingOnly && step.type === 'tool_result' && step.toolName === 'read_page') {
-            const page = step.data as { url?: unknown; text?: unknown } | undefined;
-            const source = grantSourceUrl(page?.url);
-            if (source && typeof page?.text === 'string' && page.text.trim()) readGrantSources.add(source);
-          }
           // Keep the model's own prose as it streams. If the run later dies
           // (context limit, network drop), the finally block can still persist
           // what it had actually worked out instead of throwing the whole
