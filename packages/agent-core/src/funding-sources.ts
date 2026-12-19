@@ -57,8 +57,9 @@ const NOT_AN_OFFER = [
 // An opportunity requiring repayment is excluded even when described as an award.
 // A mixed source can support a separate grant, never a combined financial offer.
 export function hasFinancing(text: string): boolean {
-  const normalized = plain(text);
-  if (NOT_AN_OFFER.some((pattern) => pattern.test(normalized))) return false;
+  // Only the non-offer clauses are set aside; a real loan offer elsewhere in
+  // the notice still counts. replace() also keeps no state between calls.
+  const normalized = NOT_AN_OFFER.reduce((value, pattern) => value.replace(pattern, ' '), plain(text));
   return /\b(?:loans?|microloans?|microcredit|borrowing|borrowers?|must (?:also )?borrow|credit (?:line|facility|facilities)|lines? of credit|repayable|must (?:be repaid|repay)|repayment required|debt financing|venture capital|equity (?:investment|financing)|commercial sponsorships?)\b/i.test(normalized);
 }
 
@@ -91,8 +92,9 @@ const NOT_FULL = [
   /\bup to\s+(?:\d{1,3} ?%|half|a portion|a percentage)[^.;]{0,40}\bforgiv/i,
   /\bforgiv\w*\b[^.;]{0,30}\bup to\s+\d{1,3} ?%/i,
   /\bpartial\w*\s+(?:\w+\s+){0,2}forgiv|\bforgiv\w*\s+(?:\w+\s+){0,2}partial/i,
-  /\b(?:[1-9]|[1-9]\d) ?%\s+(?:of\s+(?:the\s+)?(?:loan|principal|balance)\s+)?(?:\w+\s+){0,3}forgiv/i,
-  /\bforgiv\w*\s+(?:\w+\s+){0,4}\b(?:[1-9]|[1-9]\d) ?%/i,
+  // A share of the loan, not a percentage in the condition ("if 50% of workers are retained").
+  /\b(?:[1-9]|[1-9]\d) ?%\s+(?:of\s+(?:the\s+|each\s+|your\s+)?(?:loan|principal|balance|amount|award)\s+)?(?:(?:is|are|will|may|can|be|gets?)\s+){0,3}forgiv/i,
+  /\bforgiv\w*\s+(?:(?:of|for|at|by|up to|only|is|are|limited to|capped at)\s+){0,3}(?:[1-9]|[1-9]\d) ?%(?!\s+of\s+(?:the\s+)?(?:\w+\s+)?(?:workers|employees|jobs|staff|positions|payroll|headcount|residents|units|participants|students))/i,
   /\bforgiv\w*\s+(?:of\s+)?(?:the\s+)?(?:accrued\s+)?(?:interest|fees?)\b|\b(?:interest|fees?)(?:\s+and\s+fees?)?\s+(?:only\s+)?(?:is|are|will be)?\s*forgiv|\b(?:interest|fee)[- ]only\b/i,
   /\bprincipal\b[^.;]{0,40}\b(?:must|will|shall|is to|has to)\s+be\s+repaid\b|\brepay(?:ment of)?\s+(?:the\s+)?principal\b|\bprincipal\s+(?:is|remains)\s+(?:due|payable|repayable)\b|\b(?:remaining|outstanding|unforgiven)\s+(?:balance|principal|amount|portion)\b[^.;]{0,60}\b(?:repaid|repay|due|payable)/i,
   /\b(?:bundled|paired|combined|together|coupled|packaged)\s+with\b[^.;]{0,60}\b(?:loans?|financing|borrowing)\b|\bin conjunction with\b[^.;]{0,40}\bloans?\b|\bplus\s+(?:a|an)\s+(?:\w+\s+){0,3}loan\b|\balongside\s+(?:a|an)\s+(?:\w+\s+){0,3}loan\b/i,
@@ -104,19 +106,34 @@ const NOT_FULL = [
 export function fullyForgivable(text: string): boolean {
   const value = plain(text);
   if (!FORGIVENESS_STATEMENT.test(value)) return false;
-  if (NOT_FULL.some((pattern) => pattern.test(value))) return false;
-  // A forgiveness statement next to a grant describes a mixed program, not a standalone loan.
-  const statement = value.split(/(?<=[.!?;])\s+/).find((sentence) => FORGIVENESS_STATEMENT.test(sentence)) ?? value;
-  return !/\bgrants?\b/i.test(statement.replace(/\bconverts? (?:in)?to a grant\b/gi, ''));
+  // Repayment owed only when the forgiveness conditions are not met ("must be
+  // repaid if inspection fails") leaves the forgiveness full.
+  const terms = value.split(/(?<=[.!?;])\s+/)
+    .filter((sentence) => !(/\brepa(?:id|y\w*)\b/i.test(sentence) && CONDITIONAL_REPAYMENT.test(sentence)))
+    .join(' ');
+  if (NOT_FULL.some((pattern) => pattern.test(terms))) return false;
+  // Full forgiveness must be confirmed in both directions: "Full loan forgiveness is not available".
+  if (/\b(?:full|100 ?%) (?:loan )?forgiveness\b[^.;]{0,40}\b(?:not|no longer|never)\b/i.test(terms)) return false;
+  // A standalone loan: any grant in the notice makes it a mixed program,
+  // which is never relabeled as a loan (its grant is handled on its own).
+  return !/\bgrants?\b/i.test(value.replace(/\bconverts? (?:in)?to a grant\b|\b(?:is|are) not a grant\b|\bnot a grant\b/gi, ''));
 }
+
+const CONDITIONAL_REPAYMENT = /\b(?:if|unless|in the event (?:of|that)|should)\b[^.;]*\b(?:fail\w*|not (?:met|satisfied|completed|maintained|retained)|default\w*|breach\w*|terminat\w*|sell\w*|sold|leave\w*|move\w*|ceases?|withdraw\w*|violat\w*)\b|\b(?:upon|on) (?:default|failure|breach|sale|termination)\b/i;
 
 /** The condition attached to the forgiveness statement itself, or nothing when the statement gives none. */
 export function forgivenessCondition(text: string): string | undefined {
   const value = plain(text);
   if (!fullyForgivable(value)) return undefined;
   const sentence = value.split(/(?<=[.!?;])\s+/).find((part) => FORGIVENESS_STATEMENT.test(part));
-  const condition = sentence?.match(/\b(?:after|upon|if|when|once|provided(?: that)?|as long as|so long as)\s+([^.;]+)/i)?.[1]?.trim();
-  return condition || undefined;
+  const statement = sentence?.match(FORGIVENESS_STATEMENT);
+  if (!sentence || !statement || statement.index === undefined) return undefined;
+  const marker = String.raw`\b(?:after|upon|if|when|once|provided(?: that)?|as long as|so long as)\s+`;
+  // The clause that follows the forgiveness statement ("…forgivable loan if five
+  // jobs are retained"), else one that leads into it ("Upon five years of service, the loan is forgiven in full").
+  const after = sentence.slice(statement.index + statement[0].length).match(new RegExp(`${marker}([^.;]+)`, 'i'))?.[1];
+  const before = sentence.slice(0, statement.index).match(new RegExp(`(?:^|[,;]\\s*)${marker}([^,;]+),[^,;]*$`, 'i'))?.[1];
+  return (after ?? before)?.trim().replace(/[.!?]+$/, '') || undefined;
 }
 
 const INDEPENDENT = String.raw`(?:stand[- ]alone|independent|separate|grant[- ]only)`;
@@ -147,7 +164,7 @@ export function fundingQueryKind(request: string): FundingQueryKind {
   const query = request.replace(/\b(?:no|without|exclude|excluding|not)\s+(?:public |commercial )?(?:bids?|contracts?|loans?|grants?|procurement)\b/gi, '');
   if (/\bforgivable\s+loans?\b|\bloan\s+forgiveness\b/i.test(query)) return 'forgivable_loan';
   if (new RegExp(String.raw`\b(?:rf[pqi]s?|ifbs?|solicitations?|${TENDER}|subcontract\w*|procurement|bids?|invitations?\s+(?:for|to)\s+bid|contract(?:s|ing)?\b|b2[gb]|sources\s+sought|vendor\s+opportunit\w*)\b`, 'i').test(query)
-    && !/\bgrants?\b/i.test(query)) return 'procurement';
+    && !/\b(?:grants?|nofos?|notices? of funding)\b/i.test(query) && !charity.test(query)) return 'procurement';
   return 'grant';
 }
 

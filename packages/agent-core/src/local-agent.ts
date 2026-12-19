@@ -6,7 +6,7 @@ import { AGENT_IDENTITY, protectAssistantIdentity } from './product-identity.js'
 import { FUNDING_SCREENS, applyTerminology } from './terminology.js';
 import { isBlockedDestination } from './destinations.js';
 import { sourceDisplayUrl } from './source-display-url.js';
-import { fundingTopic, hasFinancing, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService } from './funding-sources.js';
+import { fullyForgivable, fundingTopic, hasFinancing, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant } from './funding-sources.js';
 import { asksAboutSuppliedText, requestIntent } from './intent.js';
 import { focusedSearchQuery, taskGoal } from './task-goal.js';
 import { assessDeadline, assessMatch, dateValues, preparationChecklist, trustedEvidence } from './funding-verify.js';
@@ -403,7 +403,9 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
             readUrls.add(sourceUrl);
             const content = String(page.text);
             if (discovery && (isGrantSearchService(sourceUrl) || !sourceUrl.startsWith('https://') || sourceDisplayUrl(sourceUrl)?.href !== sourceUrl ||
-                ordinaryFinancing(content))) continue;
+                ordinaryFinancing(content) ||
+                // A grant packaged with a loan is listed only when the page says the grant stands alone.
+                (/\bgrants?\b/i.test(content) && hasFinancing(content) && !separateGrant(content) && !fullyForgivable(content)))) continue;
             const evidence = discovery ? content.split(/\n+|(?<=[.!?])\s+/)
               .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
                 /\b(?:apply|application|deadline|eligible|eligibility|closes?|matching funds|award|submit by)\b/i.test(line) &&

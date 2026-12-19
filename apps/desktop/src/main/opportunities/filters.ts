@@ -209,9 +209,12 @@ export function grantOrBid(item: Opportunity, extra = ''): Opportunity | null {
   if (item.kind === 'contract_solicitation') return item;
   const text = [item.title, item.summary, item.applicantNote, extra].join(' ');
   const financing = hasFinancing(text);
-  if (item.kind === 'grant' && financing && separateGrant(text)) {
+  // The independent grant of a mixed notice is listed as a grant, whatever kind
+  // the source gave the whole record; an unresolved package is left out below.
+  if (financing && separateGrant(text)) {
     return {
       ...item,
+      kind: 'grant',
       title: hasFinancing(item.title) ? `${item.funder} — grant component` : item.title,
       summary: 'A separate grant is available. Verify grant-specific terms on the official page.',
       applicantNote: '', applicantTypes: [], awardFloor: null, awardCeiling: null, totalFunding: null,

@@ -384,11 +384,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     assert.equal(process.env.FUNDING_SUITE, suite);
     const masks = process.env.FUNDING_SELECTION?.split(':');
     assert(masks?.length === 2 && masks.every((m) => /^[0-9a-f]{102}$/.test(m)));
+    // At least one case is selected somewhere; a platform with none is skipped.
+    assert(masks.some((m) => /[1-9a-f]/.test(m)));
     for (const [i, platform] of ['mobile', 'desktop'].entries()) {
       const mask = Buffer.from(masks[i], 'hex');
       const request = batch(platform, revision);
       const selected = scenarios.filter((_, n) => mask[n >> 3] & (1 << (n % 8)));
-      assert(selected.length > 0 && selected.length < scenarios.length);
+      // A platform with no failed cases has nothing to rerun.
+      assert(selected.length < scenarios.length);
+      if (!selected.length) continue;
       request.cases = selected.map((s) => s.input);
       const report = JSON.parse(
         execFileSync(process.execPath, ['scripts/funding-platform.mjs'], {

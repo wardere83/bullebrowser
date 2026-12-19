@@ -191,3 +191,45 @@ it('keeps borrowing and combined amounts out of mixed recommendations', async ()
   await expect(review('Applications open after June 1. Fully forgivable loan.')).resolves.toMatchObject({recommendationTerms:undefined});
   await expect(review('Grant requires borrowing.')).resolves.toMatchObject({recommendationTerms:undefined});
 });
+
+it('does not treat an affirmative area statement as a geographic exclusion', async () => {
+  const tool = grantTools({save() {}}).find(t=>t.name==='review_funding_terms')!;
+  for (const area of ['Applicants outside California are eligible', 'There are no ineligible regions']) {
+    const review = await tool.execute({sources:[{url:'https://example.org/notice',edition:'current',status:'open',area}]}) as {checks:Record<string,unknown>};
+    expect(review.checks.geographicExclusion, area).toBeUndefined();
+    expect(review.checks.disqualified, area).toBeUndefined();
+  }
+});
+
+it('settles review findings on financing, forgiveness and query handling', () => {
+  // Explicitly unavailable full forgiveness.
+  expect(fullyForgivable('Full loan forgiveness is not available.')).toBe(false);
+  // Repayment only when the condition fails keeps full forgiveness.
+  expect(fullyForgivable('Fully forgivable loan after inspection. Principal must be repaid if inspection fails.')).toBe(true);
+  expect(fullyForgivable('Fully forgivable loan. Principal must be repaid in monthly installments.')).toBe(false);
+  // Percentages in the condition, not in the forgiveness share.
+  expect(fullyForgivable('Fully forgivable loan if 50% of workers are retained.')).toBe(true);
+  expect(fullyForgivable('Loan is fully forgivable; forgiveness of 50% applies in year one.')).toBe(false);
+  // The condition attached to forgiveness, not a timing clause.
+  expect(forgivenessCondition('Applications open after June 1 and offer a fully forgivable loan if five jobs are retained.')).toBe('five jobs are retained');
+  expect(forgivenessCondition('Upon completion of five years of service, the loan is forgiven in full.')).toBe('completion of five years of service');
+  // Stateless and clause-scoped financing detection.
+  expect([1, 2, 3, 4].map(() => hasFinancing('Non-repayable grant'))).toEqual([false, false, false, false]);
+  expect(hasFinancing('Loan at 5% interest. Grant funds may not be used to repay debt.')).toBe(true);
+  expect(hasFinancing('Loan at 5% interest. Proceeds may not be used to repay existing loans.')).toBe(true);
+  expect(hasFinancing('This grant is not a loan.')).toBe(false);
+  // Philanthropic requests that also name bids get both channels.
+  expect(fundingQueryKind('Find philanthropic opportunities and city bids')).toBe('grant');
+  expect(fundingSearchQuery('Find philanthropic opportunities and city bids', true, { siteExclusions: false })).toContain('official grants or procurement opportunities');
+  // Contact fields need contact context.
+  expect(fundingTopic('Find grants for phone system upgrades')).toBe('grants for phone system upgrades');
+  expect(fundingTopic('Find grants for email marketing training')).toBe('grants for email marketing training');
+  expect(fundingTopic('Find housing grants, my phone is 555-123-4567')).not.toMatch(/555|phone/);
+});
+
+it('scans a private-value label with no number without hanging', () => {
+  const started = Date.now();
+  expect(fundingTopic('Find grants for mobile health clinics')).toBe('grants for mobile health clinics');
+  expect(fundingTopic('Find grants for mobile clinics; account number 12345678 and mobile 555 123 4567')).not.toMatch(/\d/);
+  expect(Date.now() - started).toBeLessThan(500);
+});

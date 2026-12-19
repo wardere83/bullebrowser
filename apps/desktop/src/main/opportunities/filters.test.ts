@@ -597,3 +597,12 @@ it('keeps grants whose text only rules out or restricts loans', () => {
   expect(kept([listing('Capital grant', { summary: 'Grant funds may not be used to repay loans.' })], {})).toEqual(['Capital grant']);
   expect(kept([listing('Loan servicing RFP', { kind: 'contract_solicitation', summary: 'Vendor to provide loan servicing software.' })], {})).toEqual(['Loan servicing RFP']);
 });
+
+it('never relabels an unresolved grant-and-loan package as a forgivable loan', () => {
+  for (const summary of ['Grant and loan. Fully forgivable loan after inspection.', 'Grant requires borrowing. Fully forgivable loan after inspection. Combined $50,000.']) {
+    expect(grantOrBid(listing('Housing program', { summary })), summary).toBeNull();
+    expect(grantOrBid(listing('Housing program', { summary, kind: 'fully_forgivable_loan' })), summary).toBeNull();
+  }
+  // The independent grant of a record typed as a loan is still listed as a grant.
+  expect(grantOrBid(listing('Housing grants and loans', { kind: 'fully_forgivable_loan', summary: 'Independent grant of $5,000. Fully forgivable loan after inspection.' }))?.kind).toBe('grant');
+});

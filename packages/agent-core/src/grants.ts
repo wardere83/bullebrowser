@@ -205,7 +205,12 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
     checks.acceptingApplications = /^(open|active|extended|rolling|reopened)$/i.test(status) ? true :
       /^(pending|expired|withdrawn|cancelled|closed|suspended)$/i.test(status) ? false : null;
   }
-  if (typeof area === 'string' && /outside|ineligible/i.test(area)) checks.geographicExclusion = true;
+  // An actual exclusion, not "Applicants outside California are eligible" or "There are no ineligible regions".
+  if (typeof area === 'string') {
+    const affirmative = /\b(?:no|none|not any)\b[^.;]{0,30}\b(?:ineligible|excluded|restrict\w*)\b|\b(?:are|is|remain|also)\s+(?:also\s+)?(?:eligible|welcome|accepted)\b|\bopen to (?:all|any)\b|\bno (?:geographic|regional|location) (?:restrictions?|limits?)\b/i;
+    const excluded = /\boutside\b|\bineligible\b|\bexcluded\b|\bnot eligible\b|\bcannot apply\b/i;
+    if (excluded.test(area) && !affirmative.test(area)) checks.geographicExclusion = true;
+  }
   if (typeof qualification === 'string' && /missing required|no invitation|ineligible|disqualified/i.test(qualification))
     checks.prerequisiteMissing = true;
   if (checks.geographicExclusion || checks.prerequisiteMissing || checks.meetsThreshold === false ||
