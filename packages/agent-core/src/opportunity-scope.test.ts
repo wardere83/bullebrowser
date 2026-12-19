@@ -88,3 +88,9 @@ it('checks the current issuer terms and refuses ambiguous editions', async () =>
     checks:{meetsThreshold:null,allowableCost:0},
   });
 });
+
+it('keeps the goal and strips contact information and output instructions from searches', () => {
+  const q = fundingSearchQuery('Can you help me find grants for youth mentoring in Seattle and show me the deadlines? My email is test@example.org',true);
+  expect(q).toContain('grants youth mentoring Seattle');
+  expect(q).not.toMatch(/help|deadlines|example|email|show me/i);
+});
