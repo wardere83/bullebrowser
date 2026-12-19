@@ -32,6 +32,7 @@
 //   query           Every term of the search entry must occur in the title,
 //                   summary, funder or reference number.
 
+import { fullyForgivable, hasFinancing, separateGrant } from '@bullebrowser/agent-core';
 import {
   APPLICANT_TYPE_LABELS,
   DEFAULT_OPPORTUNITY_FILTERS,
@@ -199,6 +200,22 @@ function deadlineAllows(closeDate: string | null, from: string | null, to: strin
   return (!from || date >= from) && (!to || date <= to);
 }
 
+// Never assign a combined financing total to a grant. A mixed record needs
+// explicit evidence that the grant can be obtained independently.
+export function grantOrBid(item: Opportunity, extra = ''): Opportunity | null {
+  const text = [item.title, item.summary, item.applicantNote, extra].join(' ');
+  if (fullyForgivable(text)) return item.kind === 'fully_forgivable_loan' ? item : { ...item, kind: 'fully_forgivable_loan' };
+  if (item.kind === 'fully_forgivable_loan') return null;
+  if (!hasFinancing(text)) return item;
+  if (item.kind !== 'grant' || !separateGrant(text)) return null;
+  return {
+    ...item,
+    title: hasFinancing(item.title) ? `${item.funder} — grant component` : item.title,
+    summary: 'A separate grant is available. Verify grant-specific terms on the official page.',
+    applicantNote: '', applicantTypes: [], awardFloor: null, awardCeiling: null, totalFunding: null,
+  };
+}
+
 export function applyFilters(
   opportunities: Opportunity[],
   filters: OpportunityFilters,
@@ -208,7 +225,8 @@ export function applyFilters(
   const from = normalizeIsoDate(filters.deadlineFrom);
   const to = normalizeIsoDate(filters.deadlineTo);
 
-  return opportunities.filter((opportunity) => {
+  return opportunities.map(item => grantOrBid(item)).filter((opportunity): opportunity is Opportunity => {
+    if (!opportunity) return false;
     if (filters.levels.length > 0 && !filters.levels.includes(effectiveLevel(opportunity, organization.country))) {
       return false;
     }
