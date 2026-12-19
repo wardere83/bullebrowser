@@ -127,8 +127,9 @@ benchmarks/evaluator/README.md) to pass, and both need AI credit. The owner has 
 it (2026-11-18). To do that, merge with `[skip release]` in the commit
 subject (so no tag release starts), then run `build-desktop` manually from
 `main` with `version` set to the next patch, `publish_release` true and
-`skip_benchmark` true (it skips both gates). Tag releases and the default
-manual run still require both.
+`skip_benchmark` true. The override skips only the agent benchmark; the
+funding gate always runs and must pass. Tag releases and the default manual
+run require both.
 
 ### If the macOS build fails with "A required agreement is missing"
 

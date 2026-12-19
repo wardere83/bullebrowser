@@ -12,3 +12,12 @@ for (const value of ['', '  \n\t ', '{invalid']) {
     assert.doesNotMatch(result.stdout, /configured=false|Publication is not gated/);
   });
 }
+
+test('the owner override skips only the agent benchmark; the funding gate always gates publication', () => {
+  const release = readFileSync(new URL('../.github/workflows/build-desktop.yml', import.meta.url), 'utf8');
+  const funding = release.split('\n  funding-benchmark:\n')[1].split('\n  build:')[0];
+  assert.doesNotMatch(funding, /^\s+if:/m);
+  assert.match(release, /needs: \[build, agent-benchmark, funding-benchmark\]/);
+  assert.match(release, /needs\.funding-benchmark\.result == 'success' &&/);
+  assert.doesNotMatch(release, /needs\.funding-benchmark\.result == 'skipped'/);
+});
