@@ -456,7 +456,9 @@ export const caGrantsPortalAdapter: SourceAdapter = {
     level: 'state',
     jurisdiction: 'California',
     coverage: { country: 'US', region: 'CA', county: '', city: '' },
-    kinds: ['grant'],
+    // Loans are listed too; the app keeps one only when the portal's own text
+    // states 100% forgiveness (grantOrBid), so that kind can be searched here.
+    kinds: ['grant', 'fully_forgivable_loan'],
     homepageUrl: 'https://www.grants.ca.gov/',
     attribution:
       'California State Library, California Grants Portal, from the State of California open-data portal. Public domain.',
@@ -468,7 +470,7 @@ export const caGrantsPortalAdapter: SourceAdapter = {
   },
 
   async search(filters, context) {
-    if (filters.kinds.length > 0 && !filters.kinds.includes('grant')) return [];
+    if (filters.kinds.length > 0 && !filters.kinds.some((kind) => kind === 'grant' || kind === 'fully_forgivable_loan')) return [];
     const { statuses } = filters;
 
     // An active listing can turn out active, unverified or expired, so active

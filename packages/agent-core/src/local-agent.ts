@@ -5,7 +5,8 @@ import type { AgentInput } from './types.js';
 import { AGENT_IDENTITY, protectAssistantIdentity } from './product-identity.js';
 import { FUNDING_SCREENS, applyTerminology } from './terminology.js';
 import { isBlockedDestination } from './destinations.js';
-import { isFundingDiscoveryRequest, isGrantSearchService } from './funding-sources.js';
+import { sourceDisplayUrl } from './source-display-url.js';
+import { fullyForgivable, fundingTopic, hasFinancing, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant } from './funding-sources.js';
 import { asksAboutSuppliedText, requestIntent } from './intent.js';
 import { focusedSearchQuery, taskGoal } from './task-goal.js';
 import { assessDeadline, assessMatch, dateValues, preparationChecklist, trustedEvidence } from './funding-verify.js';
@@ -361,9 +362,11 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     // A sentence's own punctuation after an address is not part of it.
     const explicitUrls = (message.match(/https?:\/\/[^\s<>]+/g) ?? []).map((url) => url.replace(/[),.;!?]+$/, ''));
     const exploring = input.browserTask === 'explore_page' || (!input.browserTask && (CURRENT_PAGE.test(message) || explicitUrls.length > 0));
-    const query = input.browserTask === 'find_grants' ? `open grants funding ${message}`
-      : input.browserTask === 'research_funder' ? `${message} official grants programs eligibility`
-      : input.browserTask === 'compare_grants' ? `grants funding eligibility ${message}` : focusedSearchQuery(message);
+    const discovery = isFundingDiscoveryRequest(message) || ['find_grants', 'research_funder', 'compare_grants'].includes(input.browserTask ?? '');
+    const topic = discovery ? fundingTopic(message) || 'funding opportunities' : message;
+    const query = input.browserTask === 'find_grants' ? `open grants funding ${topic}`
+      : input.browserTask === 'research_funder' ? `${topic} official grants programs eligibility`
+      : input.browserTask === 'compare_grants' ? `grants funding eligibility ${topic}` : discovery ? focusedSearchQuery(topic) : focusedSearchQuery(message);
     if (exploring && explicitUrls[0]) await run('navigate', { url: explicitUrls[0] });
     const search = !exploring ? await run('web_search', { query, count: 10 }) : null;
     const firstPage = exploring ? await run('read_page') : { url: '', text: '' };
@@ -387,7 +390,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
           candidates.set(url.href, Math.max(candidates.get(url.href) ?? 0, score));
         } catch { /* Ignore unusable links. */ }
       }
-      const options: Array<{ id: string; url: string; title: string; text: string }> = [];
+      const options: Array<{ id: string; url: string; title: string; text: string; evidence: string[] }> = [];
       const readUrls = new Set<string>();
       const ranked = [...candidates].sort((a, b) => b[1] - a[1]).slice(0, 10);
       for (const [url] of ranked) {
@@ -398,7 +401,17 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
           const sourceUrl = String(page.url ?? url).replace(/#.*$/, '');
           if (String(page.text ?? '').trim() && !readUrls.has(sourceUrl)) {
             readUrls.add(sourceUrl);
-            options.push({ id: String(tab.id), url: sourceUrl, title: String(page.title ?? ''), text: String(page.text ?? '') });
+            const content = String(page.text);
+            if (discovery && (isGrantSearchService(sourceUrl) || !sourceUrl.startsWith('https://') || sourceDisplayUrl(sourceUrl)?.href !== sourceUrl ||
+                ordinaryFinancing(content) ||
+                // A grant packaged with a loan is listed only when the page says the grant stands alone.
+                (/\bgrants?\b/i.test(content) && hasFinancing(content) && !separateGrant(content) && !fullyForgivable(content)))) continue;
+            const evidence = discovery ? content.split(/\n+|(?<=[.!?])\s+/)
+              .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
+                /\b(?:apply|application|deadline|eligible|eligibility|closes?|matching funds|award|submit by)\b/i.test(line) &&
+                !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) &&
+                !hasFinancing(line) && (!hasFinancing(content) || /\bgrants?\b/i.test(line))).slice(0, 3) : [];
+            options.push({ id: String(tab.id), url: sourceUrl, title: String(page.title ?? ''), text: String(page.text ?? ''), evidence });
           }
         } catch (error) {
           if (input.context.signal.aborted || /USER_DECLINED|cancelled|budget/i.test(String(error))) throw error;

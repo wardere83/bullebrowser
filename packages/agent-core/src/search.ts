@@ -2,7 +2,7 @@ import { focusedSearchQuery } from './task-goal.js';
 import type { ApiTool } from './types.js';
 import { ToolError } from './errors.js';
 import { isBlockedDestination } from './destinations.js';
-import { fundingSearchQuery, isFundingDiscoveryRequest, isGrantSearchService, rankFundingResults } from './funding-sources.js';
+import { fundingSearchQuery, isFundingDiscoveryRequest, isGrantSearchService, ordinaryFinancing, rankFundingResults } from './funding-sources.js';
 
 /** Runs only in the desktop main process or trusted widget backend. */
 export function webSearchTool(options: {
@@ -64,6 +64,8 @@ export function webSearchTool(options: {
           const item = raw as Record<string, unknown>;
           if (typeof item.url !== 'string') continue;
           try {
+            const listing = String(item.title ?? '') + ' ' + String(item.description ?? '');
+            if (fundingOnly && ordinaryFinancing(listing)) continue;
             const source = new URL(item.url);
             if (fundingOnly && isGrantSearchService(source)) continue;
             if (!['https:', 'http:'].includes(source.protocol) || source.username || source.password || isBlockedDestination(source)) continue;

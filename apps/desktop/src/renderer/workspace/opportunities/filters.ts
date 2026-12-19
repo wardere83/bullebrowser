@@ -43,6 +43,7 @@ export const STATUS_MEANINGS: Record<OpportunityStatus, string> = {
 
 /** What each kind of funding is. Some city and county sources list only the second. */
 export const KIND_MEANINGS: Record<OpportunityKind, string> = {
+  fully_forgivable_loan: 'Standalone loans with explicit full forgiveness. Verify conditions with the issuer.',
   grant: 'Money awarded for a purpose, by competition or by formula.',
   contract_solicitation: 'A request for proposals or bids to deliver a service.',
 };

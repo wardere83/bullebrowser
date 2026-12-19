@@ -114,6 +114,11 @@ function rewrite(text: string): string {
  * and code are left exactly as written. Applying it twice changes nothing more.
  */
 export function applyTerminology(text: string): string {
+  // Machine-readable fields can contain verbatim issuer names and quoted
+  // eligibility rules. Presentation rewrites would corrupt the evidence.
+  if (/^\s*(?:\[|\{)/.test(text)) {
+    try { JSON.parse(text); return text; } catch { /* Standard prose or Markdown. */ }
+  }
   // Joining a phrase that wrapped across lines can change which backticks pair
   // up as code, so one pass is not always the last. Each pass that changes
   // anything removes at least one long form, so this ends.
