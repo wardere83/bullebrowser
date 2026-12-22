@@ -86,18 +86,38 @@ const ELIGIBLE_RECIPIENT = new RegExp(String.raw`\b(${RECIPIENT_CLASS})\s+(?:are
 const APPLICATION_OBJECT = /\b(?:apply|applying|applications?|eligible)(?:\s+(?:online|[\w-]+ly|in person|now|today|here|again|also|only|through (?:the|our|this) (?:online )?portal|using (?:the|our|this) (?:online )?form)){0,5}\s+(?:for|to receive)\s+([^.;,\n]+)|\bapply(?:\s+(?:online|[\w-]+ly|in person|now|today|here|again|also|only)){0,5}\s+to\s+(?!receive\b)([^.;,\n]+)/i;
 const NON_FUNDING_APPLICATION = /^(?:(?:the|a|an|your|their|new|temporary|free|annual|student|local|remote|summer)\s+)*(?:library cards?|memberships?|jobs?|employment|parking permits?|driver'?s? licen[cs]es?|passports?|visas?|credit cards?|library membership|building permits?|admission)\b/i;
 const FUNDING_OBJECT = /\$\s*\d|\b(?:grants?|funding|awards?|fellowships?|loans?|scholarships?|program(?:me)?s?|opportunit(?:y|ies)|solicitations?|bids?|tenders?|proposals?|rfps?|rfqs?|ifbs?|contracts?)\b/i;
+// Inspect each independent instruction, then both application-target
+// captures. A "to" phrase can name an agency or an unrelated object; a
+// destination may also carry an explicit purpose ("to the district for ...").
+function applicationTargets(line: string): string[] {
+  const clauses = line.split(/(?:\b(?:and|or|but|while|then)\s+|[,;]\s*)(?=(?:[\w-]+\s+){0,5}(?:apply|applying|applications?|eligible)\b)/i);
+  return clauses.flatMap(clause => {
+    const object = clause.match(APPLICATION_OBJECT);
+    if (!object) return [];
+    const target = object[1] ?? object[2] ?? '';
+    const purpose = object[2]?.match(/\bfor\s+([^.;,\n]+)/i)?.[1];
+    return purpose ? [target.trim(), purpose.trim()] : [target.trim()];
+  });
+}
+
+function unrelatedTarget(target: string): boolean {
+  const unrelated = target.match(NON_FUNDING_APPLICATION);
+  if (!unrelated) return false;
+  // "Employment grants" is funding; "jobs at the grant office" is not.
+  // Only a funding instrument immediately qualifying the object can override
+  // the unrelated head noun, not a later incidental mention of funding.
+  return !/^\s*(?:(?:retention|creation|training)\s+)?(?:grants?|funding|awards?|fellowships?|loans?|scholarships?)\b/i.test(target.slice(unrelated[0].length));
+}
+
 export function unrelatedFundingApplication(line: string): boolean {
   if (/\b(?:library cards?|memberships?|jobs?|employment|parking permits?|driver'?s? licen[cs]es?|passports?|visas?|credit cards?)\s+applications?\b/i.test(line)) return true;
-  const object = line.match(APPLICATION_OBJECT);
-  if (!object) return false;
-  const target = object[1] ?? '';
-  return NON_FUNDING_APPLICATION.test(target) && !FUNDING_OBJECT.test(target);
+  return applicationTargets(line).some(unrelatedTarget);
 }
 
 function fundingApplicationLinked(line: string): boolean {
   if (unrelatedFundingApplication(line)) return false;
-  const object = line.match(APPLICATION_OBJECT);
-  return !object || FUNDING_OBJECT.test(object[1] ?? object[2] ?? '');
+  const targets = applicationTargets(line);
+  return targets.length === 0 || targets.some(target => FUNDING_OBJECT.test(target));
 }
 
 function recipientKey(value: string): string {
