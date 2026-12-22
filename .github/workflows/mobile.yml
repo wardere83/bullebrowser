@@ -1,7 +1,15 @@
 name: mobile
 on:
   pull_request:
-    paths: ['apps/mobile/**', 'packages/agent-core/**', 'pnpm-lock.yaml', '.github/workflows/mobile.yml']
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/agent-core/**'
+      - 'packages/brand-tokens/**'
+      # WelcomeVideo directly imports these desktop assets into the mobile bundle.
+      - 'apps/desktop/src/renderer/assets/bullebrowser-film.mp4'
+      - 'apps/desktop/src/renderer/assets/bullebrowser-film-poster.jpg'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/mobile.yml'
   workflow_dispatch:
 permissions:
   contents: read
