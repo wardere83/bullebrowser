@@ -53,6 +53,11 @@ export function isExpired(deadline, today) {
 }
 
 const NAMED_ENTITIES = {
+  reg: '®',
+  copy: '©',
+  trade: '™',
+  times: '×',
+  deg: '°',
   amp: '&',
   lt: '<',
   gt: '>',
