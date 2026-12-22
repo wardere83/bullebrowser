@@ -34,3 +34,11 @@ A source that fails keeps its previous listings, and the page says which source 
 - The site is static, so the listings are a snapshot taken at each build, not a live database
   query. The daily schedule keeps them current within a day.
 - Amounts are the figures each source states. A single figure is the most an award may be.
+
+## Keeping listings between runs
+
+- Each scheduled refresh starts from the last published `grants.json` (set by `GRANTS_PREVIOUS_URL` in the deploy workflow), falling back to the checked-in file.
+- A federal listing that cannot be read in one run (failed detail request or out of time) keeps its last copy until it closes. The source is marked `partial` in the data.
+- Forecast records are read from their `forecast` payload, and funder names come from the structured agency details.
+- Expiry uses each source's own calendar date: New York for Grants.gov, Los Angeles for California.
+- The dashboard re-reads the visitor's date every minute and when the tab becomes visible, so listings that close while a page is open drop out.

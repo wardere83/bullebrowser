@@ -105,7 +105,17 @@ export function GrantDashboard({
   const uid = useId();
 
   useEffect(() => {
-    setToday(localToday());
+    const syncDate = () => setToday(localToday());
+    syncDate();
+    const timer = window.setInterval(syncDate, 60_000);
+    document.addEventListener('visibilitychange', syncDate);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', syncDate);
+    };
+  }, []);
+
+  useEffect(() => {
     try {
       const saved = window.localStorage.getItem(ACCESS_KEY);
       if (saved) setAccess({ ...DEFAULT_ACCESS, ...(JSON.parse(saved) as Partial<Access>) });
@@ -156,6 +166,15 @@ export function GrantDashboard({
     return { closing30, federal, state, combined, stated };
   }, [filtered, today]);
 
+  const closingSoonest = useMemo(
+    () =>
+      filtered
+        .filter((g) => !g.rolling && g.deadline)
+        .sort((a, b) => (a.deadline as string).localeCompare(b.deadline as string))
+        .slice(0, 5),
+    [filtered],
+  );
+
   const onTabKey = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const keys = ['ArrowRight', 'ArrowLeft', 'Home', 'End'];
     if (!keys.includes(e.key)) return;
@@ -189,10 +208,13 @@ export function GrantDashboard({
     <div
       data-motion={access.reduceMotion ? 'reduced' : 'full'}
       data-contrast={highContrast ? 'high' : 'standard'}
-      style={{ ...surface, fontSize: TEXT_SIZES[access.textSize].scale }}
+      style={surface}
       className="min-h-screen bg-[#EFF7F8] text-[#191825]"
     >
-      <header className="bg-[#071422] px-4 py-10 text-white sm:px-8 lg:px-12">
+      <header
+        className="bg-[#071422] px-4 py-10 text-white sm:px-8 lg:px-12"
+        style={{ zoom: TEXT_SIZES[access.textSize].scale }}
+      >
         <div className="mx-auto max-w-7xl">
           <p className="text-xs font-semibold uppercase tracking-widest text-[#E8D833]">
             Grants dashboard
@@ -217,7 +239,10 @@ export function GrantDashboard({
       </header>
 
       <div className="sticky top-20 z-20 border-b border-[var(--bb-border)] bg-white shadow-sm">
-        <div className="mx-auto max-w-7xl px-4 sm:px-8 lg:px-12">
+        <div
+          className="mx-auto max-w-7xl px-4 sm:px-8 lg:px-12"
+          style={{ zoom: TEXT_SIZES[access.textSize].scale }}
+        >
           <div
             role="tablist"
             aria-label="Dashboard sections"
@@ -253,7 +278,10 @@ export function GrantDashboard({
         </div>
       </div>
 
-      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-8 lg:px-12">
+      <div
+        className="mx-auto max-w-7xl px-4 py-8 sm:px-8 lg:px-12"
+        style={{ zoom: TEXT_SIZES[access.textSize].scale }}
+      >
         {error && (
           <div
             role="alert"
@@ -362,21 +390,18 @@ export function GrantDashboard({
 
                 <Panel title="Closing soonest" className="mt-6">
                   <ul className="divide-y divide-[var(--bb-border)]">
-                    {filtered
-                      .filter((g) => !g.rolling && g.deadline)
-                      .slice(0, 5)
-                      .map((g) => (
-                        <li
-                          key={g.id}
-                          className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between"
-                        >
-                          <span className="font-semibold">{g.title}</span>
-                          <span className="text-sm text-[var(--bb-muted)]">
-                            {formatDate(g.deadline as string)} ·{' '}
-                            {daysLabel(today, g.deadline as string)}
-                          </span>
-                        </li>
-                      ))}
+                    {closingSoonest.map((g) => (
+                      <li
+                        key={g.id}
+                        className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <span className="font-semibold">{g.title}</span>
+                        <span className="text-sm text-[var(--bb-muted)]">
+                          {formatDate(g.deadline as string)} ·{' '}
+                          {daysLabel(today, g.deadline as string)}
+                        </span>
+                      </li>
+                    ))}
                     {filtered.filter((g) => !g.rolling && g.deadline).length === 0 && (
                       <li className="py-3 text-[var(--bb-muted)]">
                         No dated listings match the current filters.

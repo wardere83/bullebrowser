@@ -126,11 +126,17 @@ export function audiencesFromCaTypes(text) {
 // --- Grants.gov ----------------------------------------------------------
 
 export function normalizeGgRecord(data, fetchedAt) {
-  const s = data?.synopsis ?? {};
+  // Posted listings keep details under `synopsis`; forecasts under `forecast`.
+  const s = data?.synopsis ?? data?.forecast ?? {};
   const ids = (s.applicantTypes ?? []).map((t) => String(t.id));
   const audiences = audiencesFromGgTypes(ids);
   if (!audiences.length) return null;
-  const deadline = parseGgDate(s.responseDateStr || s.responseDate);
+  const deadline = parseGgDate(
+    s.responseDateStr ||
+      s.responseDate ||
+      s.estApplicationResponseDateStr ||
+      s.estApplicationResponseDate,
+  );
   const archive = parseGgDate(s.archiveDateStr || s.archiveDate);
   const amount = { min: parseGgMoney(s.awardFloor), max: parseGgMoney(s.awardCeiling) };
   const amountText =
@@ -143,7 +149,13 @@ export function normalizeGgRecord(data, fetchedAt) {
     id: `gg-${data.id}`,
     source: 'grants-gov',
     title: clip(data.opportunityTitle, 300),
-    funder: clip(s.agencyName || data?.agencyDetails?.agencyName || 'Federal agency', 160),
+    funder: clip(
+      data?.agencyDetails?.agencyName ||
+        data?.topAgencyDetails?.agencyName ||
+        s.agencyName ||
+        'Federal agency',
+      160,
+    ),
     funderLevel: 'federal',
     state: null,
     location: 'United States (federal)',
@@ -159,7 +171,7 @@ export function normalizeGgRecord(data, fetchedAt) {
     deadline,
     deadlineText: deadline ? '' : 'Not yet set',
     rolling: !deadline,
-    status: data.oppStatus === 'forecasted' || data.docType === 'forecast' ? 'forecast' : 'open',
+    status: data.docType === 'forecast' || data.ost === 'FORECASTED' ? 'forecast' : 'open',
     archiveDate: archive,
     number: clip(data.opportunityNumber, 120),
     url: `https://www.grants.gov/search-results-detail/${data.id}`,
@@ -188,7 +200,7 @@ async function postJson(url, body, attempts = 3) {
   throw lastError;
 }
 
-async function fetchGrantsGov(today, fetchedAt, deadlineAt) {
+async function fetchGrantsGov(today, fetchedAt, deadlineAt, previousById) {
   const search = await postJson(GG_SEARCH, {
     rows: 3000,
     oppStatuses: 'forecasted|posted',
@@ -220,7 +232,12 @@ async function fetchGrantsGov(today, fetchedAt, deadlineAt) {
     }
   };
   await Promise.all(Array.from({ length: GG_CONCURRENCY }, worker));
-  return { grants: out, found: live.length };
+  // Listings not read this run (failed detail request or out of time) keep their last copy.
+  const got = new Set(out.map((g) => g.id));
+  const kept = live
+    .map((hit) => previousById.get(`gg-${hit.id}`))
+    .filter((g) => g && !got.has(g.id));
+  return { grants: [...out, ...kept], found: live.length, kept: kept.length };
 }
 
 // --- California Grants Portal -------------------------------------------
@@ -285,6 +302,15 @@ async function fetchCalifornia(today, fetchedAt) {
 // --- merge and write -----------------------------------------------------
 
 async function readPrevious() {
+  const published = process.env.GRANTS_PREVIOUS_URL;
+  if (published) {
+    try {
+      const res = await fetch(published, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+      if (res.ok) return await res.json();
+    } catch {
+      // Fall through to the checked-in copy.
+    }
+  }
   try {
     return JSON.parse(await readFile(OUTPUT_FILE, 'utf8'));
   } catch {
@@ -294,9 +320,12 @@ async function readPrevious() {
 
 /** Keeps the listings that are still open today. Used on fresh and carried-over records alike. */
 export function pruneExpired(grants, today) {
-  return grants.filter(
-    (g) => !isExpired(g.deadline, today) && !(g.archiveDate && isExpired(g.archiveDate, today)),
-  );
+  // `today` is a date string, or a function returning the date for each grant's source.
+  const dayOf = typeof today === 'function' ? today : () => today;
+  return grants.filter((g) => {
+    const day = dayOf(g);
+    return !isExpired(g.deadline, day) && !(g.archiveDate && isExpired(g.archiveDate, day));
+  });
 }
 
 export async function build({ now = new Date() } = {}) {
@@ -314,7 +343,13 @@ export async function build({ now = new Date() } = {}) {
       'grants-gov',
       'Grants.gov',
       'https://www.grants.gov/',
-      () => fetchGrantsGov(today, fetchedAt, deadlineAt),
+      () =>
+        fetchGrantsGov(
+          today,
+          fetchedAt,
+          deadlineAt,
+          new Map(prevGrants.filter((g) => g.source === 'grants-gov').map((g) => [g.id, g])),
+        ),
     ],
     [
       'ca-grants-portal',
@@ -324,13 +359,21 @@ export async function build({ now = new Date() } = {}) {
     ],
   ]) {
     try {
-      const { grants: fresh, found } = await run();
+      const { grants: fresh, found, kept = 0 } = await run();
       grants.push(...fresh);
-      sources.push({ id, name, url, status: 'refreshed', listed: fresh.length, found });
+      sources.push({
+        id,
+        name,
+        url,
+        status: kept ? 'partial' : 'refreshed',
+        listed: fresh.length,
+        found,
+        ...(kept ? { carriedDetails: kept } : {}),
+      });
     } catch (error) {
       const carried = pruneExpired(
         prevGrants.filter((g) => g.source === id),
-        today,
+        (g) => (g.source === 'ca-grants-portal' ? todayIn('America/Los_Angeles', now) : today),
       );
       grants.push(...carried);
       sources.push({
@@ -347,7 +390,8 @@ export async function build({ now = new Date() } = {}) {
     }
   }
 
-  grants = pruneExpired(grants, today);
+  const todayCA = todayIn('America/Los_Angeles', now);
+  grants = pruneExpired(grants, (g) => (g.source === 'ca-grants-portal' ? todayCA : today));
   const seen = new Set();
   grants = grants.filter((g) => (seen.has(g.id) ? false : seen.add(g.id)));
   grants.sort(

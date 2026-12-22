@@ -5,6 +5,7 @@ import {
   audiencesFromGgTypes,
   isExpired,
   normalizeCaRecord,
+  normalizeGgRecord,
   parseAmountText,
   parseGgDate,
   parseGgMoney,
@@ -103,4 +104,45 @@ test('todayIn reports the calendar date in the named zone', () => {
   assert.equal(todayIn('America/New_York', new Date('2026-12-22T03:00:00Z')), '2026-12-21');
   assert.equal(todayIn('America/Los_Angeles', new Date('2026-12-22T03:00:00Z')), '2026-12-21');
   assert.equal(todayIn('UTC', new Date('2026-12-22T03:00:00Z')), '2026-12-22');
+});
+
+test('forecast records read eligibility, dates and agency from their forecast payload', () => {
+  const grant = normalizeGgRecord(
+    {
+      id: 355824,
+      opportunityTitle: 'Forecast fixture',
+      opportunityNumber: 'HHS-F-1',
+      docType: 'forecast',
+      ost: 'FORECASTED',
+      agencyDetails: { agencyName: 'Office of the Assistant Secretary for Health' },
+      forecast: {
+        awardCeiling: '600000',
+        awardFloor: '450000',
+        estApplicationResponseDateStr: '2027-06-23-00-00-00',
+        applicantTypes: [{ id: '12', description: 'Nonprofits' }],
+        fundingInstruments: [{ id: 'G', description: 'Grant' }],
+        fundingActivityCategories: [{ id: 'HL', description: 'Health' }],
+      },
+    },
+    '2026-12-22T00:00:00.000Z',
+  );
+  assert.ok(grant, 'forecast should normalize');
+  assert.deepEqual(grant.audiences, ['nonprofit']);
+  assert.equal(grant.status, 'forecast');
+  assert.equal(grant.funder, 'Office of the Assistant Secretary for Health');
+  assert.equal(grant.deadline, '2027-06-23');
+});
+
+test('expiry follows each source calendar date when a function is passed', () => {
+  const grants = [
+    { id: 'ca-1', source: 'ca-grants-portal', deadline: '2026-12-22', archiveDate: null },
+    { id: 'gg-1', source: 'grants-gov', deadline: '2026-12-22', archiveDate: null },
+  ];
+  const kept = pruneExpired(grants, (g) =>
+    g.source === 'ca-grants-portal' ? '2026-12-21' : '2026-12-23',
+  );
+  assert.deepEqual(
+    kept.map((g) => g.id),
+    ['ca-1'],
+  );
 });

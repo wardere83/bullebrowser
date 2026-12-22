@@ -36,9 +36,10 @@ export interface SourceStatus {
   id: string;
   name: string;
   url: string;
-  status: 'refreshed' | 'carried';
+  status: 'refreshed' | 'partial' | 'carried';
   listed: number;
   found?: number;
+  carriedDetails?: number;
   error?: string;
 }
 

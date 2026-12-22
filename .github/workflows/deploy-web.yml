@@ -58,6 +58,10 @@ jobs:
       # Portal (free public data, no key) and drops closed ones. A source that
       # does not answer keeps its last listings; the build still runs.
       - name: Refresh grant listings
+        env:
+          # Last published snapshot, so a source outage keeps its listings
+          # across runs (each CI checkout starts from the committed file).
+          GRANTS_PREVIOUS_URL: https://bullebrowser.com/data/grants.json
         run: node apps/web/scripts/fetch-grants.mjs
 
       # Served at the custom domain bullebrowser.com — apps/web/public/CNAME
