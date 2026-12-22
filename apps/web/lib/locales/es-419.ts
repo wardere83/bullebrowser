@@ -51,6 +51,7 @@ export const es419: Messages = {
   'nav.home': 'Inicio',
   'nav.app': 'Acerca de la app',
   'nav.guides': 'Guías',
+  'nav.grants': 'Subvenciones',
   'nav.download': 'Descargar',
   'nav.about': 'Acerca de',
   'nav.privacy': 'Privacidad',

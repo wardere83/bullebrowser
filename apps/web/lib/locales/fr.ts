@@ -51,6 +51,7 @@ const text: Messages = {
   'nav.home': 'Accueil',
   'nav.app': 'À propos de l’application',
   'nav.guides': 'Guides',
+  'nav.grants': 'Subventions',
   'nav.download': 'Télécharger',
   'nav.about': 'À propos',
   'nav.privacy': 'Confidentialité',

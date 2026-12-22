@@ -323,3 +323,13 @@ html {
     animation: none;
   }
 }
+
+/* Grants dashboard: the Accessibility tab's "Reduce motion" switch turns off
+   every transition and animation inside it, whatever the system setting. */
+[data-motion='reduced'] *,
+[data-motion='reduced'] *::before,
+[data-motion='reduced'] *::after {
+  transition: none !important;
+  animation: none !important;
+  scroll-behavior: auto !important;
+}

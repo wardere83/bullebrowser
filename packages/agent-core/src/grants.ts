@@ -206,14 +206,178 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
       /^(pending|expired|withdrawn|cancelled|closed|suspended)$/i.test(status) ? false : null;
   }
   // An actual exclusion, not "Applicants outside California are eligible" or "There are no ineligible regions".
+  // An exclusion needs an exclusion predicate ("cannot apply", "not eligible",
+  // "not open to"), not just a location word: "Applicants outside California,
+  // but inside Nevada, are eligible" excludes nobody. A bare qualifier with no
+  // predicate at all ("outside region") states the applicant's position.
   if (typeof area === 'string') {
-    const affirmative = /\b(?:no|none|not any)\b[^.;]{0,30}\b(?:ineligible|excluded|restrict\w*)\b|\b(?:are|is|remain|also)\s+(?:also\s+)?(?:eligible|welcome|accepted)\b|\bopen to (?:all|any)\b|\bno (?:geographic|regional|location) (?:restrictions?|limits?)\b/i;
-    const excluded = /\boutside\b|\bineligible\b|\bexcluded\b|\bnot eligible\b|\bcannot apply\b/i;
-    if (excluded.test(area) && !affirmative.test(area)) checks.geographicExclusion = true;
+    // Keep a positive predicate for the waiver, rather than removing it and
+    // turning "no geographic restrictions for applicants outside X" into a
+    // bare outside-location exclusion. Do not swallow other predicates.
+    // Preserve dotted locations such as U.S. and St. Louis before splitting
+    // independent sentences. Commas and coordinated location lists are not
+    // sentence boundaries, nor do they make an eligibility predicate independent.
+    const sentences = area.replace(/[‘’ʼ]/g, "'")
+      .replace(/\b(?:[A-Za-z]\.){2,}|\b(?:St|Mt|Ft|Calif|Ariz|Mass|Nev|Wash|Ind|Ill|Fla|Minn|Mich|Conn|Penn|Tenn|Tex|Va)\.(?=\s)/gi, (value, offset: number, original: string) => {
+        // A dotted abbreviation can also end a sentence. Preserve that
+        // terminal boundary when a completed outside-state statement is
+        // followed by a new, capitalized applicant subject.
+        const before = original.slice(0, offset);
+        const after = original.slice(offset + value.length);
+        const newSubject = /^\s+(?:[A-Z][\w'-]*\s+){0,3}(?:Residents?|Applicants?|Organizations?|Nonprofits?|Businesses?|Schools?)\b/.test(after);
+        const completed = /\b(?:is|are|was|were)\s+outside\b[^;.!?]*$/i.test(before);
+        return value.replace(/\./g, '·') + (completed && newSubject ? '.' : '');
+      })
+      .split(/[.!?;]\s+|\n+/);
+    const coordinator = /((?:,\s*|\s+)(?:and|but|or|yet|however)\s+(?=(?:[\p{L}\p{M}\p{N}'’-]+\s+){0,5}(?:applicants?|residents?|organizations?|nonprofits?|businesses?|schools?|they)\b[^.;\n]{0,60}\b(?:are|is|were|will|may|can|cannot|must|do|does|resides?|lives?|operates?)\b))/giu;
+    const clauses = sentences.flatMap(sentence => {
+      const parts = sentence.split(coordinator);
+      const result: string[] = [];
+      let current = parts[0] ?? '';
+      for (let i = 1; i < parts.length; i += 2) {
+        const next = parts[i + 1] ?? '';
+        // "Applicants outside CA and residents of NV may apply" shares
+        // the final eligibility predicate. An explicit left predicate,
+        // by contrast, establishes a separate applicant statement.
+        if (/\b(?:is|are|was|were|will|may|can|cannot|must|do|does|qualify|qualifies|resides?|lives?|operates?)\b/i.test(current)) {
+          result.push(current);
+          current = next;
+        } else current += parts[i] + next;
+      }
+      result.push(current);
+      return result;
+    });
+    const predicate = /\b(?:cannot|can't|may not|must not|will not|do not|does not|don't|doesn't|are not able to|is not able to|are unable to|is unable to|not allowed to|not permitted to)\s+(?:apply|qualif(?:y|ies|ied))\b|\b(?:not\s+(?:be\s+)?eligible|ineligible)\b|\bnot open to\b|\b(?:is|are|will be)\s+(?:excluded|not accepted|barred|disqualified)\b|\bexcluded\b|\bno applicants? (?:from|outside)\b/i;
+    const affirmative = /\b(?:is|are|remain|remains|will be)\s+(?:(?:also|still|equally)\s+)?(?:eligible|welcome|accepted|qualified|allowed|permitted)\b|\b(?:may|can|will)\s+apply\b|\b(?:qualify|qualifies)\b|\bopen to\b/i;
+    const waiver = (clause: string): string => clause
+      .replace(/\b(?:no|not any)\s+(?:(?:geographic(?:al)?|regional|location|residency|area)\s+)?(?:restrictions?|limits?|ineligible\s+(?:areas?|regions?|locations?|states?)|excluded\s+(?:areas?|regions?|locations?|states?))\b/gi, 'are eligible')
+      .replace(/\b(?:not|never)\s+(?:be\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'are eligible')
+      .replace(/\bno\s+(?:areas?|regions?|locations?|states?|applicants?|residents?)(?:\s+(?:from|in|outside)\s+(?:(?!(?:may|can|must|shall|will|are|is|was|were|apply|applies|eligible|excluded|qualify|qualifies|barred|disqualified)\b)[\p{L}\p{M}\p{N}'’·-]+(?:[,.]?\s+)){0,10}?(?!(?:may|can|must|shall|will|are|is|was|were|apply|applies|eligible|excluded|qualify|qualifies|barred|disqualified)\b)[\p{L}\p{M}\p{N}'’·-]+)?\s+(?:(?:are|is|will be)\s+)?(?:ineligible|excluded|barred|disqualified)\b/giu, 'are eligible')
+      .replace(/\b(?:nobody|no one|none(?: of the (?:areas?|regions?|locations?|states?))?)\s+(?:(?:is|are)\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'are eligible');
+    // A singular applicant mentioned by an issuer in a hypothetical rule is
+    // still a criterion. Treat only an asserted applicant finding as a fact;
+    // a location qualifying the rule's predicate is not itself an observation.
+    const applicant = /^\s*(?:(?:this|the|our|your)\s+)?applicant\s+(?:is|was|resides?|lives?|operates?|cannot|can't|may not|does not|doesn't|will not|is not|isn't|wasn't|did not|didn't)\b/i;
+    const applicantFinding = (clause: string) => applicant.test(clause) &&
+      !/\b(?:if|unless|when|whenever|provided(?: that)?|assuming(?: that)?|suppose|supposing)\b/i.test(clause) &&
+      !/\b(?:(?:cannot|can't|may not|does not|doesn't|will not)\s+(?:apply|qualify)|is\s+(?:not eligible|ineligible))\s+(?:outside|inside|in|from)\b/i.test(clause);
+    const shorthandFinding = (clause: string) => /^\s*outside\s+[\p{L}\p{M}\p{N}'’· -]+\s*[.!?]*$/iu.test(clause) &&
+      !predicate.test(clause) && !affirmative.test(clause);
+    // Compare only the same explicitly named place and direction. Do not
+    // infer geography from names, proximity, or an affirmative rule alone.
+    const direction = (value: string) => /^outside$/i.test(value) ? 'outside' : /^from$/i.test(value) ? 'from' : 'inside';
+    const placeKey = (value: string) => value.trim().replace(/^the\s+/i, '').replace(/[.·]/g, '').toLowerCase();
+    // Negation belongs to the location predicate only when it governs the
+    // direction directly or through a residence/location verb. Issuer rules
+    // like "not open to applicants outside X" negate eligibility instead.
+    // A genuinely negated direction proves neither it nor its inverse.
+    const negatedLocation = (clause: string, index: number) => /\b(?:not|never|no longer|isn't|wasn't|doesn't|don't|didn't)\b(?:\s+(?:currently|actually|ordinarily|normally|permanently|presently|directly|physically|legally|temporarily|live|lives|living|reside|resides|residing|operate|operates|operating|be|been|located|based|stay|stays|staying|a|an|the|resident))*\s*$/i.test(clause.slice(0, index));
+    const location = (clause: string) => {
+      const match = clause.match(/\b(outside|inside|in|from)\s+([\p{L}\p{M}\p{N}'’· -]+?)(?=\s+(?:are|is|were|was|will|may|can|cannot|must|do|does|qualif\w*|residents?|applicants?|and|but|or|because|who|that)\b|[,.!?;]|$)/iu);
+      if (!match || negatedLocation(clause, match.index ?? 0)) return undefined;
+      // A shared location list may require multiple facts. Do not decide a
+      // conjunctive exclusion using only its first named place.
+      const rest = clause.slice((match.index ?? 0) + match[0].length);
+      const conditionalResult = /^\s*,\s*(?:then\s+)?(?:they|he|she|(?:that|the|an?|any)\s+applicant|applicant)\s+(?:is|are|cannot|can't|may|can|will|must|do|does)\b/i.test(rest);
+      if (!conditionalResult && /^\s*(?:,|and\b|or\b)/i.test(rest)) return undefined;
+      return { direction: direction(match[1]!), place: placeKey(match[2]!) };
+    };
+    // A prior location is neither a current applicant fact nor an issuer
+    // restriction. Keep these statements out of both checks.
+    const historicalApplicant = (clause: string) => /^\s*(?:(?:this|the|our|your)\s+)?applicant\s+(?:(?:previously|formerly|historically)\s+|(?:was|were|lived|resided|operated|used to|had been|wasn't|did not|didn't)\b)/i.test(clause);
+    const criteria = clauses.map(waiver).filter(clause => !historicalApplicant(clause) && !applicantFinding(clause) && !shorthandFinding(clause));
+    // A waiver's affirmative scope and its exception are different logical
+    // claims. An exception overrides that waiver, not an independent rule.
+    const exception = (clause: string) => {
+      const match = clause.match(/\b(?:except(?:\s+for)?|other\s+than)\b/i);
+      if (!match || match.index === undefined) return undefined;
+      const allowed = clause.slice(0, match.index);
+      return affirmative.test(allowed) && !predicate.test(allowed)
+        ? { allowed, excluded: clause.slice(match.index + match[0].length) } : undefined;
+    };
+    const exclusions = criteria.filter(clause => predicate.test(clause) || !!exception(clause) || /\boutside\b/i.test(clause) && !affirmative.test(clause));
+    const exclusive = criteria.flatMap(clause => {
+      const match = clause.match(/^\s*only\s+([\p{L}\p{M}\p{N}'’· -]+?)\s+residents?\s+(?:are|may|can|will)\b/iu);
+      const place = match ? placeKey(match[1]!) : undefined;
+      if (place && affirmative.test(clause)) return [{ direction: 'outside', place }];
+      const located = location(clause);
+      return /^\s*only\b/i.test(clause) && located && located.direction !== 'from' && affirmative.test(clause) ? [{ direction: located.direction === 'outside' ? 'inside' : 'outside', place: located.place }] : [];
+    });
+    // Location restrictions on a named applicant class require evidence of
+    // both the place and the class. Normalize plurality/punctuation only;
+    // do not infer a business is for-profit from its location or name.
+    const classKey = (value: string) => value.toLowerCase().replace(/[-–—]+/g, ' ').replace(/\bnon\s+profit\b/g, 'nonprofit').replace(/\bbusinesses\b/g, 'business').replace(/\b(?:organizations|organisations)\b/g, 'organization').replace(/\bcompanies\b/g, 'company').replace(/\bmunicipalities\b/g, 'municipality').replace(/\b(school|nonprofit|student|individual|farmer|enterprise|applicant|resident|retailer)s\b/g, '$1').replace(/\s+/g, ' ').trim();
+    const classQualifier = (clause: string) => {
+      const preceding = clause.split(/\b(?:outside|inside|in|from)\s+/i)[0] ?? '';
+      // Residence verbs/relative clauses describe where the applicant is,
+      // not what kind of applicant it is. Keep any preceding class intact.
+      const subject = preceding.trim().replace(/^(?:(?:applications?\s+(?:are|is)\s+)?not open to|no|all|only|the|those|any)\s+/i, '')
+        .replace(/\s+(?:(?:who|that|which)\s+)?(?:(?:is|are|was|were)\s+)?(?:(?:currently|ordinarily|permanently|presently|physically|legally)\s+)?(?:located|based|resid(?:e|es|ing)|liv(?:e|es|ing)|operat(?:e|es|ing))\s*$/i, '');
+      // Keep all modifiers, not just the last noun; a small business is not
+      // necessarily a women-owned small business, for example.
+      if (!subject || /^(?:(?:if|when)\s+)?(?:(?:an?|the|any|each|every)\s+)?(?:applicants?|residents?|people|persons?|those|they)(?:\s+(?:is|are|resides?|lives?|live|operates?|operate))?$/i.test(subject)) return undefined;
+      // Unknown noun-phrase classes are also scoped, rather than silently
+      // turning them into a restriction on all applicants.
+      return /^[\p{L}\p{M}\p{N}'’ -]+$/u.test(subject) ? classKey(subject) : undefined;
+    };
+    const confirmedClasses = clauses.flatMap(clause => {
+      if (historicalApplicant(clause) || !applicantFinding(clause)) return [];
+      const match = clause.match(/^\s*(?:(?:this|the|our|your)\s+)?applicant\s+is\s+(?:(?:a|an|the)\s+)?([^,.;]+?)(?=\s+(?:in|from|outside|inside|and|but)\b|[,.!?;]|$)/i);
+      return match ? [classKey(match[1]!)] : [];
+    });
+    const restricted = [...exclusions.flatMap(clause => {
+      const waived = exception(clause);
+      // A negated or unless condition reverses its place predicate. Without
+      // an explicit direction we cannot match that criterion to a fact.
+      if (!waived && /\bunless\b|\b(?:if|when)\b[^,.;]*\b(?:not|doesn't|don't|isn't|aren't)\b/i.test(clause)) return [];
+      const located = location(waived?.excluded ?? clause);
+      const qualifier = classQualifier(waived?.excluded ?? clause);
+      if (qualifier && !confirmedClasses.includes(qualifier)) return [];
+      if (waived) return located ? [located] : [];
+      if (located) return [located];
+      const match = clause.match(/^\s*([\p{L}\p{M}\p{N}'’· -]+?)\s+residents?\s+(?:are|may|can|cannot|will)\b/iu);
+      return match ? [{ direction: 'inside', place: placeKey(match[1]!) }] : [];
+    }), ...exclusive];
+    const permitted = criteria.flatMap(clause => {
+      const waived = exception(clause);
+      const allowed = waived?.allowed ?? clause;
+      if (predicate.test(allowed) || !affirmative.test(allowed)) return [];
+      const located = location(allowed);
+      const excepted = waived && location(waived.excluded);
+      // Do not re-introduce the exception as permission, even if the waiver
+      // repeats the same location. Independent affirmative rules still veto
+      // an ambiguous or conflicting geographic disqualification below.
+      return located && !(excepted && excepted.direction === located.direction && excepted.place === located.place) ? [located] : [];
+    });
+    const findings = clauses.map(waiver).filter(clause => !historicalApplicant(clause) && (applicantFinding(clause) || shorthandFinding(clause)));
+    const outsideCoverage = (clause: string) => {
+      // The named coverage region is the eligibility boundary, unlike an
+      // arbitrary named place. Honor service/program/funding possessives.
+      const match = clause.match(/\boutside\s+(?:(?:the|our|their|this|its|your)\s+)?(?:(?:(?:[\w'-]+(?:\s+[\w'-]+){0,2})'s\s+)?(?:eligible|approved|required|allowed|covered|qualifying|service|program|funding)|(?:service|program|funding|funder|issuer|grant|organization)'s)\s+(?:area|region|jurisdiction|location|boundary)\b/i);
+      return !!match && !negatedLocation(clause, match.index ?? 0);
+    };
+    const directFailure = findings.some(clause => predicate.test(clause) || outsideCoverage(clause) ||
+      /^\s*outside\s+(?:the\s+)?(?:region|area)\s*[.!?]*$/i.test(clause));
+    const applicantFailure = directFailure || findings.some(clause => {
+      const actual = location(clause);
+      if (!actual) return false;
+      const equal = (criterion: { direction: string; place: string }) => criterion.direction === actual.direction && criterion.place === actual.place;
+      // Conflicting clauses must remain unverified, not disqualified.
+      return restricted.some(equal) && !permitted.some(equal);
+    });
+    if (exclusions.length || exclusive.length || directFailure) {
+      checks.geographicExclusion = true;
+      checks.geographicEligibility = applicantFailure ? false : null;
+      if (applicantFailure) checks.disqualified = true;
+    }
   }
-  if (typeof qualification === 'string' && /missing required|no invitation|ineligible|disqualified/i.test(qualification))
+  // An unmet prerequisite, not a waived one: the waived prerequisite's own words
+  // are removed and the rest is checked, so "No invitation required; missing
+  // required certification" is still missing one.
+  if (typeof qualification === 'string' && /missing required|no invitation|ineligible|disqualified/i.test(qualification
+      .replace(/\b(?:no|without (?:an?|any)?)\s*(?:invitation|prerequisite|pre-?qualification|certification)s?(?:\s+(?:and|or)\s+(?:invitation|prerequisite|pre-?qualification|certification)s?)*\s+(?:(?:is|are|will be|shall be)\s+)?(?:required|needed|necessary)\b|\bnot (?:required|needed|necessary)\b|\bnot ineligible\b/gi, ' ')))
     checks.prerequisiteMissing = true;
-  if (checks.geographicExclusion || checks.prerequisiteMissing || checks.meetsThreshold === false ||
+  if (checks.prerequisiteMissing || checks.meetsThreshold === false ||
       checks.acceptingApplications === false) checks.disqualified = true;
   if (typeof terms === 'string') {
     checks.fullForgiveness = fullyForgivable(terms);
@@ -327,7 +491,7 @@ export function grantTools(host: GrantHost): ApiTool[] {
     },
     {
       name: 'review_funding_terms',
-      description: 'Check official source editions before quoting awards. Supply one current edition and optional archived records with url and edition. Include status, qualification, area, terms, rule (minimum or maximum), limit and value, or requested cost, allowed boolean and cap. Missing facts remain unknown. Confirm the original source before relying on the calculation.',
+      description: 'Check official source editions before quoting awards. Supply one current edition and optional archived records with url and edition. Include status, qualification, area, terms, rule (minimum or maximum), limit and value, or requested cost, allowed boolean and cap. geographicExclusion indicates a restriction, not applicant ineligibility. geographicEligibility is null until an applicant-specific finding is established; false means the applicant fails the geographic criterion. Supply an applicant-specific finding only when the applicant’s location has been confirmed separately and compared with the issuer’s criterion; never infer the applicant’s location from an issuer notice. Do not treat null or an absent check as eligible. Missing facts remain unknown. Confirm the original source before relying on the calculation.',
       inputSchema: {
         type: 'object', required: ['sources'], additionalProperties: false,
         properties: { sources: { type: 'array', items: { type: 'object', properties: {
