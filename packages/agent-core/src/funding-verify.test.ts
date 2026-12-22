@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error the scenario runner is plain JS shared by both apps
 import { runScenarios } from '../../../benchmarks/scenarios/runner.mjs';
 import {
-  SourceLedger, assessDeadline, currentRoundEvidence, assessEligibility, canonicalSourceUrl, preparationChecklist, dateValues, inferFunderType, moneyValues, normalizeSourceText,
+  SourceLedger, assessDeadline, currentRoundEvidence, noticeWideStatus, assessEligibility, canonicalSourceUrl, preparationChecklist, dateValues, inferFunderType, moneyValues, normalizeSourceText,
   opportunityNumbers, rankOpportunities, sameOpportunity, trustedEvidence, verifyOpportunity,
 } from './funding-verify.js';
 import { grantTools, groupGrants, grantFromInput, mergeGrants, type GrantOpportunity } from './grants.js';
@@ -161,6 +161,27 @@ describe('review findings on the verifier', () => {
     expect(verify(unopened, { category: 'grant' }).reason).toBe('closed');
     expect(assessDeadline(text + ' Applications are not yet open.', today).status).toBe('forecast');
     expect(assessDeadline(text + ' Applications are not open to individuals.', today).status).toBe('open');
+  });
+
+  it('does not turn ancillary or eligibility-limited availability into program termination', () => {
+    const text = 'School grants are available. Printed application forms are no longer available. Eligible schools may apply online by March 1, 2027.';
+    expect(assessDeadline(text, today)).toMatchObject({ status: 'open', date: '2027-03-01' });
+    expect(verify(text, { category: 'grant' })).toMatchObject({ decision: 'include', status: 'open' });
+    const otherAncillary = 'School grants are available. The old grant forms are permanently closed. The grant information hotline will not be offered again. Applications are due March 1, 2027.';
+    expect(assessDeadline(otherAncillary, today).status).toBe('open');
+    expect(verify(otherAncillary, { category: 'grant' }).decision).toBe('include');
+    const limited = 'School grants are no longer available to individuals. Eligible schools may apply by March 1, 2027.';
+    expect(assessDeadline(limited, today).status).toBe('open');
+    expect(verify(limited, { category: 'grant' }).decision).toBe('include');
+    for (const subject of ['This program has ended.', 'The grant is no longer available.', 'This initiative has been discontinued.', 'The fund is permanently closed.', 'The grant will not be offered again in the future.', 'This funding no longer available.', 'The program permanently closed.']) {
+      expect(assessDeadline(text + ' ' + subject, today).status).toBe('closed');
+      expect(verify(text + ' ' + subject, { category: 'grant' }).reason).toBe('ended');
+      expect(noticeWideStatus(subject)).toBe(true);
+    }
+    expect(noticeWideStatus('This opportunity is cancelled.')).toBe(true);
+    expect(noticeWideStatus('The current opportunity is closed.')).toBe(true);
+    expect(noticeWideStatus('This round is cancelled.')).toBe(false);
+    expect(noticeWideStatus('Printed application forms are no longer available.')).toBe(false);
   });
 
   it('refuses an expired solicitation even when it recurs', () => {

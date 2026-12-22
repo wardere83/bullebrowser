@@ -743,3 +743,39 @@ it.each([
   expect(result.checks.geographicEligibility).toBe(eligibility);
   expect(result.checks.disqualified).toBe(eligibility === false ? true : undefined);
 });
+
+it.each([
+  // HuZUS: a location statement and a distinct issuer rule are separate claims.
+  ['This applicant lives in California, and applicants in Nevada are ineligible.', true, null],
+  ['This applicant resides in California, and applicants in California are ineligible.', true, false],
+  ['This applicant operates in California, but applicants in Nevada are ineligible.', true, null],
+  ['Applicants in Nevada are ineligible, and this applicant lives in California.', true, null],
+  ['Applicants outside California cannot apply. This applicant is not outside California.', true, null],
+  ['Applicants from Nevada are ineligible. This applicant is not from Nevada.', true, null],
+  ['Applicants in Nevada are ineligible. This applicant does not live in Nevada.', true, null],
+  ['Applicants in Nevada are ineligible. This applicant is in Nevada.', true, false],
+  ['This applicant is not outside the service area.', undefined, undefined],
+  ['outside service area', true, false],
+  ['This applicant is outside the service area.', true, false],
+  ['This applicant lives outside the program area.', true, false],
+  ['This applicant is outside the funding area.', true, false],
+  ["This applicant is outside the program's service area.", true, false],
+  ["This applicant is outside the program's area.", true, false],
+  ["This applicant is outside the funder's area.", true, false],
+  ["This applicant is outside the funder's funding area.", true, false],
+  ['This applicant is outside our program area.', true, false],
+  ['Applicants are eligible except those in California. This applicant lives in California.', true, false],
+  ['Applicants are eligible except those in California. This applicant lives in Nevada.', true, null],
+  ['Applicants are eligible except those in California. Applicants in California are eligible. This applicant lives in California.', true, null],
+] as const)('keeps independent, negated, and coverage-area geographic facts distinct: %s', async (area, excluded, eligibility) => {
+  const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+  const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
+  expect(result.checks.geographicExclusion).toBe(excluded);
+  expect(result.checks.geographicEligibility).toBe(eligibility);
+  expect(result.checks.disqualified).toBe(eligibility === false ? true : undefined);
+});
+
+it('requires an affirmative forgiveness promise, not a denial, across funding callers', () => {
+  expect(fullyForgivable('Interest-free loans are available. We do not offer any fully forgivable loans.')).toBe(false);
+  expect(fullyForgivable('Fully forgivable loan after inspection. We do not offer ordinary loans.')).toBe(true);
+});

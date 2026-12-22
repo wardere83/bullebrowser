@@ -30,11 +30,12 @@ const charity = /\b(?:philanthrop\w*|charitable|foundations?|corporate giving)\b
 // The remaining request may still name an independently requested bid.
 const GRANT_WORK = String.raw`(?:management|writing|administration|advisory|consulting|tracking|research|monitoring|reporting|processing|evaluation|accounting|software|systems?|services?|support)`;
 const GRANT_SERVICE = new RegExp(String.raw`\bgrants?[ -]+(?=${GRANT_WORK}\b)`, 'gi');
+const SERVICE_SOLICITATION_PREFIX = new RegExp(String.raw`\b(?:grants?|funding)[ -]+(?=(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\s+for\s+(?:the\s+)?(?:grants?|funding)[ -]+${GRANT_WORK}\b)`, 'gi');
 const GRANT_SOLICITATION = new RegExp(String.raw`\b(?:grants?|funding)[ -]+(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\b(?!\s+for\s+(?:the\s+)?(?:grants?|funding)[ -]+${GRANT_WORK}\b)|\b(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\s+for\s+(?:the\s+)?(?:(?!(?:and|or|but|yet|however|services?|management|procurement|support)\b)[\w-]+\s+){0,4}?grants?\b(?![ -]+${GRANT_WORK}\b)`, 'gi');
 
 export function opportunityScope(request: string): 'bids' | 'grants' | 'both' {
   const topic = request.replace(/\b(?:no|without|exclude|excluding)\s+(?:public |commercial )?(?:bids?|contracts?|loans?|grants?|procurement)\b/gi, '');
-  const qualified = topic.replace(GRANT_SOLICITATION, 'grant');
+  const qualified = topic.replace(SERVICE_SOLICITATION_PREFIX, '').replace(GRANT_SOLICITATION, 'grant');
   const procurement = bids.test(withoutAuctionBids(qualified));
   const grants = /\b(?:grants?|nofos?|fellowships?|forgivable\s+loans?|loan\s+forgiveness)\b/i.test(procurement ? qualified.replace(GRANT_SERVICE, ' ') : qualified) || charity.test(topic) || /\bfunding\s+(?:and|or|alongside|as well as)\b|\b(?:and|or|alongside|as well as)\s+funding\b/i.test(qualified);
   if (procurement && !grants) return 'bids';
@@ -151,7 +152,7 @@ export function affirmativeFundingText(text: string, mixedPackage = false): stri
           /\b(?:separately|independently|alone|by (?:itself|themselves)|on (?:its|their) own)\b/i.test(clause))) return true;
       if (SUSPENDED_OFFER.test(clause) && (DENY_ISSUER.test(clause) || DENY_PASSIVE.test(clause) ||
         /\b(?:suspended|paused|closed|not accepting)\b/i.test(clause))) return false;
-      if (CONDITIONAL_OFFER.test(clause)) return true;
+      if (CONDITIONAL_OFFER.test(clause) && !/\b(?:even|regardless of|irrespective of)\s+if\b/i.test(clause)) return true;
       if (denied && recipientRestrictionLinked(clause, [clauses[index - 1] ?? '', clauses[index + 1] ?? '', clause])) return true;
       return !denied;
     })
@@ -211,10 +212,10 @@ export function fundingOfferKinds(text: string): FundingInstruments {
   const identifiesAward = provider !== offer && providerApplicationLinked(offer);
   const unqualified = withoutAuctionBids(offer).replace(GRANT_SOLICITATION, 'grant');
   const procurement = bids.test(unqualified);
-  const grantProvider = provider.replace(GRANT_SOLICITATION, 'grant');
+  const grantProvider = provider.replace(SERVICE_SOLICITATION_PREFIX, '').replace(GRANT_SOLICITATION, 'grant');
   const grantContext = (procurement ? grantProvider.replace(GRANT_SERVICE, ' ') : grantProvider)
     .split('\n').filter(line => !GUIDANCE_HEADING.test(line)).join('\n');
-  const forgivableLoan = !procurement && fullyForgivable(text);
+  const forgivableLoan = !procurement && fullyForgivable(offer) && fullyForgivable(text);
   const genericGrant = !hasFinancing(text) || separateGrant(text);
   const grant = !forgivableLoan && (grantProgramOffered(grantContext) ||
     (genericGrant && (/\b(?:nofos?|notices? of funding|sbir|sttr)\b/i.test(offer) ||
@@ -237,10 +238,11 @@ export function requestedFundingInstruments(request: string): FundingInstruments
   const excludedProcurement = /\b(?:bids?|contracts?|procurement|rfps?)\b/i.test(excluded);
   const positive = request.replace(exclusion, '');
   const loanRequested = /\b(?:forgivable\s+loans?|loan\s+forgiveness)\b/i.test(positive);
-  const explicitGrant = /\b(?:grants?|funding|nofos?|fellowships?|philanthrop\w*|corporate giving)\b/i.test(positive.replace(GRANT_SERVICE, ' ')) || charity.test(positive);
+  const independent = positive.replace(SERVICE_SOLICITATION_PREFIX, '').replace(GRANT_SERVICE, ' ').replace(GRANT_SOLICITATION, 'grant');
+  const coordinatedGrant = /(?:\b(?:grants?|funding|nofos?|fellowships?)\b[^,;]{0,70}(?:,\s*)?\b(?:and|or|alongside|as well as)\s+(?:fully\s+|100%\s+)?forgivable\s+loans?)|(?:\b(?:and|or|alongside|as well as)|,)\s+(?:official\s+)?(?:grants?|funding|nofos?|fellowships?)\b/i.test(independent);
   const scope = opportunityScope(positive);
   return {
-    grant: scope !== 'bids' && !excludedGrant && (!loanRequested || explicitGrant),
+    grant: scope !== 'bids' && !excludedGrant && (!loanRequested || coordinatedGrant),
     procurement: scope !== 'grants' && !excludedProcurement,
     forgivableLoan: scope !== 'bids' && !excludedLoan,
   };
@@ -325,6 +327,7 @@ const FORGIVENESS_STATEMENT = /\b(?:fully|100 ?%|one hundred percent|completely|
 // standalone loan. Only words about the forgiveness itself count; a deadline
 // in May or an award cap "up to $50,000" is not an uncertainty qualifier.
 const NOT_FULL = [
+  /\b(?:otherwise|else)\s+(?:it|the principal|the balance|the loan)\s+(?:is|remains|will be|must be|shall be)\s+(?:due|payable|repayable|repaid)\b/i,
   /\b(?:not|never|no|cannot|can't)\s+(?:be\s+)?(?:\w+\s+){0,2}forgiv/i,
   /\bforgiv\w*\b[^.;]{0,40}\b(?:is|are|was|were)\s+(?:not|no longer)\s+(?:available|offered|provided|possible|guaranteed)\b|\bforgiv\w*\b[^.;]{0,40}\b(?:unavailable|discontinued)\b/i,
   /\bnon ?forgivable\b|\bno (?:loan )?forgiveness\b/i,
@@ -345,7 +348,7 @@ const NOT_FULL = [
 /** Require affirmative full principal forgiveness on a standalone program. */
 export function fullyForgivable(text: string): boolean {
   const value = plain(text);
-  if (!FORGIVENESS_STATEMENT.test(value)) return false;
+  if (!FORGIVENESS_STATEMENT.test(value) || !FORGIVENESS_STATEMENT.test(plain(affirmativeFundingText(text)))) return false;
   // Repayment owed only when the forgiveness conditions are not met ("must be
   // repaid if inspection fails") leaves the forgiveness full.
   // Only a repayment clause that itself depends on the failed condition is set
@@ -392,7 +395,7 @@ const OBLIGATION = String.raw`(?:(?:must|will|shall|is to|has to)\s+(?:also\s+)?
 // A conjunction between coordinated repayment objects does not end the
 // obligation. A conjunction introducing an independent clause does.
 const OBJECT_WORDS = String.raw`(?:\s+(?!(?:and|or|but|yet|however|if|unless|should|when|upon|on)\b)\w+|\s+(?:and|or)\s+(?:the\s+)?(?:principal|interest|fees?|balance|amount|loan))`;
-const INDEPENDENT_CONDITION = /(?:,\s*|\s+)(?:but|yet|however)\b|(?:,\s*|\s+)and\s+(?=(?:failure\b|penalt\w*|(?:(?:the|any|remaining|outstanding|unforgiven)\s+){0,3}(?:principal|loan|balance|borrowers?|recipients?|it|they|this|that)\s+(?:must|will|shall|is|are|have|has|remains?|becomes?)|(?:the\s+)?(?:issuer|funder|lender)\s+(?:must|will|shall|is|are|has|may)))/i;
+const INDEPENDENT_CONDITION = /(?:,\s*|\s+)(?:but|yet|however|otherwise|else)\b|(?:,\s*|\s+)and\s+(?=(?:failure\b|penalt\w*|(?:(?:the|any|remaining|outstanding|unforgiven)\s+){0,3}(?:principal|loan|balance|borrowers?|recipients?|it|they|this|that)\s+(?:must|will|shall|is|are|have|has|remains?|becomes?)|(?:the\s+)?(?:issuer|funder|lender)\s+(?:must|will|shall|is|are|has|may)))/i;
 const CONDITION_LEADING = new RegExp(String.raw`^\s*(${TRIGGER})\b([^;.!?]*?)(?:,\s*|(?<=\b(?:fails|failed|defaults|defaulted|breaches|breached|not met|not satisfied))\s+(?=(?:(?:the|any|remaining|outstanding)\s+){0,3}(?:principal|loan|balance|borrowers?|recipients?|applicants?|it)\b))((?!(?:and|or|but|yet|however)\b)(?:(?!(?:apply|applies|incurs?|fails?|succeeds?|passes?|are|is|was|were|can|may|should|will|shall|must)\b)(?:[$]?\d[\d,]*(?:\.\d+)?%?|[\p{L}\p{M}\p{N}'’-]+)\s+){1,8}\b${OBLIGATION}\b[^,.;]*)`, 'iu');
 const CONDITION_TRAILING = new RegExp(String.raw`(?:\b(?:the\s+)?(?:principal|loan|balance|funds?|amount|it|this|award|borrowers?|recipients?|applicants?|owners?|they)\b[^.;,]{0,30}?)?\b${OBLIGATION}${OBJECT_WORDS}{0,12}?\s+(${TRIGGER})\b([^.;]*)`, 'gi');
 
@@ -575,7 +578,7 @@ export function fundingSearchQuery(query: string, fundingOnly: boolean, { siteEx
   const kind = fundingQueryKind(topic);
   const scope = opportunityScope(topic);
   const guidance = kind === 'forgivable_loan' ? SUFFIX.forgivable_loan
-    : scope === 'bids' || kind === 'procurement' ? SUFFIX.procurement
+    : scope === 'bids' ? SUFFIX.procurement
     : scope === 'both' ? 'official grants or procurement opportunities'
     : charity.test(topic) ? 'official philanthropic grant eligibility' : SUFFIX.grant;
   return `${topic} ${guidance}${exclusions}`;

@@ -225,7 +225,9 @@ const FORGIVENESS_ANY = /\bforgiv(?:en|eness|e|ing)\b|\b(?:is|are|be|may\s+be)\s
 const EQUITY = /\bequity\s+(?:investment|stake|financing|position|in\s+(?:the|your)\s+company)|\bin\s+exchange\s+for\s+(?:\d+(?:\.\d+)?\s?%\s+)?(?:\w+\s+)?equity|\bconvertible\s+(?:notes?|debt)|\bSAFE\s+(?:note|agreement)|\bventure\s+(?:capital\s+)?investment|\brevenue[- ]based\s+financing|\bprivate\s+(?:financing|lending|lenders?|investment)|\bfactoring\b|\btakes?\s+(?:a\s+)?(?:\d+\s?%\s+)?(?:ownership|equity)\b/i;
 const CREDIT = /\blines?\s+of\s+credit|\bcredit\s+(?:facilit\w*|lines?|cards?)|\brevolving\s+(?:credit|loan)|\bmerchant\s+cash\s+advances?|\bloan\s+guarantees?|\bbridge\s+(?:loans?|financing)/i;
 const REQUIRES_BORROWING = /\b(?:grants?|awards?|grant\s+(?:portion|component|funds?))\b[^.]{0,80}\b(?:only|exclusively)\s+(?:be\s+)?(?:available\s+|awarded\s+|provided\s+)?(?:to|for|with|in\s+combination\s+with)\s+(?:\w+\s+){0,3}(?:borrowers|loan\s+recipients|loans?)\b|\b(?:must|required\s+to|need\s+to)\s+(?:also\s+)?(?:obtain|take\s+out|close\s+on|accept|receive|borrow|apply\s+for)\s+(?:a|an|the)\s+(?:\w+\s+){0,3}loan|\bin\s+conjunction\s+with\s+(?:a|an|the)\s+(?:\w+\s+){0,3}loan|\bcontingent\s+(?:up)?on\s+(?:\w+\s+){0,3}loan|\bpaired\s+with\s+(?:a|an|the)\s+(?:\w+\s+){0,3}loan|\bloan\s+(?:closing|approval)\s+is\s+(?:a\s+)?(?:required|prerequisite)/i;
-const ENDED = /\b(?:program|fund|initiative|grant)\s+(?:has\s+)?(?:ended|been\s+(?:discontinued|eliminated|terminated|sunset)|is\s+(?:permanently\s+)?(?:closed|discontinued))\b|\bno\s+longer\s+(?:offered|available|funded|exists)\b|\bwill\s+not\s+(?:be\s+offered|reopen|accept\s+applications)\s+(?:again|in\s+the\s+future)|\bpermanently\s+closed\b/i;
+// Require an offered instrument as the subject of termination. Ancillary
+// materials or eligibility-limited availability can change without ending it.
+const ENDED = /\b(?:programs?|funds?|funding|initiatives?|grants?|awards?|fellowships?|scholarships?|opportunit(?:y|ies)|solicitations?)\s+(?:(?:has|have|had)\s+(?:ended|been\s+(?:discontinued|eliminated|terminated|sunset))|ended|(?:is|are|was|were)\s+(?:(?:permanently\s+)?(?:closed|discontinued)|no\s+longer\s+(?:offered|available|funded)(?!\s+(?:to|for)\b))|permanently\s+closed|no\s+longer\s+(?:exists?|(?:offered|available|funded)(?!\s+(?:to|for)\b))|will\s+not\s+(?:be\s+offered|reopen|accept\s+applications)\s+(?:again|in\s+the\s+future))\b/i;
 const INVITATION = /\binvitation[- ]only\b|\bby\s+invitation\s+only\b|\b(?:does|do)\s+not\s+accept\s+unsolicited\b|\bapplications?\s+(?:are\s+)?(?:by|upon)\s+invitation\b|\bonly\s+invited\s+(?:organizations|applicants)\b/i;
 const AWARD_NEWS = /\b(?:announces?|announced|celebrates?)\s+(?:\$[\d,.]+\s+(?:million\s+)?in\s+)?(?:new\s+)?(?:grants?|awards?|contracts?|funding)\s+(?:to|for)\b|\b(?:has\s+been|were|was)\s+awarded\s+(?:to)?\b|\bcontract\s+award\s+notice\b|\baward(?:ed)?\s+to\s+[A-Z]|\b(?:grantees|recipients)\s+(?:were|have\s+been)\s+(?:selected|announced)\b/;
 const APPLY_SIGNAL = /\bhow\s+to\s+apply\b|\bapplications?\s+(?:are\s+)?(?:due|accepted|open|must)|\bsubmit\s+(?:an?\s+)?(?:application|proposal|bid|quote|response)|\b(?:proposals?|bids?|quotes?|responses?)\s+(?:are\s+)?due\b|\bdeadline\b|\bapply\s+(?:by|online|now|through)\b/i;
@@ -236,7 +238,7 @@ const ROLLING = /\brolling\s+(?:basis|deadline|applications?|admissions?)?\b|\b(
 const FORECAST = /\bforecast(?:ed)?\b|\banticipated\s+(?:release|posting|opening)|\bexpected\s+to\s+(?:open|be\s+released|post|be\s+posted)|\bpre-?solicitation\b|\bsources\s+sought\b|\bupcoming\s+(?:solicitation|opportunity|funding)\b/i;
 const CLOSED_TEXT = /\b(?:applications?|submissions?|(?:this|current)\s+(?:opportunity|solicitation|round|cycle))\s+(?:is\s+|are\s+|has\s+|have\s+)?(?:now\s+)?closed\b|\bno\s+longer\s+accepting\b|\bclosed\s+to\s+new\s+applications\b|\bdeadline\s+has\s+passed\b/i;
 const AMENDED = /\b(?:amend(?:ment|ed)|extended|extension|revised|postponed|modified|modification|updated\s+deadline|new\s+deadline)\b/i;
-const DEADLINE_WORD = /\b(?:deadline|due|closes?|closing|close\s+date|submission|response\s+date|must\s+be\s+(?:received|submitted)|accepted\s+(?:through|until)|applications?\s+(?:open|accepted)\s+until|until|extended\s+to)\b/i;
+const DEADLINE_WORD = /\b(?:deadline|due|closes?|closing|close\s+date|submission|response\s+date|must\s+be\s+(?:received|submitted)|accepted\s+(?:through|until)|applications?\s+(?:open|accepted)\s+until|until|extended\s+to|apply\s+(?:online\s+)?by)\b/i;
 
 /** Funder level, from the funder name and the official host. */
 export function inferFunderType(funder: string, website: string): FunderType {
@@ -380,6 +382,17 @@ const ALERT_NAVIGATION = /^(?:please\s+)?(?:(?:sign\s+up|subscribe|register|join
 const UNOPENED = /\b(?:applications?|submissions?|(?:this|current)\s+(?:round|cycle|opportunity|solicitation))\s+(?:(?:is|are)\s+)?(?:currently\s+|now\s+)?not\s+(?:yet\s+)?(?:open(?!\s+(?:to|for)\b)|being\s+accepted)\b|\b(?:we|the\s+program|the\s+agency)\s+(?:are|is)\s+not\s+(?:yet\s+)?accepting\s+(?:new\s+)?applications?\b/i;
 const NOT_YET_OPEN = /\bnot\s+yet\s+(?:open|being\s+accepted|accepting)\b/i;
 
+// Only an explicit notice-wide subject is safe to carry across an archived
+// year or a group offering a different funding instrument. A round-local
+// statement ("This round is cancelled") or an instruction about application
+// forms is not notice-wide.
+export function noticeWideStatus(part: string): boolean {
+  const notice = /^\s*(?:this|the\s+entire|the\s+current)\s+(?:(?:grant|funding|contract|procurement)\s+)?(?:opportunity|solicitation|notice|RFP|RFQ|IFB|bid|tender)\b/i.test(part);
+  const program = /^\s*(?:this|the)\s+(?:program|fund|funding|initiative|grant)\b/i.test(part);
+  return (notice && (CANCELLED.test(part) || CLOSED_TEXT.test(part) || UNOPENED.test(part) || ENDED.test(part))) ||
+    (program && ENDED.test(part));
+}
+
 export function currentRoundEvidence(text: string, today: Date): string {
   const otherRound = /^(?:the\s+)?(?:previous|prior|past|last|next|future|upcoming|forthcoming)\s+(?:(?:[\w-]+\s+){0,2})?(?:round|cycle|application(?:s| period| window)?|funding|opportunity|solicitation|competition|program|fund|initiative|grant)\b/i;
   const currentExplicit = /\b(?:current|this)\s+(?:(?:[\w-]+\s+){0,2})?(?:applications?|submissions?|proposals?|bids?|round|cycle|opportunity|solicitation)\b[^.;\n]{0,100}\b(?:open|due|accepted|accepting|closes?|deadline|closed|cancel(?:l)?ed|withdrawn|ended)\b/i;
@@ -391,9 +404,7 @@ export function currentRoundEvidence(text: string, today: Date): string {
   // A statement referring to the whole notice is not implicitly a term of
   // the last year heading. Explicitly dated/historical cancellations remain
   // in their own round. "This round is cancelled" is still round-local.
-  const noticeWide = (part: string) => !otherRound.test(part) &&
-    ((/^(?:this|the\s+entire|the\s+current)\s+(?:(?:grant|funding|contract|procurement)\s+)?(?:opportunity|solicitation|notice|RFP|RFQ|IFB|bid|tender)\b/i.test(part) && CANCELLED.test(part)) ||
-     (/^(?:this|the)\s+(?:program|fund|initiative|grant)\b/i.test(part) && ENDED.test(part)));
+  const noticeWide = (part: string) => !otherRound.test(part) && noticeWideStatus(part);
   const global = pieces.filter(noticeWide);
   const groups: Array<{ year: number; parts: string[] }> = [];
   const shared: string[] = [];

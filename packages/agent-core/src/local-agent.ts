@@ -9,7 +9,7 @@ import { sourceDisplayUrl } from './source-display-url.js';
 import { matchingFundingEvidence, requestedFundingInstruments, fullyForgivable, fundingTopic, hasFinancing, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant, unrelatedFundingApplication } from './funding-sources.js';
 import { asksAboutSuppliedText, requestIntent } from './intent.js';
 import { focusedSearchQuery, taskGoal } from './task-goal.js';
-import { assessDeadline, assessMatch, currentRoundEvidence, dateValues, preparationChecklist, trustedEvidence } from './funding-verify.js';
+import { assessDeadline, assessMatch, currentRoundEvidence, noticeWideStatus, dateValues, preparationChecklist, trustedEvidence } from './funding-verify.js';
 
 type Call = (name: string, input: Record<string, unknown>) => Promise<ToolCallOutcome>;
 
@@ -376,8 +376,9 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     const exploring = input.browserTask === 'explore_page' || (!input.browserTask && (CURRENT_PAGE.test(message) || explicitUrls.length > 0));
     const discovery = isFundingDiscoveryRequest(message) || ['find_grants', 'research_funder', 'compare_grants'].includes(input.browserTask ?? '');
     const funderResearch = input.browserTask === 'research_funder';
-    const findingOptions = discovery && !funderResearch && (!!input.browserTask || taskGoal(message) === 'discover');
+    const findingOptions = discovery && !funderResearch && (input.browserTask === 'find_grants' || (!explicitUrls.length && taskGoal(message) === 'discover'));
     const instruments = requestedFundingInstruments(message);
+    if (input.browserTask === 'find_grants' && !/\b(?:bids?|rfps?|rfqs?|procurement|contracts?|solicitations?|sources sought)\b/i.test(message)) instruments.procurement = false;
     const topic = discovery ? fundingTopic(message) || 'funding opportunities' : message;
     const query = input.browserTask === 'find_grants' ? `open grants funding ${topic}`
       : input.browserTask === 'research_funder' ? `${topic} official grants programs eligibility`
@@ -406,8 +407,8 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
         } catch { /* Ignore unusable links. */ }
       }
       const options: Array<{ id: string; url: string; title: string; text: string; evidence: string[]; statusLabel?: string }> = [];
-      const openOnly = /\b(?:currently|now|only)\s+open\b|\bopen\s+(?:now|only)\b|\bactive\s+(?:grants?|opportunities?|bids?)\b/i.test(message);
-      const requestedFuture = /\b(?:forecast(?:ed|s)?|upcoming|future|next\s+(?:round|cycle)|recurring|annual|sources\s+sought|pre-?solicitations?)\b/i.test(message);
+      const openOnly = input.browserTask === 'find_grants' || /\b(?:currently|now|only)\s+open\b(?!\s+to\b)|\bopen\s+(?:now|only|grants?|opportunities?|bids?|funding)\b(?!\s+to\b)|\bactive\s+(?:grants?|opportunities?|bids?)\b/i.test(message);
+      const requestedFuture = /\b(?:forecast(?:ed|s)?|upcoming|future|recurring|annual)\s+(?:grants?|funding|opportunities?|solicitations?|bids?|rounds?|cycles?)\b|\b(?:next\s+(?:round|cycle)|sources\s+sought|pre-?solicitations?)\b/i.test(message);
       const readUrls = new Set<string>();
       let firstReadTab: string | undefined;
       const ranked = [...candidates].sort((a, b) => b[1] - a[1]).slice(0, 10);
@@ -437,12 +438,13 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
             const matchingNotice = matchingFundingEvidence(currentNotice, instruments);
             const fullForgiveness = fullyForgivable(trusted);
             if (findingOptions && !matchingNotice) continue;
-            const { status } = assessDeadline(matchingNotice || currentNotice, today);
+            const globalStatus = currentNotice.split(/\n+|(?<=[.!?])\s+/).filter(noticeWideStatus).join("\n");
+            const { status } = assessDeadline((matchingNotice || currentNotice) + "\n" + globalStatus, today);
             const sourcesSought = /\bsources\s+sought\b/i.test(currentNotice);
             if (findingOptions && !funderResearch && (['closed', 'cancelled'].includes(status) ||
               (['forecast', 'recurring'].includes(status) && openOnly))) continue;
             const statusLabel = status === 'forecast' ? (sourcesSought ? 'Sources sought: market research notice, not an open award solicitation' : 'Forecast: not open yet') :
-              status === 'recurring' ? 'Recurring: latest round closed; verify the next opening' : undefined;
+              status === 'recurring' ? 'Recurring: latest round closed; verify the next opening' : !findingOptions && status === 'closed' ? 'Closed: not accepting applications' : !findingOptions && status === 'cancelled' ? 'Cancelled: not accepting applications' : undefined;
             const independentGrant = separateGrant(trusted);
             const evidence = discovery && !funderResearch && matchingNotice ? matchingNotice.split(/\n+|(?<=[.!?])\s+/)
               .map(line => line.trim()).filter(line => line.length > 8 &&
@@ -472,12 +474,12 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
         : exploring ? 'I checked this page but found no readable linked options. The page remains open on the left.'
           : 'Search returned no readable verified source pages. Try a more specific funding goal or an official website URL.';
       if (!explained && discovery && options.some((option) => option.evidence.length)) {
-        const available = options.filter(option => option.evidence.length && (requestedFuture || !option.statusLabel));
-        const later = options.filter(option => option.evidence.length && !requestedFuture && option.statusLabel);
+        const available = options.filter(option => option.evidence.length && (!findingOptions || requestedFuture || !option.statusLabel));
+        const later = options.filter(option => findingOptions && option.evidence.length && !requestedFuture && option.statusLabel);
         const renderOption = (option: typeof options[number]) =>
           [plainMarkdown(option.url), ...(option.statusLabel ? [option.statusLabel] : []), ...option.evidence.map(line => '> ' + plainMarkdown(line.length > 400 ? line.slice(0, 400).replace(/\s+\S*$/, '') + ' … (excerpt; read the full notice)' : line))].join('\n');
         report = [progress,
-          ...(available.length ? ['Potential opportunities from the pages I read. Eligibility is unverified.', ...available.map(renderOption)] : []),
+          ...(available.length ? [findingOptions ? 'Potential opportunities from the pages I read. Eligibility is unverified.' : 'Requested notices from the pages I read. Eligibility is unverified; check each status before applying.', ...available.map(renderOption)] : []),
           ...(later.length ? ['Upcoming or recurring notices (not currently open). Eligibility is unverified.', ...later.map(renderOption)] : []),
           options.some(option => option.statusLabel) ? 'Check the labeled status and issuer’s next opening before preparing documents.' :
             'Start with the selected notice. Check applicant requirements and the current deadline before preparing documents.'].join('\n\n');

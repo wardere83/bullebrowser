@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { focusedSearchQuery, goalInstructions, taskGoal } from './task-goal.js';
-import { isFundingDiscoveryTask } from './funding-sources.js';
+import { fundingSearchQuery, opportunityScope, isFundingDiscoveryTask } from './funding-sources.js';
 import { researchSourceMinimum } from './research.js';
 import { requestIntent } from './intent.js';
 import { explainFundingPage } from './local-agent.js';
@@ -8,6 +8,11 @@ import { webSearchTool } from './search.js';
 import { runLocalAgent } from './local-agent.js';
 import { TaskOutcomeTracker } from './task-outcome.js';
 
+it('uses grant-qualified and mixed procurement search scope, not a bare RFP token', () => {
+  expect(opportunityScope('Grant RFP for grant management services')).toBe('bids');
+  expect(fundingSearchQuery('Find funding RFPs for schools', true)).toContain('official grant program eligibility');
+  expect(fundingSearchQuery('Find funding and school transport RFPs', true)).toContain('official grants or procurement opportunities');
+});
 describe('what the user is trying to get done', () => {
   it.each([
     ['help me understand this grant', 'understand'],
@@ -421,6 +426,16 @@ describe('keyless discovery selection', () => {
     ['Find grants for schools, no loans', 'Fully forgivable loan after inspection. Funding is available. Applications are due March 1, 2027.', false],
     ['Find grants for schools', 'Loan program for schools. Funding is available. Applications are due March 1, 2027.', false],
     ['Find teacher fellowships', 'Request for Proposals: school transport. Vendors may submit by March 1, 2027.', false],
+    ['Find grants for schools', 'School grants are available. Eligible schools may apply by March 1, 2027. Request for Proposals: school transport. Eligible vendors must submit proposals by March 5, 2027. The entire notice is cancelled.', false],
+    ['Find grants for schools', 'School grants are available. Printed application forms are no longer available. Eligible schools may apply online by March 1, 2027.', true],
+    ['Find fully forgivable loans for school funding', 'School grants are available. Eligible schools may apply by March 1, 2027.', false],
+    ['Find fully forgivable loans for school funding', 'Fully forgivable loan after inspection. Eligible schools may apply by March 1, 2027.', true],
+    ['Find fully forgivable loans for employers', 'Interest-free loans are available. We do not offer any fully forgivable loans. Eligible employers may apply by March 1, 2027.', false],
+    ['Find grants for schools', 'Grant RFP for grant management services. Vendors must submit proposals.', false],
+    ['Find grants for schools', 'We do not offer grants, even if an applicant is eligible.', false],
+    ['Find fully forgivable loans', 'Fully forgivable loan after inspection. The principal is due if inspection fails, otherwise it is due at maturity. Eligible employers may apply.', false],
+    ['Find fully forgivable loans and city consulting bids', 'School grants are available. Eligible schools may apply by March 1, 2027.', false],
+    ['Find fully forgivable loans and city consulting bids', 'Fully forgivable loan after inspection. Loan applications are due March 1, 2027.', true],
   ] as const)('matches affirmative offers to the requested scope: %s / %s', async (request, page, expected) => {
     const { reply, read } = await discover(request, [['https://issuer.example.org/notice', page]]);
     expect(read).toHaveLength(1);
@@ -451,6 +466,31 @@ describe('keyless discovery selection', () => {
     const { reply } = await discover('Find grants for schools', [['https://issuer.example.org/notice', 'School grants are available. ' + long]]);
     expect(reply).toContain('Potential opportunities');
     expect(reply).toContain('March 1, 2027');
+  });
+  it('keeps named closed grant pages for an explicit compare task', async () => {
+    const urls = ['https://issuer.example.org/a', 'https://issuer.example.org/b'];
+    const { reply, read } = await discover('Compare ' + urls.join(' and '), urls.map(url => [url, 'School grants. Applications closed. Applications were due November 1, 2026.']), 'compare_grants');
+    expect(read).toHaveLength(2);
+    expect(reply).not.toContain('None qualified');
+  });
+  it('defaults Find grants task to open grants, not procurement', async () => {
+    const { reply } = await discover('California workforce', [
+      ['https://issuer.example.org/bid', 'Request for Proposals: workforce consulting. Vendors must submit proposals by March 1, 2027.'],
+      ['https://issuer.example.org/future', 'School grant opportunity is forecasted. Applications are due March 1, 2027.'],
+      ['https://issuer.example.org/open', 'School grants are available. Eligible schools may apply by March 1, 2027.'],
+    ], 'find_grants');
+    expect(reply).toContain('issuer.example.org/open');
+    expect(reply).not.toContain('issuer.example.org/bid');
+    expect(reply).not.toContain('issuer.example.org/future');
+  });
+  it.each(['Find grants for annual conferences', 'Find grants for future leaders', 'Find grants only open to schools'])('does not confuse topic or eligibility with status: %s', async request => {
+    const { reply } = await discover(request, [['https://issuer.example.org/forecast', 'School grant opportunity is forecasted. Applications are due March 1, 2027.']]);
+    expect(reply).toContain('Upcoming or recurring notices');
+    expect(reply).not.toContain('Potential opportunities');
+  });
+  it('open grants excludes forecast and recurring', async () => {
+    const { reply } = await discover('Find open grants for schools', [['https://issuer.example.org/forecast', 'School grant opportunity is forecasted. Applications are due March 1, 2027.']]);
+    expect(reply).not.toContain('issuer.example.org/forecast');
   });
   it('retains non-open sources separately from currently actionable opportunities in an ordinary discovery', async () => {
     const { reply } = await discover('Find grants for schools', [
