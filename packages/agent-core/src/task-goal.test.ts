@@ -541,6 +541,19 @@ describe('keyless discovery selection', () => {
     expect(explained).toContain('Open; no application deadline stated.');
     expect(explained).not.toContain('2027');
   });
+
+  it('filters a future-dated application opening and explains the actual closing boundary', async () => {
+    const text = 'School grants support classrooms. Awards of $5,000 are available. Eligible schools may apply. Applications are open from March 1, 2027 through April 1, 2027.';
+    const { reply } = await discover('Find only currently open grants for schools', [
+      ['https://issuer.example.org/future', text],
+      ['https://issuer.example.org/current', text.replace('March 1, 2027', 'November 1, 2026')],
+    ], 'find_grants');
+    expect(reply).not.toContain('issuer.example.org/future');
+    expect(reply).toContain('issuer.example.org/current');
+    const explanation = explainFundingPage({ text }, new Date('2026-12-22'))!;
+    expect(explanation).toContain('Forecast: not open yet.');
+    expect(explanation).toContain('April 1, 2027');
+  });
   it('does not qualify unverified notices as currently open', async () => {
     const { reply } = await discover('Find only currently open grants for schools', [
       ['https://issuer.example.org/unknown', 'School grants are available. Eligible schools may apply.'],

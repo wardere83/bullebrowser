@@ -464,11 +464,31 @@ export function assessDeadline(evidence: string, today: Date): DeadlineResult {
   return assessDeadlineScoped(currentRoundEvidence(evidence, today), today);
 }
 
+// Separate a stated application opening from its closing boundary. A date
+// in an opening-only statement is not evidence of an application deadline.
+function applicationWindow(sentence: string): { opening: string; closing: string; announced: boolean } | undefined {
+  if (unrelatedFundingApplication(sentence)) return undefined;
+  const statement = sentence.match(/\b(?:applications?|submissions?|proposals?|bids?|(?:this|current)\s+(?:round|cycle|opportunity|solicitation))\s+(?:(?:will|are\s+scheduled\s+to|is\s+scheduled\s+to)\s+(?:open|begin|start)(?:\s+(?:on|in|from))?|(?:are|is)\s+(?:(?:currently|now)\s+)?open\s+(?:from|on|as\s+of|beginning|starting))(?:\s+([^.!?;]*))?/i);
+  if (!statement) return undefined;
+  const parts = (statement[1] ?? '').split(/\s+(?:through|until|to|and\s+(?:close|closes|closing|end|ends)|(?:and\s+)?(?:applications?|submissions?|proposals?|bids?)\s+(?:are\s+)?(?:due|close|closes)|(?:with\s+)?(?:an?\s+)?(?:application\s+)?deadline(?:\s+(?:of|is))?)\s+/i, 2);
+  return { opening: parts[0]!, closing: parts[1] ?? '', announced: /\b(?:will|scheduled\s+to)\b/i.test(statement[0]) };
+}
+
 function assessDeadlineScoped(evidence: string, today: Date): DeadlineResult {
   // "Application deadline" on one line and its date on the next is one statement.
   const joined = evidence.replace(/^([^\n\d.!?;]{0,60}\b(?:deadline|due(?:\s+date)?|closes?|closing\s+date|close\s+date|response\s+date|submission\s+date)\b[^\n\d.!?;]{0,20}?):?[^\S\n]*\n+[^\S\n]*(?=(?:\d|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d))/gim, '$1: ');
   const all = sentences(joined);
-  const deadlineSentences = all.filter((sentence) => DEADLINE_WORD.test(sentence) && !(UNOPENED.test(sentence) && /\buntil\b/i.test(sentence) && !/\b(?:deadline|due|closes?|closing|submitted|received)\b/i.test(sentence)) && dateValues(sentence).length && (!OTHER_DATE.test(sentence) || APPLICATION_DATE.test(sentence)));
+  const windows = all.map(applicationWindow);
+  const deadlineSentences = all.flatMap((sentence, index) => {
+    const window = windows[index];
+    if (window) {
+      const close = dateValues(window.closing)[0];
+      if (!close) return [];
+      const amendment = sentence.match(/\bamendment\s+(?:no\.?\s*|#\s*)?\d+/i)?.[0];
+      return [AMENDED.test(sentence) ? (amendment ?? 'Amended') + ': ' + close : close];
+    }
+    return DEADLINE_WORD.test(sentence) && !(UNOPENED.test(sentence) && /\buntil\b/i.test(sentence) && !/\b(?:deadline|due|closes?|closing|submitted|received)\b/i.test(sentence)) && dateValues(sentence).length && (!OTHER_DATE.test(sentence) || APPLICATION_DATE.test(sentence)) ? [sentence] : [];
+  });
   const dates = [...new Set(deadlineSentences.flatMap((sentence) => dateValues(sentence)))];
   const amendedSentences = deadlineSentences.filter((sentence) => AMENDED.test(sentence));
   const amended = amendedSentences.length > 0;
@@ -494,18 +514,16 @@ function assessDeadlineScoped(evidence: string, today: Date): DeadlineResult {
       dateValues(sentence.slice(sentence.search(/\buntil\b/i))).some(opening => opening >= now));
     return result(said(NOT_YET_OPEN, evidence) || futureOpening || FORECAST.test(evidence) ? 'forecast' : 'closed');
   }
-  const announcedOpening = all.some(sentence => {
-    const opening = sentence.match(/\b(?:applications?|submissions?|(?:this|current)\s+(?:round|cycle|opportunity|solicitation))\s+(?:will|are\s+scheduled\s+to|is\s+scheduled\s+to)\s+(?:open|begin|start)(?:\s+(?:on|in|from))?\s*([^.!?;]*)/i);
-    if (!opening) return false;
-    const stated = opening[1] ?? '';
-    const fullDates = dateValues(stated);
-    if (fullDates.length) return fullDates.some(value => value >= now);
-    const month = stated.match(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(20\d{2})\b/i);
+  const announcedOpening = windows.some(window => {
+    if (!window) return false;
+    const fullDates = dateValues(window.opening);
+    if (fullDates.length) return window.announced ? fullDates[0]! >= now : fullDates[0]! > now;
+    const month = window.opening.match(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(20\d{2})\b/i);
     if (month) {
-      const index = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(month[1]!.slice(0, 3).toLowerCase()) + 1;
+      const index = monthIndex(month[1]!) + 1;
       return index > 0 && month[2]! + '-' + String(index).padStart(2, '0') >= now.slice(0, 7);
     }
-    return true;
+    return window.announced;
   });
   if (announcedOpening && !CLOSED_TEXT.test(evidence)) return result('forecast');
   if (FORECAST.test(evidence) && (!date || date >= now) && !CLOSED_TEXT.test(evidence)) return result('forecast');
@@ -758,7 +776,7 @@ export function verifyOpportunity(candidate: OpportunityCandidate, context: Veri
   }
 
   const claimedDates = dateValues(text(candidate.deadline));
-  const evidenceDates = new Set(dateValues(statusEvidence));
+  const evidenceDates = new Set(deadline.dates);
   if (claimedDates.some((date) => !evidenceDates.has(date))) return exclude('deadline_not_in_source');
   if (deadline.amended && deadline.date && claimedDates.length && !claimedDates.includes(deadline.date)) return exclude('stale_deadline');
   if (/\b(?:rolling|ongoing|open\s+until\s+filled|no\s+deadline|continuous)\b/i.test(text(candidate.deadline)) && deadline.date && !['rolling', 'recurring'].includes(deadline.status)) return exclude('deadline_not_in_source');
@@ -769,7 +787,7 @@ export function verifyOpportunity(candidate: OpportunityCandidate, context: Veri
   if (eligibility.status === 'ineligible') return exclude('ineligible', eligibility.reasons.join(' '));
   explanation.push(...eligibility.reasons);
   explanation.push(match.required === true ? `Matching funds are required${match.ratio ? ` (${match.ratio})` : ''}.` : match.required === false ? 'No match is required.' : 'The source does not state a match requirement.');
-  explanation.push({ open: `Open; closes ${deadline.date}.`, rolling: 'Accepts applications on a rolling basis.', forecast: 'Forecast; not yet open.', recurring: 'The latest round has closed; the source says it repeats.', unverified: 'The deadline is not stated on the source page.', closed: '', cancelled: '' }[deadline.status]);
+  explanation.push({ open: deadline.date ? `Open; closes ${deadline.date}.` : 'Open; no application deadline stated.', rolling: 'Accepts applications on a rolling basis.', forecast: 'Forecast; not yet open.', recurring: 'The latest round has closed; the source says it repeats.', unverified: 'The deadline is not stated on the source page.', closed: '', cancelled: '' }[deadline.status]);
   if (deadline.amended) explanation.push('Deadline taken from the amendment.');
 
   // Free-text details are saved only when the page supports them.
