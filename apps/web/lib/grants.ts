@@ -4,6 +4,7 @@
 // visitor's own date, and computes the breakdowns the dashboard shows.
 
 import { asset } from '@/lib/asset';
+import { isGrantInstrument } from '@/lib/grant-instruments.mjs';
 
 export type Audience = 'business' | 'nonprofit';
 
@@ -28,6 +29,8 @@ export interface Grant {
   archiveDate: string | null;
   number: string;
   url: string;
+  /** Structured source applicant categories; older snapshots may lack these. */
+  eligibleApplicants?: string[];
   eligibility: string;
   fetchedAt: string;
 }
@@ -115,6 +118,7 @@ export function formatMoney(n: number): string {
 export function openOnly(grants: Grant[], today: string): Grant[] {
   return grants.filter(
     (g) =>
+      isGrantInstrument(g.instrument) &&
       g.status === 'open' &&
       (!g.deadline || g.deadline >= today) &&
       (!g.archiveDate || g.archiveDate >= today),
