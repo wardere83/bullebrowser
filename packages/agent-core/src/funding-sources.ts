@@ -80,14 +80,24 @@ const RECIPIENT_CLASS = String.raw`(?:individual applicants?|individuals?|people
 const DENIED_RECIPIENT = /\b(?:grants?|funding|awards?)\b(?:\s+(?:(?:is|are|was|were)\s+)?(?:not\s+)?(?:offered|available|provided|awarded))?\s+(?:to|for)\s+([^,.;\n]+)/i;
 const REVERSE_RECIPIENT_DENIAL = new RegExp(String.raw`\b(${RECIPIENT_CLASS})\s+(?:are|is)\s+(?:not eligible|ineligible)\s+(?:for|to receive)\s+(?:grants?|funding|awards?)\b`, 'i');
 const ELIGIBLE_RECIPIENT = new RegExp(String.raw`\b(${RECIPIENT_CLASS})\s+(?:are\s+(?:also\s+)?eligible\b|(?:may|can)\s+apply\b)`, 'gi');
-// Explicit application objects must identify funding, not a card or other
-// unrelated procedure; intervening adverbs do not change the object.
+// A receiving agency or project purpose need not repeat the funding noun.
+// Distinguish explicit non-funding application types from ambiguous objects.
+// A bare or ambiguous purpose cannot itself turn a denied offer into funding.
 const APPLICATION_OBJECT = /\b(?:apply|applying|applications?|eligible)(?:\s+(?:online|[\w-]+ly|in person|now|today|here|again|also|only|through (?:the|our|this) (?:online )?portal|using (?:the|our|this) (?:online )?form)){0,5}\s+(?:for|to receive)\s+([^.;,\n]+)|\bapply(?:\s+(?:online|[\w-]+ly|in person|now|today|here|again|also|only)){0,5}\s+to\s+(?!receive\b)([^.;,\n]+)/i;
+const NON_FUNDING_APPLICATION = /^(?:(?:the|a|an|your|their|new|temporary|free|annual|student|local|remote|summer)\s+)*(?:library cards?|memberships?|jobs?|employment|parking permits?|driver'?s? licen[cs]es?|passports?|visas?|credit cards?|library membership|building permits?|admission)\b/i;
+const FUNDING_OBJECT = /\$\s*\d|\b(?:grants?|funding|awards?|fellowships?|loans?|scholarships?|program(?:me)?s?|opportunit(?:y|ies)|solicitations?|bids?|tenders?|proposals?|rfps?|rfqs?|ifbs?|contracts?)\b/i;
 export function unrelatedFundingApplication(line: string): boolean {
   if (/\b(?:library cards?|memberships?|jobs?|employment|parking permits?|driver'?s? licen[cs]es?|passports?|visas?|credit cards?)\s+applications?\b/i.test(line)) return true;
   const object = line.match(APPLICATION_OBJECT);
   if (!object) return false;
-  return !/\$\s*\d|\b(?:grants?|funding|awards?|fellowships?|loans?|scholarships?|program(?:me)?s?|opportunit(?:y|ies)|solicitations?|bids?|tenders?|proposals?|rfps?|rfqs?|ifbs?|contracts?)\b/i.test(object[1] ?? object[2] ?? '');
+  const target = object[1] ?? '';
+  return NON_FUNDING_APPLICATION.test(target) && !FUNDING_OBJECT.test(target);
+}
+
+function fundingApplicationLinked(line: string): boolean {
+  if (unrelatedFundingApplication(line)) return false;
+  const object = line.match(APPLICATION_OBJECT);
+  return !object || FUNDING_OBJECT.test(object[1] ?? object[2] ?? '');
 }
 
 function recipientKey(value: string): string {
@@ -102,7 +112,7 @@ function recipientRestrictionLinked(clause: string, adjacent: string[]): boolean
   if (!restricted || /\b(?:any(?:one|body)?|all|every|everyone|nobody|no one)\b/i.test(restricted)) return false;
   const excluded = new Set([...restricted.matchAll(new RegExp(RECIPIENT_CLASS, 'gi'))].map(match => recipientKey(match[0])));
   if (!excluded.size) return false;
-  return adjacent.some(line => !unrelatedFundingApplication(line) && [...line.matchAll(ELIGIBLE_RECIPIENT)].some(match => !excluded.has(recipientKey(match[1]!))));
+  return adjacent.some(line => fundingApplicationLinked(line) && [...line.matchAll(ELIGIBLE_RECIPIENT)].some(match => !excluded.has(recipientKey(match[1]!))));
 }
 
 /** Remove unconditional issuer denials, not applicant eligibility or conditional
@@ -156,7 +166,10 @@ function grantProgramOffered(text: string): boolean {
   const application = (line: string) => !unrelatedFundingApplication(line) &&
     /\b(?:applications?|proposals?)\s+(?:are\s+)?(?:due|open|invited|accepted)|\b(?:may|can|must)\s+apply\b|\b(?:apply|eligible|open to|deadline)\b/i.test(line);
   return lines.some((line, i) => {
-    if (!grantOffered(plain(line), true) || /\b(?:received|was awarded|were awarded|previously awarded|past grants?|(?:guide|guides|advice|tips)\s+(?:to|for|on)\s+(?:[\w-]+\s+){0,3}grants?|grant[- ](?:writing|management|administration|consulting|tracking|services?|software|guides?))\b/i.test(line)) return false;
+    if (!grantOffered(plain(line), true) || /\b(?:(?:guide|guides|advice|tips)\s+(?:to|for|on)\s+(?:[\w-]+\s+){0,3}grants?|grant[- ](?:writing|management|administration|consulting|tracking|services?|software|guides?))\b/i.test(line)) return false;
+    const issuer = line.split(/\b(?:who|that|which)\b/i)[0] ?? line;
+    const priorAward = /\b(?:received|was awarded|were awarded|previously awarded|past grants?)\b/i.test(issuer);
+    if (priorAward) return false;
     if (/\b(?:grants?\s+(?:are|is|will be|may be|can be)\s+(?:available|open|offered|awarded|provided|issued)|(?:offers?|provides?|announces?|awards?)\s+(?:[\w-]+\s+){0,4}grants?|grants?\s+(?:support|fund|help|cover|provide)\b|grants?\s+for\s+[^.;\n]{1,80}\s+(?:are|is)\s+awarded\b|grant\s+(?:rfps?|solicitations?)\b)/i.test(line)) return true;
     return [line, lines[i-1] ?? '', lines[i+1] ?? ''].some(application);
   });

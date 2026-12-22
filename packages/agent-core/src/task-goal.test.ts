@@ -327,6 +327,33 @@ describe('keyless discovery selection', () => {
     ['Find grants for schools', 'Guide to grants. Residents may apply for a library card.', false],
     ['Find grants for schools', 'School grants are available. Schools may apply for $5,000 by March 1, 2027.', true],
     ['Find grants for schools', 'School grants. Applications open; schools may apply.', true],
+    ['Find grants for schools', 'School grants are available. Apply to the Department of Education by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants are available. Schools may apply for classroom equipment.', true],
+    ['Find grants for schools', 'School grants are available. Apply directly to the foundation by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants are available. Schools may apply for a library card.', false],
+    ['Find grants for schools', 'We do not offer grants to individuals. Schools may apply for classroom equipment.', false],
+    ['Find grants for schools', 'School grants are available. The previous round applications are closed. Current applications are due March 1, 2027.', true],
+    ['Find grants for schools', 'School grants are available. Current applications are due March 1, 2027. Upcoming funding will be announced later.', true],
+    ['Find grants for schools', 'School grants are available. Current applications are closed. The next round is forecasted for March 1, 2027.', false],
+    ['Find grants for schools', 'School grants are available. The previous round applications are closed.', false],
+    ['Find grants for schools', 'School grants are available. Applications are due March 1, 2027. This opportunity is forecasted.', false],
+    ['Find grants for schools', 'School grants are available. The previous round applications are closed, but current applications are due March 1, 2027.', true],
+    ['Find grants for schools', 'Grants are available to schools that have not received a grant in the last three years. Applications are due March 1, 2027.', true],
+    ['Find grants for schools', 'Grants are available to schools that received prior funding. Schools may apply by March 1, 2027.', true],
+    ['Find grants for schools', 'Schools that have never received a grant may apply by March 1, 2027.', true],
+    ['Find grants for schools', 'The library received a grant in 2024. Eligible residents may apply for a library card.', false],
+    ['Find grants for schools', 'The library received a grant in 2024. Applications are open.', false],
+    ['Find grants for schools', 'School grants are available. Schools may apply for equipment to retain jobs.', true],
+    ['Find grants for schools', 'School grants are available. Apply to the Department of Jobs and Skills by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants are available. Residents may apply for a building permit.', false],
+    ['Find grants for schools', 'School grants are available. The current round applications are closed. The next round applications are due March 1, 2027.', false],
+    ['Find grants for schools', 'School grants are available. Current applications are due March 1, 2027. The previous round was cancelled.', true],
+    ['Find grants for schools', 'School grants are available. The current round was cancelled. Applications are due March 1, 2027.', false],
+    ['Find grants for schools', 'School grants are available. The current round is closed. The next round applications are due March 1, 2027.', false],
+    ['Find grants for schools', 'School grants are available. Applications are closed until the next round. Applications are due March 1, 2027.', false],
+    ['Find grants for schools', 'School grants. Previous round applications are closed. Library card applications are open.', false],
+    ['Find grants for schools', 'The previous grant round applications are closed. Current library card applications are due March 1, 2027.', false],
+    ['Find grants for schools', 'School grants are available. The previous round applications are closed. Schools that received prior funding may apply by March 1, 2027. Current applications are due March 1, 2027.', true],
   ] as const)('matches affirmative offers to the requested scope: %s / %s', async (request, page, expected) => {
     const { reply, read } = await discover(request, [['https://issuer.example.org/notice', page]]);
     expect(read).toHaveLength(1);
@@ -334,6 +361,14 @@ describe('keyless discovery selection', () => {
     if (expected) expect(reply).toContain('Eligibility is unverified');
   });
 
+  it('quotes the current round application rather than a prior or future round status', async () => {
+    const { reply } = await discover('Find grants for schools', [
+      ['https://issuer.example.org/notice', 'School grants are available. The prior round applications are closed. Current applications are due March 1, 2027. Upcoming funding will be announced later.'],
+    ]);
+    expect(reply).toContain('Current applications are due March 1, 2027.');
+    expect(reply).not.toContain('prior round applications');
+    expect(reply).not.toContain('Upcoming funding');
+  });
   it('quotes separate-grant application evidence but never unrelated loan terms', async () => {
     const { reply } = await discover('Find grants for schools', [
       ['https://issuer.example.org/notice', 'Grants may be awarded separately. Loan applications are open at 5% interest. Schools may apply by March 1, 2027.'],
@@ -365,6 +400,33 @@ describe('keyless discovery selection', () => {
     expect(reply).toContain('March 1, 2027');
     expect(reply).not.toContain('private123');
     expect(reply).not.toContain('issuer.example.org/apply');
+  });
+  it.each([
+    "School grants are available. Apply at https://issuer.example.org/O'Brien/apply?token=private123 by March 1, 2027.",
+    "School grants are available. Apply at 'https://issuer.example.org/O'Brien/apply?token=private123' by March 1, 2027.",
+    'School grants are available. Apply at (https://issuer.example.org/O%27Brien/apply?token=private123#privatefragment), by March 1, 2027.',
+    "School grants are available. Apply at https://issuer.example.org/O'Brien/apply?token=private123 or https://other.example.org/request?token=private456#privatefragment by March 1, 2027.",
+
+  ])('redacts complete application URLs, including apostrophes: %s', async page => {
+    const { reply } = await discover('Find grants for schools', [['https://issuer.example.org/notice', page]]);
+    expect(reply).toContain('Potential opportunities');
+    expect(reply).toContain('March 1, 2027');
+    expect(reply).not.toContain('private123');
+    expect(reply).not.toContain('privatefragment');
+    expect(reply).not.toContain('private456');
+    expect(reply).not.toContain('other.example.org/request');
+    expect(reply).not.toContain("Brien/apply");
+    expect(reply).not.toContain('issuer.example.org/O');
+  });
+  it('safely explains a selected funding notice without leaking embedded URL credentials', () => {
+    const reply = explainFundingPage({
+      title: 'School grants',
+      url: 'https://issuer.example.org/notice?token=privateSource#privateAnchor',
+      text: "School grants support rural classrooms. Awards of up to $5,000 are available. Eligible schools may apply at https://issuer.example.org/O'Brien/apply?token=private123 or https://other.example.org/form?token=private456#privatefragment by March 1, 2027.",
+    }, new Date('2026-12-22'))!;
+    expect(reply).toContain('March 1, 2027');
+    expect(reply).toContain('https://issuer.example.org/notice');
+    for (const secret of ['privateSource', 'privateAnchor', 'private123', 'private456', 'privatefragment', "Brien/apply", 'other.example.org/form']) expect(reply).not.toContain(secret);
   });
   it('does not mistake an application URL path for a funding offer', async () => {
     const { reply } = await discover('Find grants for schools', [

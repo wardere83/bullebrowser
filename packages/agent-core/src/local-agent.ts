@@ -109,8 +109,8 @@ export /** Links are data, not evidence to navigate or expose; preserve the issu
  * query strings or fragments. Replace before sentence splitting/classifying
  * so URL paths alone cannot manufacture a funding or deadline keyword. */
 function redactEvidenceLinks(text: string): string {
-  return text.replace(/\b(?:https?:\/\/|www\.)[^\s<>"']+/gi, value => {
-    const punctuation = value.match(/[.!?;]+$/)?.[0] ?? '';
+  return text.replace(/\b(?:https?:\/\/|www\.)[^\s<>"“”]+/gi, value => {
+    const punctuation = value.match(/[.!?;,)\]}'’]+$/)?.[0] ?? '';
     return '[link omitted]' + punctuation;
   });
 }
@@ -235,13 +235,33 @@ function fundingWork(request: string): FundingWork | null {
   return null;
 }
 
+// Only explicitly different rounds are set aside, and only when another
+// clause supplies actual current application evidence. An undifferentiated
+// "this opportunity is forecasted" or "applications are closed" remains
+// binding. Keep the original text for the notice; never merge dates from the
+// previous round or use a forecast as current application evidence.
+function currentRoundEvidence(text: string): string {
+  // Only round subjects and explicit temporal headings establish a different
+  // round. "Applications closed until the next round" still closes this one.
+  const otherRound = /^(?:the\s+)?(?:previous|prior|past|last|next|future|upcoming|forthcoming)\s+(?:(?:[\w-]+\s+){0,2})?(?:round|cycle|application(?:s| period| window)?|funding|opportunity|solicitation|competition)\b/i;
+  const currentExplicit = /\b(?:current|this)\s+(?:(?:[\w-]+\s+){0,2})?(?:applications?|submissions?|proposals?|bids?|round|cycle|opportunity)\b[^.;\n]{0,100}\b(?:open|due|accepted|accepting|closes?|deadline)\b/i;
+  const activeOffer = /\b(?:grants?|funding|awards?|applications?|submissions?|bids?|solicitations?)\s+(?:are|is)\s+(?:currently\s+|now\s+)?(?:available|open|being accepted)\b|\b(?:invites?|accepts?|offers?)\s+(?:[\w-]+\s+){0,4}(?:applications?|proposals?|bids?|grants?)\b/i;
+  const application = /\b(?:applications?|submissions?|proposals?|bids?)\s+(?:are\s+)?(?:now\s+)?(?:open|due|accepted)\b|\bapply\s+(?:by|online|now)\b/i;
+  const pieces = text.split(/\n+|(?<=[.!?;])\s+|,\s+(?:but|while|whereas)\s+(?=(?:the\s+)?(?:current|this|previous|prior|past|last|next|future|upcoming|forthcoming)\b)/i);
+  const statusOrDate = /\b(?:closed|cancel(?:l)?ed|withdrawn|forecast(?:ed)?|announced|anticipated|expected|opens?|opening|due|deadline|closing|accepted|accepting|open)\b/i;
+  const current = pieces.filter(part => !(otherRound.test(part.trim()) && (statusOrDate.test(part) || /\b(?:upcoming|future|forthcoming)\s+funding\b/i.test(part))));
+  const actionable = current.filter(part => !/\b(?:not|no longer)\s+(?:yet\s+)?(?:open|accepting|accepted)\b/i.test(part) && !unrelatedFundingApplication(part));
+  if (!actionable.some(part => currentExplicit.test(part)) && !(actionable.some(part => activeOffer.test(part)) && actionable.some(part => application.test(part)))) return text;
+  return current.join('\n');
+}
+
 /**
  * Without a connected assistant, "help me understand this grant" still gets
  * an answer: the page's own statements about what it funds, the amount, the
  * deadline, who may apply, any match and what to submit, each quoted.
  */
 export function explainFundingPage(page: { title?: string; url?: string; text: string }, today = new Date()): string | null {
-  const { text } = trustedEvidence(page.text);
+  const text = redactEvidenceLinks(trustedEvidence(page.text).text);
   // A product page with a price is not a grant: explain only funding opportunities.
   if ((text.match(/\b(?:grants?|fund(?:s|ing|ed|ers?)?|awards?|rf[pq]s?|nofos?|solicitations?|fellowships?|applicants?|applications?|eligib\w*|proposals?)\b/gi) ?? []).length < 3) return null;
   const lines = text.split(/(?<=[.!?])\s+|\n+/).map((line) => line.trim()).filter((line) => line.length > 3 && line.length < 400);
@@ -272,15 +292,16 @@ export function explainFundingPage(page: { title?: string; url?: string; text: s
   const status = { open: deadline.date ? `Open; the stated deadline is ${deadline.date}.` : 'Open.', rolling: 'Accepts applications on a rolling basis.', forecast: 'Forecast: not open yet.', recurring: 'The latest round has closed; the page says it repeats.', closed: 'The deadline on this page has passed.', cancelled: 'The page says this was cancelled.', unverified: '' }[deadline.status];
   const checklist = preparationChecklist(text, procurement ? 'procurement' : 'grant', match).map((item) => item.item);
   const quote = (value: string) => plainMarkdown(value);
+  const source = page.url ? sourceDisplayUrl(page.url)?.href : undefined;
   return [
-    `Here's what ${page.title ? `**${plainMarkdown(page.title)}**` : 'this page'} says, in its own words:`,
+    `Here's what ${page.title ? `**${plainMarkdown(redactEvidenceLinks(page.title))}**` : 'this page'} says, in its own words:`,
     '',
     ...found.map(([label, value]) => `- **${label}:** ${quote(value)}`),
     ...(status ? [`- **Status:** ${status}`] : []),
     ...(match.required === false && !found.some(([label]) => label === 'Match') ? ['- **Match:** No match is required.'] : []),
     ...(checklist.length ? [`- **What to prepare:** ${checklist.join('; ')}.`] : []),
     '',
-    page.url ? `Source: ${page.url}` : '',
+    source ? `Source: ${source}` : '',
     'Check these against the full page before applying. With a connected assistant I can also explain how it fits your organization and help draft the application.',
   ].filter((line, index, all) => line || all[index - 1]).join('\n').trim();
 }
@@ -430,12 +451,13 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
             // Evidence only from a page that offers funding or a procurement; a library-card page does not.
             // Sanitized text only, and an affirmative offer matching the request:
             // "We do not offer grants" is not one; an unrelated bid is not a grant.
-            const offers = fundingOfferMatchesScope(trusted, scope);
+            const currentNotice = currentRoundEvidence(trusted);
+            const offers = fundingOfferMatchesScope(currentNotice, scope);
             const fullForgiveness = fullyForgivable(trusted);
             if (loanOnly && !fullForgiveness) continue;
-            if (findingOptions && !funderResearch && ['closed', 'cancelled', 'recurring', 'forecast'].includes(assessDeadline(trusted, input.now ?? new Date()).status)) continue;
+            if (findingOptions && !funderResearch && ['closed', 'cancelled', 'recurring', 'forecast'].includes(assessDeadline(currentNotice, input.now ?? new Date()).status)) continue;
             const independentGrant = separateGrant(trusted);
-            const evidence = discovery && !funderResearch && offers ? trusted.split(/\n+|(?<=[.!?])\s+/)
+            const evidence = discovery && !funderResearch && offers ? currentNotice.split(/\n+|(?<=[.!?])\s+/)
               .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
                 /\b(?:apply|applications?|deadline|eligible|eligibility|closes?|matching funds|awards?|submit(?: by| proposals?| bids?)?|proposals?|bids? due|due by|(?:applications?|proposals?|submissions?) (?:are )?due|open to)\b/i.test(line) &&
                 !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) && !unrelatedFundingApplication(line) &&
