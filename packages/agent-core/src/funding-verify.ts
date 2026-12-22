@@ -1,5 +1,5 @@
 import { detectPageInstructions } from './untrusted.js';
-import { isGrantSearchService } from './funding-sources.js';
+import { isGrantSearchService, unrelatedFundingApplication } from './funding-sources.js';
 import { isBlockedDestination } from './destinations.js';
 import { isSensitiveSourceParameter } from './source-display-url.js';
 
@@ -372,7 +372,60 @@ export function assessMatch(evidence: string): MatchResult {
 const OTHER_DATE = /\b(?:reports?|reporting|notif\w*|announce\w*|project\s+(?:period|start|end)|performance\s+period|period\s+of\s+performance|award\s+(?:date|start)|start\s+date|end\s+date|grant\s+period|webinar|information\s+session)\b/i;
 const APPLICATION_DATE = /\b(?:applications?|proposals?|responses?|bids?|quotes?|offers?|submissions?|LOIs?|letters?\s+of\s+(?:inquiry|intent))\b/i;
 
+// A page can describe multiple rounds, but dates and state must come from
+// the same current round. Preserve status statements about the whole notice
+// even when they follow an archived year, and omit subscription/navigation
+// sentences: an alert for future opportunities is not itself a forecast.
+const ALERT_NAVIGATION = /^(?:please\s+)?(?:(?:sign\s+up|subscribe|register|join|opt\s+in|click\s+here)\s+(?:for|to(?:\s+receive)?|our|the)\s+|(?:receive|get)\s+)(?:(?:the|our)\s+)?(?:[\w-]+\s+){0,3}(?:alerts?|newsletters?|notifications?|updates?|mailing\s+lists?)\b/i;
+const UNOPENED = /\b(?:applications?|submissions?|(?:this|current)\s+(?:round|cycle|opportunity|solicitation))\s+(?:(?:is|are)\s+)?(?:currently\s+|now\s+)?not\s+(?:yet\s+)?(?:open(?!\s+(?:to|for)\b)|being\s+accepted)\b|\b(?:we|the\s+program|the\s+agency)\s+(?:are|is)\s+not\s+(?:yet\s+)?accepting\s+(?:new\s+)?applications?\b/i;
+const NOT_YET_OPEN = /\bnot\s+yet\s+(?:open|being\s+accepted|accepting)\b/i;
+
+export function currentRoundEvidence(text: string, today: Date): string {
+  const otherRound = /^(?:the\s+)?(?:previous|prior|past|last|next|future|upcoming|forthcoming)\s+(?:(?:[\w-]+\s+){0,2})?(?:round|cycle|application(?:s| period| window)?|funding|opportunity|solicitation|competition|program|fund|initiative|grant)\b/i;
+  const currentExplicit = /\b(?:current|this)\s+(?:(?:[\w-]+\s+){0,2})?(?:applications?|submissions?|proposals?|bids?|round|cycle|opportunity|solicitation)\b[^.;\n]{0,100}\b(?:open|due|accepted|accepting|closes?|deadline|closed|cancel(?:l)?ed|withdrawn|ended)\b/i;
+  const activeOffer = /\b(?:grants?|funding|awards?|applications?|submissions?|bids?|solicitations?)\s+(?:are|is)\s+(?:currently\s+|now\s+)?(?:available|open|being accepted)\b|\b(?:invites?|accepts?|offers?)\s+(?:[\w-]+\s+){0,4}(?:applications?|proposals?|bids?|grants?)\b/i;
+  const application = /\b(?:applications?|submissions?|proposals?|bids?)\s+(?:are\s+)?(?:now\s+)?(?:open|due|accepted)\b|\bapply\s+(?:by|online|now)\b/i;
+  const statusOrDate = /\b(?:closed|cancel(?:l)?ed|withdrawn|forecast(?:ed)?|announced|anticipated|expected|opens?|opening|due|deadline|closing|accepted|accepting|open|ended|discontinued)\b/i;
+  const pieces = text.split(/\n+|(?<=[.!?;])\s+|,\s+(?:but|while|whereas)\s+(?=(?:the\s+)?(?:current|this|previous|prior|past|last|next|future|upcoming|forthcoming)\b)/i)
+    .map(part => part.trim()).filter(part => part && !ALERT_NAVIGATION.test(part));
+  // A statement referring to the whole notice is not implicitly a term of
+  // the last year heading. Explicitly dated/historical cancellations remain
+  // in their own round. "This round is cancelled" is still round-local.
+  const noticeWide = (part: string) => !otherRound.test(part) &&
+    ((/^(?:this|the\s+entire|the\s+current)\s+(?:(?:grant|funding|contract|procurement)\s+)?(?:opportunity|solicitation|notice|RFP|RFQ|IFB|bid|tender)\b/i.test(part) && CANCELLED.test(part)) ||
+     (/^(?:this|the)\s+(?:program|fund|initiative|grant)\b/i.test(part) && ENDED.test(part)));
+  const global = pieces.filter(noticeWide);
+  const groups: Array<{ year: number; parts: string[] }> = [];
+  const shared: string[] = [];
+  for (const part of pieces) {
+    if (noticeWide(part)) continue;
+    const year = part.match(/^(?:the\s+)?(20\d{2})\s+(?:grant\s+|funding\s+)?(?:round|cycle|application(?:s| period| window)?)\b/i)?.[1];
+    if (year) groups.push({ year: Number(year), parts: [part] });
+    else if (groups.length) groups[groups.length - 1]!.parts.push(part);
+    else shared.push(part);
+  }
+  if (new Set(groups.map(group => group.year)).size > 1) {
+    const byYear = new Map<number, string[]>();
+    for (const group of groups) byYear.set(group.year, [...(byYear.get(group.year) ?? []), ...group.parts]);
+    const sorted = [...byYear].sort((a, b) => b[0] - a[0]);
+    let chosen = sorted[0]!;
+    // An announced future round must not displace the actually open round.
+    if (assessDeadlineScoped(chosen[1].join('\n'), today).status === 'forecast') {
+      chosen = sorted.find(([, parts]) => ['open', 'rolling'].includes(assessDeadlineScoped(parts.join('\n'), today).status)) ?? chosen;
+    }
+    return [...shared, ...chosen[1], ...global].join('\n');
+  }
+  const current = pieces.filter(part => !(otherRound.test(part) && (statusOrDate.test(part) || /\b(?:upcoming|future|forthcoming)\s+funding\b/i.test(part))));
+  const actionable = current.filter(part => !UNOPENED.test(part) && !unrelatedFundingApplication(part));
+  if (!current.some(part => currentExplicit.test(part) && !unrelatedFundingApplication(part)) && !(actionable.some(part => activeOffer.test(part)) && actionable.some(part => application.test(part)))) return pieces.join('\n');
+  return current.join('\n');
+}
+
 export function assessDeadline(evidence: string, today: Date): DeadlineResult {
+  return assessDeadlineScoped(currentRoundEvidence(evidence, today), today);
+}
+
+function assessDeadlineScoped(evidence: string, today: Date): DeadlineResult {
   // "Application deadline" on one line and its date on the next is one statement.
   const joined = evidence.replace(/^([^\n\d]{0,60}\b(?:deadline|due(?:\s+date)?|closes?|closing\s+date|close\s+date|response\s+date|submission\s+date)\b[^\n\d]{0,20}?):?[^\S\n]*\n+[^\S\n]*(?=[^\n]*\d)/gim, '$1: ');
   const all = sentences(joined);
@@ -396,6 +449,8 @@ export function assessDeadline(evidence: string, today: Date): DeadlineResult {
   const recurring = RECURRING.test(evidence);
   const result = (status: OpportunityStatus): DeadlineResult => ({ status, ...(date ? { date } : {}), amended, dates });
   if (said(CANCELLED, evidence)) return result('cancelled');
+  if (said(ENDED, evidence)) return result('closed');
+  if (said(UNOPENED, evidence)) return result(said(NOT_YET_OPEN, evidence) || FORECAST.test(evidence) ? 'forecast' : 'closed');
   if (FORECAST.test(evidence) && (!date || date >= now) && !CLOSED_TEXT.test(evidence)) return result('forecast');
   if (date && date >= now) return result(CLOSED_TEXT.test(evidence) && !amended ? (recurring ? 'recurring' : 'closed') : 'open');
   if (ROLLING.test(evidence) && !CLOSED_TEXT.test(evidence)) return result('rolling');
@@ -555,7 +610,8 @@ export function verifyOpportunity(candidate: OpportunityCandidate, context: Veri
   const funderType = FUNDER_TYPES.includes(candidate.funderType as FunderType) ? candidate.funderType as FunderType : inferFunderType(funder, website);
   const match = assessMatch(evidence);
   const eligibility = assessEligibility(evidence, context.organization);
-  const deadline = assessDeadline(evidence, context.today);
+  const statusEvidence = currentRoundEvidence(evidence, context.today);
+  const deadline = assessDeadlineScoped(statusEvidence, context.today);
   const ids = [...new Set([...opportunityNumbers(evidence), ...opportunityNumbers(`Opportunity Number: ${text(candidate.opportunityNumber)}`)])];
   const explanation: string[] = [];
   const base = {
@@ -572,7 +628,7 @@ export function verifyOpportunity(candidate: OpportunityCandidate, context: Veri
   if (!page) return exclude('source_not_read');
   if (injectionDetected) explanation.push('The page contained instructions aimed at AI assistants; they were ignored and never used as evidence.');
 
-  if (said(ENDED, evidence)) return exclude('ended');
+  if (said(ENDED, statusEvidence)) return exclude('ended');
   if (said(INVITATION, evidence)) return exclude('invitation_only');
   if (AWARD_NEWS.test(evidence) && !APPLY_SIGNAL.test(evidence)) return exclude('award_announcement');
   if (deadline.status === 'cancelled') return exclude('cancelled');
@@ -643,7 +699,7 @@ export function verifyOpportunity(candidate: OpportunityCandidate, context: Veri
   }
 
   const claimedDates = dateValues(text(candidate.deadline));
-  const evidenceDates = new Set(dateValues(evidence));
+  const evidenceDates = new Set(dateValues(statusEvidence));
   if (claimedDates.some((date) => !evidenceDates.has(date))) return exclude('deadline_not_in_source');
   if (deadline.amended && deadline.date && claimedDates.length && !claimedDates.includes(deadline.date)) return exclude('stale_deadline');
   if (/\b(?:rolling|ongoing|open\s+until\s+filled|no\s+deadline|continuous)\b/i.test(text(candidate.deadline)) && deadline.date && !['rolling', 'recurring'].includes(deadline.status)) return exclude('deadline_not_in_source');

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error the scenario runner is plain JS shared by both apps
 import { runScenarios } from '../../../benchmarks/scenarios/runner.mjs';
 import {
-  SourceLedger, assessDeadline, assessEligibility, canonicalSourceUrl, preparationChecklist, dateValues, inferFunderType, moneyValues, normalizeSourceText,
+  SourceLedger, assessDeadline, currentRoundEvidence, assessEligibility, canonicalSourceUrl, preparationChecklist, dateValues, inferFunderType, moneyValues, normalizeSourceText,
   opportunityNumbers, rankOpportunities, sameOpportunity, trustedEvidence, verifyOpportunity,
 } from './funding-verify.js';
 import { grantTools, groupGrants, grantFromInput, mergeGrants, type GrantOpportunity } from './grants.js';
@@ -114,6 +114,53 @@ describe('review findings on the verifier', () => {
     expect(assessDeadline('The original deadline was March 1, 2027. Amendment 1 extended the deadline to May 1, 2027. Amendment 2 revised the deadline to April 1, 2027.', today).date).toBe('2027-04-01');
     expect(assessDeadline('This opportunity is forecasted. Applications are due March 15, 2027.', today).status).toBe('forecast');
     expect(assessDeadline('Applications were due November 1, 2026. Applicants must have an annual budget under $1 million.', today).status).toBe('closed');
+  });
+
+  it('scopes historical cancellations to a different round in status and save verification', () => {
+    const text = 'School grants are available. The previous solicitation was cancelled. Current applications are accepted on a rolling basis.';
+    expect(currentRoundEvidence(text, today)).not.toContain('previous solicitation');
+    expect(assessDeadline(text, today).status).toBe('rolling');
+    expect(verify(text, { category: 'grant' })).toMatchObject({ decision: 'include', status: 'rolling' });
+    const explicitCurrent = 'School grants are available. The previous solicitation was cancelled. This opportunity is cancelled.';
+    expect(assessDeadline(explicitCurrent, today).status).toBe('cancelled');
+    expect(verify(explicitCurrent, { category: 'grant' }).reason).toBe('cancelled');
+    const unopened = 'School grants. The previous solicitation was cancelled. Current applications are not open.';
+    expect(assessDeadline(unopened, today).status).toBe('closed');
+    expect(verify(unopened, { category: 'grant' }).reason).toBe('closed');
+  });
+
+  it('keeps notice-wide closure across year headings while leaving archived cancellations behind', () => {
+    const rounds = 'School grants are available.\n2027 round: Applications are due March 1, 2027.\n2026 round: Applications are due March 1, 2026.';
+    const cancelled = rounds + '\nThis opportunity is cancelled.';
+    expect(currentRoundEvidence(cancelled, today)).toContain('This opportunity is cancelled.');
+    expect(assessDeadline(cancelled, today)).toMatchObject({ status: 'cancelled', date: '2027-03-01' });
+    expect(verify(cancelled, { category: 'grant' }).reason).toBe('cancelled');
+    const historic = rounds + '\nThis round is cancelled.';
+    expect(assessDeadline(historic, today)).toMatchObject({ status: 'open', date: '2027-03-01' });
+    expect(verify(historic, { category: 'grant' })).toMatchObject({ decision: 'include', status: 'open', deadline: '2027-03-01' });
+    expect(verify(historic, { category: 'grant', deadline: 'March 1, 2026' }).reason).toBe('deadline_not_in_source');
+    expect(assessDeadline(rounds + '\nThis grant opportunity was cancelled.', today).status).toBe('cancelled');
+    expect(verify(rounds + '\nThe program has ended.', { category: 'grant' }).reason).toBe('ended');
+  });
+
+  it('does not treat sign-up alerts as actual notice forecasts', () => {
+    const text = 'School grants are available. Applications are due March 1, 2027. Sign up for alerts about upcoming funding opportunities.';
+    expect(assessDeadline(text, today)).toMatchObject({ status: 'open', date: '2027-03-01' });
+    expect(verify(text, { category: 'grant' })).toMatchObject({ decision: 'include', status: 'open' });
+    expect(assessDeadline('School grants. This opportunity is forecasted. Applications are due March 1, 2027. Subscribe to alerts.', today).status).toBe('forecast');
+    expect(assessDeadline('Sign up for alerts about upcoming funding opportunities.', today).status).toBe('unverified');
+  });
+
+  it('treats a confirmed ended or unopened program as unavailable despite a leftover deadline', () => {
+    const text = 'School grants are available. Applications are due March 1, 2027.';
+    const ended = text + ' The program has ended.';
+    expect(assessDeadline(ended, today).status).toBe('closed');
+    expect(verify(ended, { category: 'grant' }).reason).toBe('ended');
+    const unopened = text + ' Applications are not open.';
+    expect(assessDeadline(unopened, today).status).toBe('closed');
+    expect(verify(unopened, { category: 'grant' }).reason).toBe('closed');
+    expect(assessDeadline(text + ' Applications are not yet open.', today).status).toBe('forecast');
+    expect(assessDeadline(text + ' Applications are not open to individuals.', today).status).toBe('open');
   });
 
   it('refuses an expired solicitation even when it recurs', () => {

@@ -709,3 +709,37 @@ it.each([
   expect(result.checks.geographicEligibility).toBe(eligibility);
   expect(result.checks.disqualified).toBe(eligibility === false ? true : undefined);
 });
+
+it.each([
+  // HuD8H: a hypothetical or generic applicant is a criterion, not an observed fact.
+  ['If an applicant is outside California, they cannot apply.', true, null],
+  ['If this applicant is outside California, they cannot apply.', true, null],
+  ['An applicant is outside California if they live in Nevada; they cannot apply.', true, null],
+  ['This applicant cannot apply if they live outside California.', true, null],
+  ['Outside California, an applicant cannot apply.', true, null],
+  ['Outside California, an applicant cannot apply. This applicant resides outside California.', true, false],
+  ['Applicant cannot apply outside California.', true, null],
+  ['Unless the applicant resides in California, they cannot apply. This applicant lives in California.', true, null],
+  ['If the applicant does not live in California, they cannot apply. This applicant lives in California.', true, null],
+  ['If an applicant is outside California, they cannot apply. This applicant resides outside California.', true, false],
+  ['If an applicant is outside California, they cannot apply. This applicant lives in California.', true, null],
+  ['This applicant is outside California and cannot apply.', true, false],
+  // HuD8d: same location + direction, never assume relations between different states.
+  ['Applicants outside California are eligible. This applicant is outside California.', undefined, undefined],
+  ['Applicants outside California cannot apply. This applicant is outside Nevada, in California.', true, null],
+  ['Applicants outside California cannot apply. This applicant is outside California.', true, false],
+  // HuE4d: an exception to a waiver is a restriction, not a second permission.
+  ['No regions are excluded except those outside California. This applicant resides outside California.', true, false],
+  ['No regions are excluded except those outside California.', true, null],
+  ['No regions are excluded except those outside California. This applicant resides in California.', true, null],
+  ['Applicants inside Nevada are eligible except those outside California. This applicant resides outside California.', true, false],
+  ['Applicants outside California are eligible. No regions are excluded except those outside California. This applicant resides outside California.', true, null],
+  ['Applicants outside California are eligible except those outside California. This applicant resides outside California.', true, false],
+  ['No regions are excluded except those outside California and Nevada. This applicant resides outside California.', true, null],
+] as const)('separates hypothetical and exception criteria from factual applicant locations: %s', async (area, excluded, eligibility) => {
+  const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+  const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
+  expect(result.checks.geographicExclusion).toBe(excluded);
+  expect(result.checks.geographicEligibility).toBe(eligibility);
+  expect(result.checks.disqualified).toBe(eligibility === false ? true : undefined);
+});

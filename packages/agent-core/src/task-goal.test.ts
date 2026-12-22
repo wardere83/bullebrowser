@@ -396,6 +396,31 @@ describe('keyless discovery selection', () => {
     ['Find grants for schools', 'We do not offer grants to individuals. Schools may apply for the Community Impact Fund by March 1, 2027.', true],
     ['Find school consulting RFPs', 'Funding RFP for grant management services. Vendors must submit proposals.', true],
     ['Find school consulting RFPs', 'Grant RFP for grant management services. Vendors must submit proposals.', true],
+    ['Find fully forgivable loans and city consulting bids, no grants', 'School grants are available. Eligible schools may apply.', false],
+    ['Find fully forgivable loans and city consulting bids, no grants', 'Fully forgivable loan after inspection. Loan applications are due March 1, 2027.', true],
+    ['Find fully forgivable loans and city consulting bids, no grants', 'Request for Proposals: city consulting. Vendors must submit by March 1, 2027.', true],
+    ['Find grants for schools, no loans', 'Fully forgivable loan after inspection. Eligible employers may apply.', false],
+    ['Find grants and bids, no loans', 'School grants. Applications are due March 1, 2027.', true],
+    ['Find grants and bids, no loans', 'Fully forgivable loan after inspection. Eligible employers may apply.', false],
+    ['Find funding RFP for schools', 'Funding RFP for school enrichment. Applications are due March 1, 2027.', true],
+    ['Find teacher fellowships', 'Teacher Fellowship Program. Applications are due March 1, 2027. Eligible teachers may apply.', true],
+    ['Find teacher fellowships', 'Guide to teacher fellowships. Applicants should submit a resume.', false],
+    ['Find fully forgivable loans', 'Fully forgivable loan after inspection.\nNo grants are offered to individuals\nGrants are available to schools. Applications are due March 1, 2027.', false],
+    ['Find fully forgivable loans', 'Fully forgivable loan after inspection. It will not be forgiven if inspection fails, and it will not be forgiven at maturity. Eligible employers may apply.', false],
+    ['Find fully forgivable loans', 'Fully forgivable loan after inspection. It will not be forgiven if inspection fails. Loan applications are due March 1, 2027.', true],
+    ['Find fully forgivable loans', 'Fully forgivable loan after inspection. Loan applications are due March 1, 2027.', true],
+    ['Find grants for schools', 'School grants are available. Applications are due March 1, 2027. Sign up for alerts about upcoming funding opportunities.', true],
+    ['Find grants for schools', 'School grants are available. The program has ended. Applications are due March 1, 2027.', false],
+    ['Find grants for schools', 'School grants are available. Applications are not open. Schools may apply by March 1, 2027.', false],
+    ['Find grants for schools', 'School grants are available. Request for Proposals: school transport. Eligible vendors must submit by March 1, 2027.', false],
+    ['Find school transport RFPs', 'School grants are available. Request for Proposals: school transport. Eligible vendors must submit by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants are available. Eligible schools may apply by March 1, 2027. Request for Proposals: school transport. Eligible vendors must submit by March 5, 2027.', true],
+    ['Find grants for schools', 'School grants are available.\n2027 round: Applications are due March 1, 2027.\n2026 round: Applications are due March 1, 2026.\nThis opportunity is cancelled.', false],
+    ['Find grants for schools', 'School grants are available. ' + 'Eligible schools may apply by March 1, 2027, provided that they submit a detailed project budget and explain the educational goals and intended outcomes, and demonstrate that the implementation team has appropriate qualifications and adequate capacity, and disclose the relevant applicant-specific limitations and all necessary certifications before submitting the final application.', true],
+    ['Find funding opportunities, no grants or loans', 'Fully forgivable loan after inspection. Funding is available. Applications are due March 1, 2027.', false],
+    ['Find grants for schools, no loans', 'Fully forgivable loan after inspection. Funding is available. Applications are due March 1, 2027.', false],
+    ['Find grants for schools', 'Loan program for schools. Funding is available. Applications are due March 1, 2027.', false],
+    ['Find teacher fellowships', 'Request for Proposals: school transport. Vendors may submit by March 1, 2027.', false],
   ] as const)('matches affirmative offers to the requested scope: %s / %s', async (request, page, expected) => {
     const { reply, read } = await discover(request, [['https://issuer.example.org/notice', page]]);
     expect(read).toHaveLength(1);
@@ -411,6 +436,21 @@ describe('keyless discovery selection', () => {
     const { reply } = await discover(request, [['https://issuer.example.org/notice', page]]);
     expect(reply).toContain('Potential opportunities');
     expect(reply).toContain(label);
+  });
+  it('quotes only the matched instrument application and not a different procurement deadline', async () => {
+    const { reply } = await discover('Find grants for schools', [
+      ['https://issuer.example.org/notice', 'School grants are available. Eligible schools may apply by March 1, 2027. Request for Proposals: school transport. Eligible vendors must submit by March 5, 2027.'],
+    ]);
+    expect(reply).toContain('Potential opportunities');
+    expect(reply).toContain('March 1, 2027');
+    expect(reply).not.toContain('March 5, 2027');
+    expect(reply).not.toContain('Eligible vendors');
+  });
+  it('does not discard longer eligibility evidence before qualification', async () => {
+    const long = 'Eligible schools may apply by March 1, 2027, provided that they submit a detailed project budget and explain the educational goals and intended outcomes, and demonstrate that the implementation team has appropriate qualifications and adequate capacity, and disclose the relevant applicant-specific limitations and all necessary certifications before submitting the final application.';
+    const { reply } = await discover('Find grants for schools', [['https://issuer.example.org/notice', 'School grants are available. ' + long]]);
+    expect(reply).toContain('Potential opportunities');
+    expect(reply).toContain('March 1, 2027');
   });
   it('retains non-open sources separately from currently actionable opportunities in an ordinary discovery', async () => {
     const { reply } = await discover('Find grants for schools', [

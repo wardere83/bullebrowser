@@ -6,10 +6,10 @@ import { AGENT_IDENTITY, protectAssistantIdentity } from './product-identity.js'
 import { FUNDING_SCREENS, applyTerminology } from './terminology.js';
 import { isBlockedDestination } from './destinations.js';
 import { sourceDisplayUrl } from './source-display-url.js';
-import { fundingOfferMatchesScope, forgivableLoanOnly, fullyForgivable, fundingTopic, hasFinancing, opportunityScope, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant, unrelatedFundingApplication } from './funding-sources.js';
+import { matchingFundingEvidence, requestedFundingInstruments, fullyForgivable, fundingTopic, hasFinancing, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant, unrelatedFundingApplication } from './funding-sources.js';
 import { asksAboutSuppliedText, requestIntent } from './intent.js';
 import { focusedSearchQuery, taskGoal } from './task-goal.js';
-import { assessDeadline, assessMatch, dateValues, preparationChecklist, trustedEvidence } from './funding-verify.js';
+import { assessDeadline, assessMatch, currentRoundEvidence, dateValues, preparationChecklist, trustedEvidence } from './funding-verify.js';
 
 type Call = (name: string, input: Record<string, unknown>) => Promise<ToolCallOutcome>;
 
@@ -235,54 +235,13 @@ function fundingWork(request: string): FundingWork | null {
   return null;
 }
 
-// Only explicitly different rounds are set aside, and only when another
-// clause supplies actual current application evidence. An undifferentiated
-// "this opportunity is forecasted" or "applications are closed" remains
-// binding. Keep the original text for the notice; never merge dates from the
-// previous round or use a forecast as current application evidence.
-function currentRoundEvidence(text: string, today: Date): string {
-  // Only round subjects and explicit temporal headings establish a different
-  // round. "Applications closed until the next round" still closes this one.
-  const otherRound = /^(?:the\s+)?(?:previous|prior|past|last|next|future|upcoming|forthcoming)\s+(?:(?:[\w-]+\s+){0,2})?(?:round|cycle|application(?:s| period| window)?|funding|opportunity|solicitation|competition)\b/i;
-  const currentExplicit = /\b(?:current|this)\s+(?:(?:[\w-]+\s+){0,2})?(?:applications?|submissions?|proposals?|bids?|round|cycle|opportunity)\b[^.;\n]{0,100}\b(?:open|due|accepted|accepting|closes?|deadline)\b/i;
-  const activeOffer = /\b(?:grants?|funding|awards?|applications?|submissions?|bids?|solicitations?)\s+(?:are|is)\s+(?:currently\s+|now\s+)?(?:available|open|being accepted)\b|\b(?:invites?|accepts?|offers?)\s+(?:[\w-]+\s+){0,4}(?:applications?|proposals?|bids?|grants?)\b/i;
-  const application = /\b(?:applications?|submissions?|proposals?|bids?)\s+(?:are\s+)?(?:now\s+)?(?:open|due|accepted)\b|\bapply\s+(?:by|online|now)\b/i;
-  const pieces = text.split(/\n+|(?<=[.!?;])\s+|,\s+(?:but|while|whereas)\s+(?=(?:the\s+)?(?:current|this|previous|prior|past|last|next|future|upcoming|forthcoming)\b)/i);
-  const statusOrDate = /\b(?:closed|cancel(?:l)?ed|withdrawn|forecast(?:ed)?|announced|anticipated|expected|opens?|opening|due|deadline|closing|accepted|accepting|open)\b/i;
-  // Year-labeled round sections are separate blocks. Prefer the newest
-  // explicit round, except a future forecast must not replace an actually
-  // open, separately labeled current round. Do not borrow deadlines.
-  const groups: Array<{ year: number; parts: string[] }> = [];
-  const shared: string[] = [];
-  for (const part of pieces) {
-    const year = part.trim().match(/^(?:the\s+)?(20\d{2})\s+(?:grant\s+|funding\s+)?(?:round|cycle|application(?:s| period| window)?)\b/i)?.[1];
-    if (year) groups.push({ year: Number(year), parts: [part] });
-    else if (groups.length) groups[groups.length - 1]!.parts.push(part);
-    else shared.push(part);
-  }
-  if (new Set(groups.map(group => group.year)).size > 1) {
-    const byYear = new Map<number, string[]>();
-    for (const group of groups) byYear.set(group.year, [...(byYear.get(group.year) ?? []), ...group.parts]);
-    const sorted = [...byYear].sort((a,b) => b[0] - a[0]);
-    let chosen = sorted[0]!;
-    if (assessDeadline(chosen[1].join('\n'), today).status === 'forecast') {
-      chosen = sorted.find(([, parts]) => ['open', 'rolling'].includes(assessDeadline(parts.join('\n'), today).status)) ?? chosen;
-    }
-    return [...shared, ...chosen[1]].join('\n');
-  }
-  const current = pieces.filter(part => !(otherRound.test(part.trim()) && (statusOrDate.test(part) || /\b(?:upcoming|future|forthcoming)\s+funding\b/i.test(part))));
-  const actionable = current.filter(part => !/\b(?:not|no longer)\s+(?:yet\s+)?(?:open|accepting|accepted)\b/i.test(part) && !unrelatedFundingApplication(part));
-  if (!actionable.some(part => currentExplicit.test(part)) && !(actionable.some(part => activeOffer.test(part)) && actionable.some(part => application.test(part)))) return text;
-  return current.join('\n');
-}
-
 /**
  * Without a connected assistant, "help me understand this grant" still gets
  * an answer: the page's own statements about what it funds, the amount, the
  * deadline, who may apply, any match and what to submit, each quoted.
  */
 export function explainFundingPage(page: { title?: string; url?: string; text: string }, today = new Date()): string | null {
-  const text = redactEvidenceLinks(trustedEvidence(page.text).text);
+  const text = currentRoundEvidence(redactEvidenceLinks(trustedEvidence(page.text).text), today);
   // A product page with a price is not a grant: explain only funding opportunities.
   if ((text.match(/\b(?:grants?|fund(?:s|ing|ed|ers?)?|awards?|rf[pq]s?|nofos?|solicitations?|fellowships?|applicants?|applications?|eligib\w*|proposals?)\b/gi) ?? []).length < 3) return null;
   const lines = text.split(/(?<=[.!?])\s+|\n+/).map((line) => line.trim()).filter((line) => line.length > 3 && line.length < 400);
@@ -418,8 +377,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     const discovery = isFundingDiscoveryRequest(message) || ['find_grants', 'research_funder', 'compare_grants'].includes(input.browserTask ?? '');
     const funderResearch = input.browserTask === 'research_funder';
     const findingOptions = discovery && !funderResearch && (!!input.browserTask || taskGoal(message) === 'discover');
-    const scope = opportunityScope(message);
-    const loanOnly = findingOptions && forgivableLoanOnly(message);
+    const instruments = requestedFundingInstruments(message);
     const topic = discovery ? fundingTopic(message) || 'funding opportunities' : message;
     const query = input.browserTask === 'find_grants' ? `open grants funding ${topic}`
       : input.browserTask === 'research_funder' ? `${topic} official grants programs eligibility`
@@ -476,21 +434,21 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
             // "We do not offer grants" is not one; an unrelated bid is not a grant.
             const today = input.now ?? new Date();
             const currentNotice = currentRoundEvidence(trusted, today);
-            const offers = fundingOfferMatchesScope(currentNotice, scope);
+            const matchingNotice = matchingFundingEvidence(currentNotice, instruments);
             const fullForgiveness = fullyForgivable(trusted);
-            if (loanOnly && !fullForgiveness) continue;
-            const { status } = assessDeadline(currentNotice, today);
+            if (findingOptions && !matchingNotice) continue;
+            const { status } = assessDeadline(matchingNotice || currentNotice, today);
             const sourcesSought = /\bsources\s+sought\b/i.test(currentNotice);
             if (findingOptions && !funderResearch && (['closed', 'cancelled'].includes(status) ||
               (['forecast', 'recurring'].includes(status) && openOnly))) continue;
             const statusLabel = status === 'forecast' ? (sourcesSought ? 'Sources sought: market research notice, not an open award solicitation' : 'Forecast: not open yet') :
               status === 'recurring' ? 'Recurring: latest round closed; verify the next opening' : undefined;
             const independentGrant = separateGrant(trusted);
-            const evidence = discovery && !funderResearch && offers ? currentNotice.split(/\n+|(?<=[.!?])\s+/)
-              .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
+            const evidence = discovery && !funderResearch && matchingNotice ? matchingNotice.split(/\n+|(?<=[.!?])\s+/)
+              .map(line => line.trim()).filter(line => line.length > 8 &&
                 /\b(?:apply|applications?|deadline|eligible|eligibility|closes?|matching funds|awards?|submit(?: by| (?:an?|the|your) applications?| proposals?| bids?)?|proposals?|responses?|bids? due|due by|(?:applications?|proposals?|submissions?) (?:are )?due|open to)\b/i.test(line) &&
                 !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) && !unrelatedFundingApplication(line) &&
-                (!hasFinancing(line) || (fullForgiveness && (fullyForgivable(line) || (/\b(?:this|the|that) loan\b/i.test(line) && !ordinaryFinancing(line))))) && (!hasFinancing(trusted) || fullForgiveness || /\bgrants?\b/i.test(line) || (independentGrant && !/\b(?:interest|apr|repayment|borrowers?|collateral|credit (?:line|check|score)|monthly payments?|loan term)\b/i.test(line)))).slice(0, 3) : [];
+                (!hasFinancing(line) || (fullForgiveness && (fullyForgivable(line) || (/\b(?:this|the|that) loan\b|\bloan applications?\b|\bapply\s+for\s+(?:a|the|this)\s+loan\b|\bloan eligibility\b/i.test(line) && !ordinaryFinancing(line))))) && (!hasFinancing(trusted) || fullForgiveness || /\bgrants?\b/i.test(line) || (independentGrant && !/\b(?:interest|apr|repayment|borrowers?|collateral|credit (?:line|check|score)|monthly payments?|loan term)\b/i.test(line)))).slice(0, 3) : [];
             // Unqualified pages remain open and count as read, but cannot
             // fill the six-option cap or outrank a matching opportunity.
             if (findingOptions && (!evidence.length || (statusLabel && !requestedFuture && options.filter(option => option.statusLabel).length >= 3))) continue;
@@ -517,7 +475,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
         const available = options.filter(option => option.evidence.length && (requestedFuture || !option.statusLabel));
         const later = options.filter(option => option.evidence.length && !requestedFuture && option.statusLabel);
         const renderOption = (option: typeof options[number]) =>
-          [plainMarkdown(option.url), ...(option.statusLabel ? [option.statusLabel] : []), ...option.evidence.map(line => '> ' + plainMarkdown(line))].join('\n');
+          [plainMarkdown(option.url), ...(option.statusLabel ? [option.statusLabel] : []), ...option.evidence.map(line => '> ' + plainMarkdown(line.length > 400 ? line.slice(0, 400).replace(/\s+\S*$/, '') + ' … (excerpt; read the full notice)' : line))].join('\n');
         report = [progress,
           ...(available.length ? ['Potential opportunities from the pages I read. Eligibility is unverified.', ...available.map(renderOption)] : []),
           ...(later.length ? ['Upcoming or recurring notices (not currently open). Eligibility is unverified.', ...later.map(renderOption)] : []),
