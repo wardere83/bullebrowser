@@ -5,7 +5,7 @@ const SECTIONS = [
     href: '/grants/businesses/',
     eyebrow: 'For businesses',
     title: 'Grants for businesses',
-    body: 'Federal and state grants, contracts and procurement notices open to small businesses and for profit companies.',
+    body: 'Federal and state grants open to small businesses and for profit companies.',
   },
   {
     href: '/grants/nonprofits/',
