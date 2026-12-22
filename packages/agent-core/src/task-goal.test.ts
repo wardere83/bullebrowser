@@ -198,11 +198,11 @@ describe('keyless discovery selection', () => {
     let current = '';
     const call = async (name: string, args: Record<string, unknown>) => {
       if (name === 'web_search') queries.push(String(args.query));
-      if (name === 'new_tab') current = String(args.url);
+      if (name === 'new_tab' || name === 'navigate') current = String(args.url);
       if (name === 'read_page') read.push(current);
       const text = pages.find(([url]) => url === current)?.[1] ?? '';
       const data = name === 'web_search' ? { results: pages.map(([url], i) => ({ url, title: `Result ${i}` })) }
-        : name === 'read_page' ? { url: current, title: 'Page', text } : { id: current, url: current };
+        : name === 'read_page' ? { url: current, title: 'Page', text } : name === 'listLinks' ? { links: pages.filter(([url]) => url !== current).map(([url, title]) => ({ href: url, text: title })) } : { id: current, url: current };
       return { text: JSON.stringify(data), isError: false };
     };
     const reply = await runLocalAgent({ userMessage, browserTask, history: [], systemPrompt: '', apiKey: '', model: 'local', now: new Date('2026-12-22T00:00:00Z'), researchMode: true,
@@ -479,6 +479,63 @@ describe('keyless discovery selection', () => {
     expect(reply).toContain('Potential opportunities');
     expect(reply).toContain('March 1, 2027');
   });
+
+  it('filters discovery links at a supplied issuer URL rather than treating them as named notices', async () => {
+    const issuer = 'https://issuer.example.org/';
+    const pages: Array<[string,string]> = [
+      [issuer, 'Welcome to the school funding portal.'],
+      [issuer + 'card', 'Residents may apply for a library card.'],
+      [issuer + 'bid', 'Request for Proposals: school transport. Vendors must submit proposals by March 1, 2027.'],
+      [issuer + 'closed', 'School grants. Applications are closed. Eligible schools may apply by November 1, 2026.'],
+      [issuer + 'open', 'School grants are available. Eligible schools may apply by March 1, 2027.'],
+    ];
+    const { reply, read } = await discover('Find grants for schools on ' + issuer, pages);
+    expect(read).toContain(issuer + 'open');
+    expect(reply).toContain('Potential opportunities');
+    expect(reply).toContain(issuer + 'open');
+    for (const path of ['bid', 'closed', 'card']) expect(reply).not.toContain(issuer + path);
+    expect(reply).not.toContain('Requested notices');
+  });
+  it('does not leak unrequested grant pages for contract opportunity discovery', async () => {
+    const { reply } = await discover('Find contract opportunities', [
+      ['https://issuer.example.org/grant', 'School grants are available. Eligible schools may apply by March 1, 2027.'],
+      ['https://issuer.example.org/contract', 'Request for Proposals: school transport. Vendors must submit proposals by March 1, 2027.'],
+    ]);
+    expect(reply).toContain('issuer.example.org/contract');
+    expect(reply).not.toContain('issuer.example.org/grant');
+  });
+
+
+  it.each([false, true])('isolates independent loan and procurement deadlines (reverse: %s)', async reverse => {
+    const loan = 'Fully forgivable loan after inspection. Eligible businesses may apply by March 1, 2027.';
+    const bid = 'Request for Proposals: transport services. Contract funding is available. Vendors must submit proposals by April 5, 2027.';
+    const page = reverse ? bid + ' ' + loan : loan + ' ' + bid;
+    const url = 'https://issuer.example.org/notices';
+    const loanResult = await discover('Find fully forgivable loans for employers', [[url, page]]);
+    expect(loanResult.reply).toContain(url);
+    expect(loanResult.reply).toContain('March 1, 2027');
+    expect(loanResult.reply).not.toContain('April 5, 2027');
+    const bidResult = await discover('Find transport RFPs', [[url, page]]);
+    expect(bidResult.reply).toContain(url);
+    expect(bidResult.reply).toContain('April 5, 2027');
+    expect(bidResult.reply).not.toContain('March 1, 2027');
+  });
+  it('keeps generic funding terms within the procurement section', async () => {
+    const page = 'School grants are available. Eligible schools may apply by March 1, 2027. Request for Proposals: transport services. Contract funding is available. Vendors must submit proposals by April 5, 2027.';
+    const { reply } = await discover('Find grants for schools', [['https://issuer.example.org/notice', page]]);
+    expect(reply).toContain('March 1, 2027');
+    expect(reply).not.toContain('April 5, 2027');
+  });
+  it('does not qualify unverified notices as currently open', async () => {
+    const { reply } = await discover('Find only currently open grants for schools', [
+      ['https://issuer.example.org/unknown', 'School grants are available. Eligible schools may apply.'],
+      ['https://issuer.example.org/open', 'School grants are available. Current applications are due March 1, 2027.'],
+      ['https://issuer.example.org/rolling', 'School grants are available. Applications are accepted on a rolling basis.'],
+    ]);
+    expect(reply).not.toContain('issuer.example.org/unknown');
+    expect(reply).toContain('issuer.example.org/open');
+    expect(reply).toContain('issuer.example.org/rolling');
+  });
   it('keeps named closed grant pages for an explicit compare task', async () => {
     const urls = ['https://issuer.example.org/a', 'https://issuer.example.org/b'];
     const { reply, read } = await discover('Compare ' + urls.join(' and '), urls.map(url => [url, 'School grants. Applications closed. Applications were due November 1, 2026.']), 'compare_grants');
@@ -503,6 +560,12 @@ describe('keyless discovery selection', () => {
     expect(queries[0]).toContain('workforce grants for Seattle clinics');
     expect(queries[0]).not.toMatch(/123|6789|１２３|６７８９|token|secret|issuer\.test|\bSSN\b/i);
   });
+
+  it.each(['١٢٣٤٥٦٧٨٩', '१२३४५६७८९', '١٢٣–٤٥–٦٧٨٩', '१२३\u200b४५\u200b६७८९'])('redacts unlabeled Unicode identifiers from guided requests: %s', async number => {
+    const { queries } = await discover('Find grants for clinics in Seattle, ' + number, [], 'find_grants');
+    expect(queries[0]).toContain('clinics in Seattle');
+    expect(queries[0]).not.toMatch(/\p{Nd}/u);
+  });
   it('explains a current notice without quoting a previous-round award amount', () => {
     const today = new Date('2026-12-22');
     const yearly = explainFundingPage({ text: 'School grants are available. 2026 round: Awards of $90,000 were available. 2027 round: Grants of $5,000 are available. Current applications are due March 1, 2027.' }, today)!;
@@ -511,6 +574,15 @@ describe('keyless discovery selection', () => {
     const previous = explainFundingPage({ text: 'School grants are available. Previous round awards were $90,000. Current grants of $5,000 are available. Current applications are due March 1, 2027.' }, today)!;
     expect(previous).toContain('$5,000');
     expect(previous).not.toContain('$90,000');
+  });
+
+  it('explains selected relative-round amounts and requirements only', () => {
+    const text = 'School grants support classrooms.\nPrevious round:\nAwards of $90,000 were available. No match is required.\nCurrent round:\nGrants of $5,000 are available. 50% matching funds are required. Eligible schools may apply by March 1, 2027.';
+    const reply = explainFundingPage({ text }, new Date('2026-12-22'))!;
+    expect(reply).toContain('$5,000');
+    expect(reply).toContain('50% matching');
+    expect(reply).not.toContain('$90,000');
+    expect(reply).not.toContain('No match is required');
   });
   it('defaults Find grants task to open grants, not procurement', async () => {
     const { reply } = await discover('California workforce', [
@@ -611,6 +683,23 @@ describe('keyless discovery selection', () => {
     expect(reply).not.toContain('other.example.org/request');
     expect(reply).not.toContain("Brien/apply");
     expect(reply).not.toContain('issuer.example.org/O');
+  });
+
+  it.each([
+    'issuer.example.org/apply?token=private123',
+    "'issuer.example.org/O'Brien/apply?token=private123'",
+    '(issuer.example.org/apply?token=private123#privatefragment),',
+    'issuer.example.org/apply?token=private123 or www.other.example.org/form?token=private456#privatefragment',
+  ])('uses shared redaction in discovery quotes and selected explanation: %s', async link => {
+    const text = 'School grants support rural classrooms. Awards of up to $5,000 are available. Eligible schools may apply at ' + link + ' by March 1, 2027.';
+    const url = 'https://issuer.example.org/notice';
+    const { reply } = await discover('Find grants for schools', [[url, text]]);
+    const explanation = explainFundingPage({ text, title: 'School grants', url }, new Date('2026-12-22'))!;
+    for (const output of [reply, explanation]) {
+      expect(output).toContain('March 1, 2027');
+      expect(output).toContain(url);
+      for (const secret of ['private123','private456','privatefragment','issuer.example.org/apply','Brien/apply','other.example.org/form']) expect(output).not.toContain(secret);
+    }
   });
   it('safely explains a selected funding notice without leaking embedded URL credentials', () => {
     const reply = explainFundingPage({

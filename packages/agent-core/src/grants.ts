@@ -267,9 +267,11 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
     // infer geography from names, proximity, or an affirmative rule alone.
     const direction = (value: string) => /^outside$/i.test(value) ? 'outside' : /^from$/i.test(value) ? 'from' : 'inside';
     const placeKey = (value: string) => value.trim().replace(/^the\s+/i, '').replace(/[.·]/g, '').toLowerCase();
-    // A negated direction is neither the direction itself nor proof of the
-    // inverse. Keep the applicant location unresolved in both cases.
-    const negatedLocation = (clause: string, index: number) => /\b(?:not|never|no longer|isn't|wasn't|doesn't|don't|didn't)\b(?:\s+[\w'-]+){0,4}\s*$/i.test(clause.slice(0, index));
+    // Negation belongs to the location predicate only when it governs the
+    // direction directly or through a residence/location verb. Issuer rules
+    // like "not open to applicants outside X" negate eligibility instead.
+    // A genuinely negated direction proves neither it nor its inverse.
+    const negatedLocation = (clause: string, index: number) => /\b(?:not|never|no longer|isn't|wasn't|doesn't|don't|didn't)\b(?:\s+(?:currently|actually|ordinarily|normally|permanently|presently|directly|physically|legally|temporarily|live|lives|living|reside|resides|residing|operate|operates|operating|be|been|located|based|stay|stays|staying|a|an|the|resident))*\s*$/i.test(clause.slice(0, index));
     const location = (clause: string) => {
       const match = clause.match(/\b(outside|inside|in|from)\s+([\p{L}\p{M}\p{N}'’· -]+?)(?=\s+(?:are|is|were|was|will|may|can|cannot|must|do|does|qualif\w*|residents?|applicants?|and|but|or|because|who|that)\b|[,.!?;]|$)/iu);
       if (!match || negatedLocation(clause, match.index ?? 0)) return undefined;

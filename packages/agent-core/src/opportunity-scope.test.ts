@@ -22,6 +22,32 @@ it.each(['Chicken tenders recipe', 'Find chicken tenders near me', 'Place a bid 
   },
 );
 
+
+it('recognizes unqualified contract opportunities as procurement rather than broad funding', () => {
+  expect(opportunityScope('Find contract opportunities')).toBe('bids');
+  expect(fundingSearchQuery('Find contract opportunities', true)).toContain('official solicitation bid');
+  expect(fundingSearchQuery('Find contract opportunities', true)).not.toContain('official grants or procurement');
+  expect(opportunityScope('Find grants and contract opportunities')).toBe('both');
+});
+
+
+it('preserves procurement-only guidance for generic bid phrases and mixed requests', () => {
+  for (const request of ['contract opportunities for veterans', 'janitorial bids Ohio']) {
+    expect(opportunityScope(request)).toBe('bids');
+    expect(fundingSearchQuery(request, true)).toContain('official solicitation bid');
+  }
+  expect(opportunityScope('Find fellowships and RFPs')).toBe('both');
+  expect(opportunityScope('Find grants and janitorial bids Ohio')).toBe('both');
+});
+it('classifies independent forgivable-loan and procurement sections without confusing loan service RFPs', () => {
+  const loan = 'Fully forgivable loan after inspection. Eligible businesses may apply by March 1, 2027.';
+  const bid = 'Request for Proposals: transport services. Contract funding is available. Vendors must submit proposals by April 5, 2027.';
+  expect(fundingOfferKinds(loan + ' ' + bid)).toEqual({ grant: false, procurement: true, forgivableLoan: true });
+  expect(fundingOfferKinds(bid + ' ' + loan)).toEqual({ grant: false, procurement: true, forgivableLoan: true });
+  expect(fundingOfferKinds('RFP for loan servicing software. Vendor applications due March 1, 2027.')).toEqual({ grant: false, procurement: true, forgivableLoan: false });
+  expect(fundingOfferKinds(loan + ' Principal must be repaid monthly. ' + bid).forgivableLoan).toBe(false);
+});
+
 it('preserves grant and philanthropy requests separately from bids', () => {
   expect(opportunityScope('grants and city bids')).toBe('both');
   expect(opportunityScope('grants only, no contracts')).toBe('grants');
@@ -791,6 +817,11 @@ it.each([
   'ｍｙ ＳＳＮ: １２３‑４５‑６７８９',
   'SSN １２３\u200b４５\u200b６７８９ and SSN 123\u200d45\u200c6789',
   'www.issuer.test/form?token=secret123',
+  '١٢٣٤٥٦٧٨٩',
+  '१२३४५६७८९',
+  '١٢٣–٤٥–٦٧٨٩',
+  '१२३\u200b४५\u200b६७८९',
+  '١٢٣‑٤٥٦‑٧٨٩٠',
   'issuer.test/private/path?token=secret123#privatefragment',
   'issuer.test?token=secret123',
   'www．issuer．test／form？token＝secret123',
@@ -845,4 +876,53 @@ it.each([
 ])('requires a full principal promise even with postfix modifiers: %s', (terms, expected) => {
   expect(fullyForgivable(terms)).toBe(expected);
   expect(fundingOfferKinds(terms).forgivableLoan).toBe(expected);
+});
+
+it.each([
+  // HwFAE: issuer eligibility negation is not location negation.
+  ['Not open to applicants outside California. This applicant resides outside California.', true, false],
+  ['Applications are not open to applicants outside California. This applicant lives outside California.', true, false],
+  ['Not open to applicants outside California. This applicant resides in California.', true, null],
+  ['Not open to applicants outside California. This applicant resides outside Nevada.', true, null],
+  ['Not open to applicants outside California.', true, null],
+  ['Not open to applicants outside California. This applicant is not outside California.', true, null],
+  ['Applicants not outside California are excluded. This applicant resides outside California.', true, null],
+  ['Applicants not from Nevada are ineligible. This applicant is from Nevada.', true, null],
+  ['Applicants outside California cannot apply. This applicant does not currently live outside California.', true, null],
+  ['Applicants in California cannot apply. This applicant is not based in California.', true, null],
+  ['Applicants in California cannot apply. This applicant is not a resident in California.', true, null],
+  ['Applicants from Nevada are ineligible. This applicant is not from Nevada.', true, null],
+] as const)('scopes geographic negation to the location predicate rather than the issuer eligibility rule: %s', async (area, excluded, eligibility) => {
+  const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+  const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
+  expect(result.checks.geographicExclusion).toBe(excluded);
+  expect(result.checks.geographicEligibility).toBe(eligibility);
+  expect(result.checks.disqualified).toBe(eligibility === false ? true : undefined);
+});
+
+it.each([
+  // Hwo_O: prefix principal/balance and percentage ending punctuation.
+  ['The principal will be fully forgiven after five years.', true],
+  ['The balance shall be completely forgiven after five years.', true],
+  ['The principal is entirely forgiven after inspection.', true],
+  ['The loan is forgiven 100%.', true],
+  ['The principal will be forgiven 100%.', true],
+  ['The loan is forgiven 100.5%.', false],
+  ['The principal may be fully forgiven after five years.', false],
+  ['The principal will not be fully forgiven after five years.', false],
+  ['The interest will be fully forgiven after five years.', false],
+  ['Loan interest will be fully forgiven after five years.', false],
+  ['The loan is forgiven 100% but principal must be repaid at maturity.', false],
+  // Hwo_0: allow a wrapped condition, not an independent statement.
+  ['Fully forgivable loan after inspection. Principal must be repaid\nif inspection fails.', true],
+  ['Fully forgivable loan after inspection. Principal must be repaid\nunless inspection requirements are met.', true],
+  ['Fully forgivable loan after inspection. Principal must be repaid if\ninspection fails.', true],
+  ['Fully forgivable loan after inspection. If inspection fails,\nprincipal must be repaid.', true],
+  ['Fully forgivable loan after inspection. Principal must be repaid\nif inspection passes.', false],
+  ['Fully forgivable loan after inspection. Principal must be repaid\nIf inspection fails, penalties apply.', false],
+  ['Fully forgivable loan after inspection. Principal must be repaid.\nIf inspection fails, penalties apply.', false],
+  ['Fully forgivable loan after inspection. Principal must be repaid\n\nif inspection fails.', false],
+  ['Fully forgivable loan after inspection. Principal must be repaid\nif inspection fails, and it must be repaid at maturity.', false],
+] as const)('recognizes full principal forgiveness and line-wrapped failure-only repayment: %s', (terms, expected) => {
+  expect(fullyForgivable(terms)).toBe(expected);
 });

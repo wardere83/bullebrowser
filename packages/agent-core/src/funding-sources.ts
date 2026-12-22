@@ -18,7 +18,7 @@ export function isGrantSearchService(value: string | URL): boolean {
 const TENDER = String.raw`(?:(?:public|government|open|competitive|international|commercial|private[ -]sector|e)[ -]?tenders?|invitations?\s+to\s+tender|calls?\s+for\s+tenders?|tenders?\s+(?:from|by|issued|notices?|opportunit\w*|documents?|portals?|deadlines?|submissions?|for\s+(?:the\s+)?(?:supply|provision|construction|delivery|services?|works?|goods)))`;
 // A bid on its own is also an auction or a bid in a game; procurement bids are qualified.
 const BID = String.raw`(?:(?:commercial|supplier|vendor|contract|construction|public|government|federal|state|county|city|municipal|agency|school|b2g|b2b|sealed|competitive|open)\s+(?:(?!(?:of|my|our|your|his|her|their|its|the|a|an|and|or|but|yet|with|for|from|to|auction\w*|ebay|game\w*|gaming|fantasy|poker|collectibles?)\b)[\w-]+\s+){0,3}bids?|bids?\s+(?:opportunit\w*|for|solicitations?|notices?|deadlines?|due)|invitations?\s+(?:for|to)\s+bid)`;
-const bids = new RegExp(String.raw`\b(?:procurement|${TENDER}|${BID}|rfps?|rfqs?|rfis?|ifbs?|solicitations?|subcontracts?|subcontracting|b2g|requests?\s+for\s+(?:proposals?|quotations?|qualifications?|information|bids?)|sources\s+sought)\b|\b(?:government|public|commercial|corporate|private|federal|state|city|county|school district|b2b)\b.{0,48}\bcontracts?\b`, 'i');
+const bids = new RegExp(String.raw`\b(?:procurement|${TENDER}|${BID}|rfps?|rfqs?|rfis?|ifbs?|solicitations?|subcontracts?|subcontracting|b2g|requests?\s+for\s+(?:proposals?|quotations?|qualifications?|information|bids?)|sources\s+sought|contracts?\s+opportunit\w*)\b|\b(?:government|public|commercial|corporate|private|federal|state|city|county|school district|b2b)\b.{0,48}\bcontracts?\b`, 'i');
 // An ordinary auction bid can occur next to "for" without a purchasing
 // organization. Remove that local phrase, not independently requested RFPs.
 function withoutAuctionBids(value: string): string {
@@ -36,9 +36,13 @@ const GRANT_SOLICITATION = new RegExp(String.raw`\b(?:grants?|funding)[ -]+(?:rf
 export function opportunityScope(request: string): 'bids' | 'grants' | 'both' {
   const topic = request.replace(/\b(?:no|without|exclude|excluding)\s+(?:public |commercial )?(?:bids?|contracts?|loans?|grants?|procurement)\b/gi, '');
   const qualified = topic.replace(SERVICE_SOLICITATION_PREFIX, '').replace(GRANT_SOLICITATION, 'grant');
-  const procurement = bids.test(withoutAuctionBids(qualified));
+  const unqualified = withoutAuctionBids(qualified);
+  const procurement = bids.test(unqualified) || /\b(?:and|or|alongside|as well as)\s+(?:[\w-]+\s+){0,4}bids?\b/i.test(unqualified);
   const grants = /\b(?:grants?|nofos?|fellowships?|forgivable\s+loans?|loan\s+forgiveness)\b/i.test(procurement ? qualified.replace(GRANT_SERVICE, ' ') : qualified) || charity.test(topic) || /\bfunding\s+(?:and|or|alongside|as well as)\b|\b(?:and|or|alongside|as well as)\s+funding\b/i.test(qualified);
-  if (procurement && !grants) return 'bids';
+  // A generic "janitorial bids Ohio" request is still procurement; do
+  // not treat auction bids or an explicit mixed grant request as such.
+  const fallback = !grants && !procurement && /\bbids?\b/i.test(withoutAuctionBids(qualified)) && fundingQueryKind(qualified) === 'procurement';
+  if ((procurement || fallback) && !grants) return 'bids';
   if (grants && !procurement) return 'grants';
   return 'both';
 }
@@ -206,7 +210,7 @@ function grantProgramOffered(text: string): boolean {
 /** Classify an issuer's offer, not the requester's search or incidental funding. */
 export interface FundingInstruments { grant: boolean; procurement: boolean; forgivableLoan: boolean }
 
-export function fundingOfferKinds(text: string): FundingInstruments {
+function singleOfferKinds(text: string): FundingInstruments {
   const offer = affirmativeFundingText(text).replace(EXISTING_FUNDING_SOURCE, ' ').replace(HISTORICAL_PROVIDER, ' ').replace(/\b(?:grants?|funding)[ -]+funded\b/gi, ' ');
   const provider = offer.replace(FUNDING_PROVIDER, ' ');
   const identifiesAward = provider !== offer && providerApplicationLinked(offer);
@@ -221,6 +225,41 @@ export function fundingOfferKinds(text: string): FundingInstruments {
     (genericGrant && (/\b(?:nofos?|notices? of funding|sbir|sttr)\b/i.test(offer) ||
       (!procurement && (identifiesAward || GENERIC_OFFER.test(grantContext))))));
   return { grant, procurement, forgivableLoan };
+}
+
+// A new explicit procurement notice or independent non-procurement offer
+// starts a section. Generic funding terms inherit their existing context,
+// and grant/loan components remain together to preserve package validation.
+function independentOfferSections(text: string): string[] {
+  const lines = text.split(/\n+|(?<=[.!?])\s+/);
+  const sections: string[][] = [];
+  let section: string[] = [];
+  let kind: 'procurement' | 'funding' | undefined;
+  for (const line of lines) {
+    const local = singleOfferKinds(line);
+    const explicitFunding = local.forgivableLoan ||
+      (/\b(?:grants?|fellowships?)\b/i.test(line) && local.grant) ||
+      (!local.procurement && /^(?:(?:[\w-]+\s+){0,4})?loans?\s+(?:program|opportunity|fund)\b/i.test(line));
+    const next = local.procurement ? 'procurement' : explicitFunding ? 'funding' : undefined;
+    if (kind && next && kind !== next) {
+      sections.push(section);
+      section = [];
+    }
+    if (next) kind = next;
+    section.push(line);
+  }
+  if (section.length) sections.push(section);
+  return sections.map(parts => parts.join('\n'));
+}
+
+export function fundingOfferKinds(text: string): FundingInstruments {
+  const sections = independentOfferSections(text);
+  if (sections.length <= 1) return singleOfferKinds(text);
+  return sections.map(singleOfferKinds).reduce((combined, local) => ({
+    grant: combined.grant || local.grant,
+    procurement: combined.procurement || local.procurement,
+    forgivableLoan: combined.forgivableLoan || local.forgivableLoan,
+  }), { grant: false, procurement: false, forgivableLoan: false });
 }
 
 export function fundingOfferMatchesScope(text: string, scope: ReturnType<typeof opportunityScope>): boolean {
@@ -267,6 +306,11 @@ export function matchingFundingEvidence(text: string, requested: FundingInstrume
   const match = (kinds: FundingInstruments) => (kinds.grant && requested.grant) ||
     (kinds.procurement && requested.procurement) || (kinds.forgivableLoan && requested.forgivableLoan);
   if (!match(offered)) return '';
+  const sections = independentOfferSections(text);
+  if (sections.length > 1) {
+    return sections.flatMap(section => match(singleOfferKinds(section)) ? [section] :
+      section.split('\n').filter(preserveNoticeWide)).join('\n');
+  }
   if (Number(offered.grant) + Number(offered.procurement) + Number(offered.forgivableLoan) === 1) return text;
   const lines = text.split(/\n+|(?<=[.!?])\s+/);
   let section: FundingInstruments | undefined;
@@ -332,7 +376,7 @@ export function ordinaryFinancing(text: string): boolean {
   return REPAYMENT_TERMS.test(value) || NOT_FULL.some((pattern) => pattern.test(value));
 }
 
-const FORGIVENESS_STATEMENT = /\b(?:fully|100 ?%|one hundred percent|completely|entirely) forgivable loans?\b|\bloans?\b[^.;]{0,60}\b(?:fully|100 ?%|completely|entirely) (?:forgivable|forgiven)\b|\b(?:loans?|principal|balance)\s+(?:is|are|will be|shall be)\s+forgiven\s+(?:entirely\b|completely\b|100\s?%(?![\d.])|one hundred percent\b)|\bforgiven in (?:full|its entirety)\b|\b(?:full|100 ?%) (?:loan )?forgiveness\b|\b(?:100\s?%|one hundred percent)\s+(?:of\s+(?:the\s+)?(?:loan|principal|balance|amount)\s+)?(?:(?:is|will be|shall be)\s+)?forgiven\b|\b(?:entire|whole|full) (?:loan|balance|principal)\s+(?:is|will be|was|shall be)\s+forgiven\b|\b(?:loan|principal|balance)\b[^.;]{0,60}\bconverts?\s+(?:in full|entirely|completely)\s+(?:in)?to\s+a\s+grant\b/i;
+const FORGIVENESS_STATEMENT = /\b(?:fully|100 ?%|one hundred percent|completely|entirely) forgivable loans?\b|\bloans?\b[^.;]{0,60}\b(?:fully|100 ?%|completely|entirely) (?:forgivable|forgiven)\b|\b(?:loans?|principal|balance)\s+(?:is|are|will be|shall be)\s+(?:(?:fully|entirely|completely|100\s?%|one hundred percent)\s+forgiven\b|forgiven\s+(?:entirely\b|completely\b|100\s?%(?!\d|\.\d)|one hundred percent\b))|\bforgiven in (?:full|its entirety)\b|\b(?:full|100 ?%) (?:loan )?forgiveness\b|\b(?:100\s?%|one hundred percent)\s+(?:of\s+(?:the\s+)?(?:loan|principal|balance|amount)\s+)?(?:(?:is|will be|shall be)\s+)?forgiven\b|\b(?:entire|whole|full) (?:loan|balance|principal)\s+(?:is|will be|was|shall be)\s+forgiven\b|\b(?:loan|principal|balance)\b[^.;]{0,60}\bconverts?\s+(?:in full|entirely|completely)\s+(?:in)?to\s+a\s+grant\b/i;
 
 // Statements that make the forgiveness less than the whole principal of a
 // standalone loan. Only words about the forgiveness itself count; a deadline
@@ -349,6 +393,7 @@ const NOT_FULL = [
   // A share of the loan, not a percentage in the condition ("if 50% of workers are retained").
   /\b(?:[1-9]|[1-9]\d) ?%\s+(?:of\s+(?:the\s+|each\s+|your\s+)?(?:loan|principal|balance|amount|award)\s+)?(?:(?:is|are|will|may|can|be|gets?)\s+){0,3}forgiv/i,
   /\bforgiv\w*\s+(?:(?:of|for|at|by|up to|only|is|are|limited to|capped at)\s+){0,3}(?:[1-9]|[1-9]\d) ?%(?!\s+of\s+(?:the\s+)?(?:\w+\s+)?(?:workers|employees|jobs|staff|positions|payroll|headcount|residents|units|participants|students))/i,
+  /\b(?:interest|fees?)\s+(?:only\s+)?(?:is|are|will be|shall be)\s+(?:fully|entirely|completely|100\s?%|one hundred percent)\s+forgiven\b/i,
   /\bforgiv\w*\s+(?:of\s+)?(?:the\s+)?(?:accrued\s+)?(?:interest|fees?)\b|\b(?:interest|fees?)(?:\s+and\s+fees?)?\s+(?:only\s+)?(?:is|are|will be)?\s*forgiv|\b(?:interest|fee)[- ]only\b/i,
   /\bprincipal\b[^.;]{0,40}\b(?:must|will|shall|is to|has to)\s+be\s+repaid\b|\brepay(?:ment of)?\s+(?:the\s+)?principal\b|\bprincipal\s+(?:is|remains)\s+(?:due|payable|repayable)\b|\b(?:remaining|outstanding|unforgiven)\s+(?:balance|principal|amount|portion)\b[^.;]{0,60}\b(?:repaid|repay|due|payable)/i,
   /\b(?:bundled|paired|combined|together|coupled|packaged)\s+with\b[^.;]{0,60}\b(?:loans?|financing|borrowing)\b|\bin conjunction with\b[^.;]{0,40}\bloans?\b|\bplus\s+(?:a|an)\s+(?:\w+\s+){0,3}loan\b|\balongside\s+(?:a|an)\s+(?:\w+\s+){0,3}loan\b/i,
@@ -370,7 +415,7 @@ export function fullyForgivable(text: string): boolean {
   // forgiven") is removed; everything else, punctuation included, stays as
   // written, so "…available after inspection, but not guaranteed" and
   // "…repaid in monthly installments, and penalties apply if…" still count.
-  const terms = plain(text.split(/\n+/).map(plain).join('\n').split(/((?<=[.!?])\s+|;\s*|\n+)/)
+  const terms = plain(joinWrappedObligations(text).split(/\n+/).map(plain).join('\n').split(/((?<=[.!?])\s+|;\s*|\n+)/)
     .map((clause, index) => index % 2 ? clause : removeConditionalObligations(clause))
     .join(''));
   // The promise of full forgiveness must survive: a conditional denial alone
@@ -429,6 +474,30 @@ function failureOnly(marker: string, condition: string): boolean {
       !failure.test(value) && !/\b(?:if|when|upon|on|at|after|before|until|is|are|was|were|will|must|may|can|maturity|due|expires?)\b/i.test(value));
   }
   return !failed && new RegExp(String.raw`(?<!not )\b${MET}\b`, 'i').test(condition);
+}
+
+// Join only clear line-wrap continuations of repayment/forgiveness clauses.
+// Paragraph breaks, terminal punctuation, and independent statement lines
+// remain separate, including a standalone condition that governs penalties.
+function joinWrappedObligations(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const result: string[] = [];
+  const obligation = new RegExp(String.raw`\b${OBLIGATION}\b`, 'i');
+  const startsTrigger = new RegExp(String.raw`^${TRIGGER}\b`, 'i');
+  const endsTrigger = new RegExp(String.raw`\b${TRIGGER}\s*$`, 'i');
+  const independentResult = /,\s*(?:(?:and|but|or|then)\s+)?(?:penalt\w*|fees?|interest|principal|balance|borrowers?|recipients?|it|they|the\s+\w+)\s+(?:apply|applies|incurs?|must|will|shall|is|are|has|have|remains?)\b/i;
+  for (const line of lines) {
+    const previous = result[result.length - 1];
+    const left = plain(previous ?? '').trim().split(/(?<=[.!?;])\s+/).at(-1) ?? '';
+    const right = plain(line).trim();
+    const continuous = left && right && !/[.;!?]$/.test(left);
+    if (continuous && (
+      obligation.test(left) && ((startsTrigger.test(right) && !independentResult.test(right)) || endsTrigger.test(left)) ||
+      startsTrigger.test(left) && /,$/.test(left) && obligation.test(right)
+    )) result[result.length - 1] += ' ' + line.trim();
+    else result.push(line);
+  }
+  return result.join('\n');
 }
 
 function removeConditionalObligations(sentence: string): string {
@@ -562,16 +631,27 @@ function normalizeFundingSearchText(request: string): string {
   return request.normalize('NFKC').replace(/[\p{Cf}\u034F\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu, '');
 }
 
+/** Embedded addresses are not evidence: omit the complete path, query and
+ * fragment, including scheme-less domain/path links. Keep trailing sentence
+ * punctuation so the caller can still distinguish the surrounding clauses. */
+export function redactFundingLinks(text: string, replacement = ' '): string {
+  return text.replace(/\b(?:https?:\/\/|www\.)[^\s<>"“”]+|\b(?:[a-z0-9](?:[a-z0-9-]{0,62})\.)+[a-z]{2,63}(?::\d{1,5})?[/?#][^\s<>"“”]*/gi, value => {
+    const punctuation = value.match(/[.!?;,)\]}'’]+$/)?.[0] ?? '';
+    return replacement + punctuation;
+  });
+}
+
 export function fundingTopic(request: string): string {
   // Canonicalize compatibility digits and remove invisible formatting
   // before inspecting private values. Otherwise separators can hide a
   // labeled number, and normalizing the final query would expose it later.
   const normalized = normalizeFundingSearchText(request);
-  return removeLabeledPrivateValues(normalized)
+  return redactFundingLinks(removeLabeledPrivateValues(normalized)
     .replace(/\b(?:(?:my|our)\s+(?:email|e-mail|phone|ein|tax id|password|account number)(?:\s+address)?(?:\s+is\b|\s*[:=])?|(?:email|e-mail|phone|ein|tax id|password|account number)(?:\s+address)?(?:\s+is\b|\s*[:=]))(?:\s*\S+)?/gi, ' ')
     // Unlabeled SSNs look like nine digits, with or without separators.
     // Redact conservatively before truncating a public funding query.
-    .replace(/\S+@\S+|https?:\/\/\S+|\b(?:[a-z0-9](?:[a-z0-9-]{0,62})\.)+[a-z]{2,63}(?::\d{1,5})?(?:[/?#]\S*)|\b\d{2}-\d{7}\b|\b\d{3}[\s.‐‑‒–—−-]+\d{2}[\s.‐‑‒–—−-]+\d{4}\b|\b\d{9,10}\b|\b\d{3}[ .-]\d{3}[ .-]\d{4}\b/gi, ' ')
+    .replace(/\S+@\S+/gi, ' '))
+    .replace(/(?<![\p{L}\p{N}_])(?:\p{Nd}{2}[-‐‑‒–—−]\p{Nd}{7}|\p{Nd}{3}[\s.‐‑‒–—−-]+\p{Nd}{2}[\s.‐‑‒–—−-]+\p{Nd}{4}|\p{Nd}{9,10}|\p{Nd}{3}[\s.‐‑‒–—−-]+\p{Nd}{3}[\s.‐‑‒–—−-]+\p{Nd}{4})(?![\p{L}\p{N}_])/gu, ' ')
     .replace(/\b(?:and |then )?(?:show|give|tell|list|include|provide|save|summari[sz]e|draft|write|rank|explain|return|send)\s+(?:me |us )?(?:the |a |their )?(?:application links?|deadlines?|links?|results?|proposals?|summary|table|next steps?|them|these|how to apply)(?:\s+(?:and|with)\s+(?:the |their )?(?:application links?|deadlines?|links?|amounts?|eligibility|summary))?\b/gi, ' ')
     .replace(/^\s*(?:(?:please|hi|hello|hey)[,\s]+)?(?:(?:could|can|would|will) you\s+(?:please\s+)?)?(?:help (?:me|us)\s+(?:to\s+)?)?(?:please\s+)?(?:find|search(?: the web)?(?: for)?|look for|show me|get me|locate|identify|i(?:'m| am) looking for|i (?:need|want)(?: to find)?|we (?:need|want)(?: to find)?)\s+(?:me |us )?/i, '')
     .replace(/\s+that (?:we|i) can apply for\b/gi, ' ')
