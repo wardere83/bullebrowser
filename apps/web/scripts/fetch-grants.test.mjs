@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { isGrantInstrument } from '../lib/grant-instruments.mjs';
 import {
   audiencesFromCaTypes,
   audiencesFromGgTypes,
@@ -145,4 +146,53 @@ test('expiry follows each source calendar date when a function is passed', () =>
     kept.map((g) => g.id),
     ['ca-1'],
   );
+});
+
+test('rejects ordinary loans, bond financing and mixed instruments from grant totals', () => {
+  const base = { Status: 'active', ApplicantType: 'Business; Nonprofit', ApplicationDeadline: 'Ongoing' };
+  for (const [PortalID, Title, Type] of [
+    [1848, 'California Pollution Control Financing Authority Exempt Facility Bond Financing Program', 'Loan'],
+    [3309, 'Greenhouse Gas Reduction Loan Program', 'Loan'],
+    [1, 'Combined grant and loan package', 'Grant; Loan'],
+  ]) {
+    assert.equal(normalizeCaRecord({ ...base, PortalID, Title, Type }, 'x', TODAY), null);
+    assert.equal(isGrantInstrument(Type), false);
+  }
+  assert.ok(normalizeCaRecord({ ...base, PortalID: 2, Title: 'Grant award', Type: 'Grant' }, 'x', TODAY));
+  assert.equal(isGrantInstrument('Cooperative Agreement, Grant'), true);
+  assert.equal(isGrantInstrument('Cooperative Agreement'), true);
+  assert.equal(normalizeCaRecord({ ...base, PortalID: 4, Title: 'Unknown instrument' }, 'x', TODAY), null);
+  for (const instrument of ['Loan', 'Grant; Loan', 'Procurement Contract', 'Grant, Procurement Contract', 'Other', 'Grant, Other', '', undefined]) {
+    assert.equal(isGrantInstrument(instrument), false);
+  }
+  const federal = {
+    id: 123,
+    synopsis: { applicantTypes: [{ id: '23', description: 'Small businesses' }], fundingInstruments: [{ description: 'Grant' }, { description: 'Procurement Contract' }] },
+  };
+  assert.equal(normalizeGgRecord(federal, 'x'), null);
+  assert.equal(normalizeGgRecord({ ...federal, synopsis: { applicantTypes: federal.synopsis.applicantTypes } }, 'x'), null);
+  assert.ok(normalizeGgRecord({ ...federal, synopsis: { ...federal.synopsis, fundingInstruments: [{ description: 'Cooperative Agreement' }, { description: 'Grant' }] } }, 'x'));
+});
+
+test('federal structured eligible applicants are preserved separately from additional notes', () => {
+  const categories = [
+    { id: '02', description: 'County governments' },
+    { id: '13', description: 'Nonprofits that do not have a 501(c)(3) status with the IRS, other than institutions of higher education' },
+    { id: '12', description: 'Nonprofits having a 501(c)(3) status with the IRS, other than institutions of higher education' },
+  ];
+  const record = normalizeGgRecord({
+    id: 363961,
+    opportunityTitle: 'OJJDP FY 2026 Second Chance Act Youth Reentry Program',
+    synopsis: {
+      applicantTypes: categories,
+      applicantEligibilityDesc: 'Units of local governments',
+      fundingInstruments: [{ id: 'G', description: 'Grant' }],
+    },
+  }, 'x');
+  assert.deepEqual(record.audiences, ['nonprofit']);
+  assert.deepEqual(record.eligibleApplicants, categories.map(category => category.description));
+  assert.equal(record.eligibility, 'Units of local governments');
+  const state = normalizeCaRecord({ PortalID: 3, Title: 'Grant', Status: 'active', ApplicantType: 'Business; Nonprofit', ApplicantTypeNotes: 'Additional requirements', Type: 'Grant' }, 'x', TODAY);
+  assert.deepEqual(state.eligibleApplicants, ['Business', 'Nonprofit']);
+  assert.equal(state.eligibility, 'Additional requirements');
 });
