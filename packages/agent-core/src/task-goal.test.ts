@@ -194,8 +194,10 @@ describe('review findings', () => {
 describe('keyless discovery selection', () => {
   const discover = async (userMessage: string, pages: Array<[string, string]>, browserTask?: string) => {
     const read: string[] = [];
+    const queries: string[] = [];
     let current = '';
     const call = async (name: string, args: Record<string, unknown>) => {
+      if (name === 'web_search') queries.push(String(args.query));
       if (name === 'new_tab') current = String(args.url);
       if (name === 'read_page') read.push(current);
       const text = pages.find(([url]) => url === current)?.[1] ?? '';
@@ -206,7 +208,7 @@ describe('keyless discovery selection', () => {
     const reply = await runLocalAgent({ userMessage, browserTask, history: [], systemPrompt: '', apiKey: '', model: 'local', now: new Date('2026-12-22T00:00:00Z'), researchMode: true,
       extraTools: [{ name: 'web_search' }], budget: 100,
       context: { activeTabId: 't1', signal: new AbortController().signal, runtime: {} as never }, onStep: () => {} } as never, call as never);
-    return { reply, read };
+    return { reply, read, queries };
   };
 
   it('keeps reading past rejected pages to find qualifying options', async () => {
@@ -472,6 +474,24 @@ describe('keyless discovery selection', () => {
     const { reply, read } = await discover('Compare ' + urls.join(' and '), urls.map(url => [url, 'School grants. Applications closed. Applications were due November 1, 2026.']), 'compare_grants');
     expect(read).toHaveLength(2);
     expect(reply).not.toContain('None qualified');
+  });
+  it.each([
+    ['Find upcoming grants for schools', 'School grant opportunity is forecasted. Applications are due March 1, 2027.', 'Forecast: not open yet'],
+    ['Find recurring grants for schools', 'School grants are awarded annually. Applications were due November 1, 2026.', 'Recurring: latest round closed'],
+  ])('honors explicitly requested future status in Find grants: %s', async (request, text, label) => {
+    const { reply, queries } = await discover(request, [['https://issuer.example.org/notice', text]], 'find_grants');
+    expect(queries[0]).not.toMatch(/^open /i);
+    expect(reply).toContain(label);
+    expect(reply).toContain('issuer.example.org/notice');
+  });
+  it('explicit open-only takes priority over upcoming language in Find grants', async () => {
+    const { reply } = await discover('Find currently open upcoming grants for schools', [['https://issuer.example.org/notice', 'School grant opportunity is forecasted. Applications are due March 1, 2027.']], 'find_grants');
+    expect(reply).not.toContain('issuer.example.org/notice');
+  });
+  it('does not transmit Unicode personal identifiers or schemeless credential-bearing paths in a guided search', async () => {
+    const { queries } = await discover('Find workforce grants for Seattle clinics; my SSN is １２３４５６７８９; SSN 123\u200b45\u200b6789; www.issuer.test/form?token=secret123', [], 'find_grants');
+    expect(queries[0]).toContain('workforce grants for Seattle clinics');
+    expect(queries[0]).not.toMatch(/123|6789|１２３|６７８９|token|secret|issuer\.test|\bSSN\b/i);
   });
   it('defaults Find grants task to open grants, not procurement', async () => {
     const { reply } = await discover('California workforce', [

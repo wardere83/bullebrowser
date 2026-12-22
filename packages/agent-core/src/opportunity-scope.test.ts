@@ -779,3 +779,45 @@ it('requires an affirmative forgiveness promise, not a denial, across funding ca
   expect(fullyForgivable('Interest-free loans are available. We do not offer any fully forgivable loans.')).toBe(false);
   expect(fullyForgivable('Fully forgivable loan after inspection. We do not offer ordinary loans.')).toBe(true);
 });
+
+it.each([
+  'my SSN is １２３４５６７８９',
+  '１２３４５６７８９',
+  '１２３\u200b４５\u202e６７８９',
+  'SSN: ١٢٣٤٥٦٧٨٩',
+  'my SSN is 123\u200b45\u200b6789',
+  'SSN: １２３－４５－６７８９',
+  'SSN 123\u206045\uFEFF6789',
+  'ｍｙ ＳＳＮ: １２３‑４５‑６７８９',
+  'SSN １２３\u200b４５\u200b６７８９ and SSN 123\u200d45\u200c6789',
+  'www.issuer.test/form?token=secret123',
+  'issuer.test/private/path?token=secret123#privatefragment',
+  'issuer.test?token=secret123',
+  'www．issuer．test／form？token＝secret123',
+])('normalizes and removes private data before the actual public search: %s', async identifier => {
+  const request = 'Find workforce grants for clinics in Seattle, ' + identifier;
+  expect(fundingTopic(request)).toContain('workforce grants for clinics in Seattle');
+  let outgoing = '';
+  const tool = webSearchTool({ apiKey: 'fixture', fetch: async (url) => {
+    outgoing = new URL(String(url)).searchParams.get('q') ?? '';
+    return Response.json({ web: { results: [] } });
+  } });
+  await tool.execute({ query: request });
+  expect(outgoing).toContain('workforce grants for clinics in Seattle');
+  expect(outgoing).not.toMatch(/\p{Nd}|secret|privatefragment|issuer\.test|token=|\bSSN\b/iu);
+});
+it('preserves a bare public domain and ordinary geography and funding amount', () => {
+  expect(fundingTopic('Find grants for Seattle clinics at issuer.test up to $50,000')).toContain('issuer.test');
+  expect(fundingTopic('Find grants for Seattle clinics at issuer.test up to $50,000')).toContain('Seattle clinics');
+});
+
+it.each(['Ｆｉｎｄ ｇｒａｎｔｓ', 'Find gra\u200bnts'])('detects funding before redacting a Unicode search: %s', async goal => {
+  let outgoing = '';
+  const tool = webSearchTool({ apiKey: 'fixture', fetch: async url => {
+    outgoing = new URL(String(url)).searchParams.get('q') ?? '';
+    return Response.json({ web: { results: [] } });
+  } });
+  await tool.execute({ query: goal + ' for Seattle clinics; SSN １２３４５６７８９' });
+  expect(outgoing).toContain('Seattle clinics');
+  expect(outgoing).not.toMatch(/\p{Nd}|\bSSN\b/iu);
+});

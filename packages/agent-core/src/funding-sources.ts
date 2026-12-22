@@ -472,6 +472,7 @@ export function isFundingDiscoveryTask(request: string): boolean {
 }
 
 export function isFundingDiscoveryRequest(request: string): boolean {
+  request = normalizeFundingSearchText(request);
   // Comparing software is ordinary research, not finding an actual award.
   if (/\b(?:compare|review|what is|alternatives to)\b/i.test(request)
     && /\b(?:grant[- ](?:search|writing|management)\s+(?:software|platforms?|tools?)|instrumentl|grantable)\b/i.test(request)) return false;
@@ -537,8 +538,8 @@ function removeLabeledPrivateValues(text: string): string {
       while (end < value.length && /\s|:|=|#/.test(value[end]!)) end++;
     }
     const numberStart = end;
-    while (end < value.length && /[\d\s+().‐‑‒–—−-]/.test(value[end]!)) end++;
-    if (/\d/.test(value.slice(numberStart, end))) {
+    while (end < value.length && /[\p{Nd}\s+().‐‑‒–—−-]/u.test(value[end]!)) end++;
+    if (/\p{Nd}/u.test(value.slice(numberStart, end))) {
       value = `${value.slice(0, match.index)}${value.slice(end)}`;
       label.lastIndex = 0;
     }
@@ -546,12 +547,20 @@ function removeLabeledPrivateValues(text: string): string {
   return value;
 }
 
+function normalizeFundingSearchText(request: string): string {
+  return request.normalize('NFKC').replace(/[\p{Cf}\u034F\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu, '');
+}
+
 export function fundingTopic(request: string): string {
-  return removeLabeledPrivateValues(request)
+  // Canonicalize compatibility digits and remove invisible formatting
+  // before inspecting private values. Otherwise separators can hide a
+  // labeled number, and normalizing the final query would expose it later.
+  const normalized = normalizeFundingSearchText(request);
+  return removeLabeledPrivateValues(normalized)
     .replace(/\b(?:(?:my|our)\s+(?:email|e-mail|phone|ein|tax id|password|account number)(?:\s+address)?(?:\s+is\b|\s*[:=])?|(?:email|e-mail|phone|ein|tax id|password|account number)(?:\s+address)?(?:\s+is\b|\s*[:=]))(?:\s*\S+)?/gi, ' ')
     // Unlabeled SSNs look like nine digits, with or without separators.
     // Redact conservatively before truncating a public funding query.
-    .replace(/\S+@\S+|https?:\/\/\S+|\b\d{2}-\d{7}\b|\b\d{3}[\s.‐‑‒–—−-]+\d{2}[\s.‐‑‒–—−-]+\d{4}\b|\b\d{9,10}\b|\b\d{3}[ .-]\d{3}[ .-]\d{4}\b/gi, ' ')
+    .replace(/\S+@\S+|https?:\/\/\S+|\b(?:[a-z0-9](?:[a-z0-9-]{0,62})\.)+[a-z]{2,63}(?::\d{1,5})?(?:[/?#]\S*)|\b\d{2}-\d{7}\b|\b\d{3}[\s.‐‑‒–—−-]+\d{2}[\s.‐‑‒–—−-]+\d{4}\b|\b\d{9,10}\b|\b\d{3}[ .-]\d{3}[ .-]\d{4}\b/gi, ' ')
     .replace(/\b(?:and |then )?(?:show|give|tell|list|include|provide|save|summari[sz]e|draft|write|rank|explain|return|send)\s+(?:me |us )?(?:the |a |their )?(?:application links?|deadlines?|links?|results?|proposals?|summary|table|next steps?|them|these|how to apply)(?:\s+(?:and|with)\s+(?:the |their )?(?:application links?|deadlines?|links?|amounts?|eligibility|summary))?\b/gi, ' ')
     .replace(/^\s*(?:(?:please|hi|hello|hey)[,\s]+)?(?:(?:could|can|would|will) you\s+(?:please\s+)?)?(?:help (?:me|us)\s+(?:to\s+)?)?(?:please\s+)?(?:find|search(?: the web)?(?: for)?|look for|show me|get me|locate|identify|i(?:'m| am) looking for|i (?:need|want)(?: to find)?|we (?:need|want)(?: to find)?)\s+(?:me |us )?/i, '')
     .replace(/\s+that (?:we|i) can apply for\b/gi, ' ')

@@ -380,7 +380,9 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     const instruments = requestedFundingInstruments(message);
     if (input.browserTask === 'find_grants' && !/\b(?:bids?|rfps?|rfqs?|procurement|contracts?|solicitations?|sources sought)\b/i.test(message)) instruments.procurement = false;
     const topic = discovery ? fundingTopic(message) || 'funding opportunities' : message;
-    const query = input.browserTask === 'find_grants' ? `open grants funding ${topic}`
+    const requestedFuture = /\b(?:forecast(?:ed|s)?|upcoming|future|recurring|annual)\s+(?:grants?|funding|opportunities?|solicitations?|bids?|rounds?|cycles?)\b|\b(?:next\s+(?:round|cycle)|sources\s+sought|pre-?solicitations?)\b/i.test(message);
+    const openOnly = (input.browserTask === 'find_grants' && !requestedFuture) || /\b(?:currently|now|only)\s+open\b(?!\s+to\b)|\bopen\s+(?:now|only|grants?|opportunities?|bids?|funding)\b(?!\s+to\b)|\bactive\s+(?:grants?|opportunities?|bids?)\b/i.test(message);
+    const query = input.browserTask === 'find_grants' ? `${openOnly ? 'open ' : ''}grants funding ${topic}`
       : input.browserTask === 'research_funder' ? `${topic} official grants programs eligibility`
       : input.browserTask === 'compare_grants' ? `grants funding eligibility ${topic}` : discovery ? focusedSearchQuery(topic) : focusedSearchQuery(message);
     if (exploring && explicitUrls[0]) await run('navigate', { url: explicitUrls[0] });
@@ -407,8 +409,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
         } catch { /* Ignore unusable links. */ }
       }
       const options: Array<{ id: string; url: string; title: string; text: string; evidence: string[]; statusLabel?: string }> = [];
-      const openOnly = input.browserTask === 'find_grants' || /\b(?:currently|now|only)\s+open\b(?!\s+to\b)|\bopen\s+(?:now|only|grants?|opportunities?|bids?|funding)\b(?!\s+to\b)|\bactive\s+(?:grants?|opportunities?|bids?)\b/i.test(message);
-      const requestedFuture = /\b(?:forecast(?:ed|s)?|upcoming|future|recurring|annual)\s+(?:grants?|funding|opportunities?|solicitations?|bids?|rounds?|cycles?)\b|\b(?:next\s+(?:round|cycle)|sources\s+sought|pre-?solicitations?)\b/i.test(message);
+
       const readUrls = new Set<string>();
       let firstReadTab: string | undefined;
       const ranked = [...candidates].sort((a, b) => b[1] - a[1]).slice(0, 10);
