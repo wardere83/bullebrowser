@@ -118,7 +118,17 @@ export function GrantDashboard({
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(ACCESS_KEY);
-      if (saved) setAccess({ ...DEFAULT_ACCESS, ...(JSON.parse(saved) as Partial<Access>) });
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<Record<keyof Access, unknown>>;
+        setAccess({
+          textSize:
+            parsed.textSize === 'large' || parsed.textSize === 'largest'
+              ? parsed.textSize
+              : 'standard',
+          highContrast: parsed.highContrast === true,
+          reduceMotion: parsed.reduceMotion === true,
+        });
+      }
     } catch {
       // Storage can be blocked; the defaults still work.
     }
@@ -202,7 +212,7 @@ export function GrantDashboard({
 
   const copy = AUDIENCE_COPY[audience];
   const refreshed = data ? formatDate(data.generatedAt.slice(0, 10)) : '';
-  const sourceProblems = data?.sources.filter((s) => s.status === 'carried') ?? [];
+  const sourceProblems = data?.sources.filter((s) => s.status !== 'refreshed') ?? [];
 
   return (
     <div
@@ -298,8 +308,8 @@ export function GrantDashboard({
         {sourceProblems.length > 0 && (
           <div className="mb-6 rounded-xl border border-[#E8D833] bg-white p-4 text-sm">
             <p className="font-semibold">
-              {sourceProblems.map((s) => s.name).join(', ')} did not refresh in the latest update.
-              The listings shown are from the last successful update.
+              {sourceProblems.map((s) => s.name).join(', ')} did not refresh in full in the latest
+              update. The listings shown are from the last successful update.
             </p>
           </div>
         )}

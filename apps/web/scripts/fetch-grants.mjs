@@ -52,15 +52,42 @@ export function isExpired(deadline, today) {
   return Boolean(deadline) && deadline < today;
 }
 
+const NAMED_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  ndash: '–',
+  mdash: '—',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  hellip: '…',
+};
+
+const decodeEntities = (text) =>
+  text
+    .replace(/&#x([0-9a-f]+);/gi, (m, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (m, dec) => String.fromCodePoint(Number(dec)))
+    .replace(/&([a-z]+);/gi, (m, name) => NAMED_ENTITIES[name.toLowerCase()] ?? m);
+
 const stripTags = (value) =>
-  String(value ?? '')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&quot;/g, '"')
+  decodeEntities(String(value ?? '').replace(/<[^>]*>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim();
+
+/** Only web links are kept; anything else from the feed falls back to the source home page. */
+const safeUrl = (value, fallback) => {
+  try {
+    const url = new URL(String(value ?? '').trim());
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : fallback;
+  } catch {
+    return fallback;
+  }
+};
 
 const clip = (value, length) => {
   const text = stripTags(value);
@@ -214,6 +241,7 @@ async function fetchGrantsGov(today, fetchedAt, deadlineAt, previousById) {
     return !isExpired(close, today);
   });
   const out = [];
+  const settled = new Set();
   let index = 0;
   const worker = async () => {
     while (index < live.length && Date.now() < deadlineAt) {
@@ -221,22 +249,24 @@ async function fetchGrantsGov(today, fetchedAt, deadlineAt, previousById) {
       index += 1;
       try {
         const record = await postJson(GG_RECORD, { opportunityId: Number(hit.id) }, 2);
+        settled.add(`gg-${hit.id}`);
         const grant = normalizeGgRecord(record?.data, fetchedAt);
         if (!grant) continue;
         if (isExpired(grant.deadline, today)) continue;
         if (grant.archiveDate && isExpired(grant.archiveDate, today)) continue;
         out.push(grant);
       } catch {
-        // One listing that cannot be read is left out; the rest still count.
+        // Not settled: the last copy of this listing is carried below.
       }
     }
   };
   await Promise.all(Array.from({ length: GG_CONCURRENCY }, worker));
   // Listings not read this run (failed detail request or out of time) keep their last copy.
-  const got = new Set(out.map((g) => g.id));
+  // Only listings that were never read this run (failed request or out of time) keep their last copy.
   const kept = live
+    .filter((hit) => !settled.has(`gg-${hit.id}`))
     .map((hit) => previousById.get(`gg-${hit.id}`))
-    .filter((g) => g && !got.has(g.id));
+    .filter(Boolean);
   return { grants: [...out, ...kept], found: live.length, kept: kept.length };
 }
 
@@ -275,7 +305,7 @@ export function normalizeCaRecord(row, fetchedAt, today) {
     status: row.Status === 'forecasted' ? 'forecast' : 'open',
     archiveDate: null,
     number: clip(row.GrantID || '', 120),
-    url: row.GrantURL || row.AgencyURL || 'https://www.grants.ca.gov/',
+    url: safeUrl(row.GrantURL || row.AgencyURL, 'https://www.grants.ca.gov/'),
     eligibility: clip(row.ApplicantTypeNotes || row.ApplicantType, 420),
     fetchedAt,
   };

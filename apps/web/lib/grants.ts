@@ -111,9 +111,13 @@ export function formatMoney(n: number): string {
 }
 
 /** Removes anything whose closing date, or archive date, is before `today`. */
+/** Listings open on `today`: posted, not past their deadline, not archived. Forecasts are excluded. */
 export function openOnly(grants: Grant[], today: string): Grant[] {
   return grants.filter(
-    (g) => (!g.deadline || g.deadline >= today) && (!g.archiveDate || g.archiveDate >= today),
+    (g) =>
+      g.status === 'open' &&
+      (!g.deadline || g.deadline >= today) &&
+      (!g.archiveDate || g.archiveDate >= today),
   );
 }
 
