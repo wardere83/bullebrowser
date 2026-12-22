@@ -596,3 +596,22 @@ it.each([
   expect(result.checks.geographicExclusion).toBe(excluded ? true : undefined);
   expect(result.checks.disqualified).toBe(excluded ? true : undefined);
 });
+
+it.each([
+  'Check the state of my eBay bids',
+  'Track my school auction bids',
+  'Check county and auction bids',
+  'Review the state of our game bids',
+  'Track eBay bids for collectibles',
+  'Check my bids for a game on eBay',
+])('does not treat an auction or game as procurement discovery: %s', request => {
+  expect(isFundingDiscoveryRequest(request)).toBe(false);
+  expect(fundingSearchQuery(request, false)).toBe(request);
+});
+
+it.each(['Find city consulting bids', 'Find county translation service bids', 'Find school district transportation bids', 'Find city consulting bids and review my eBay bids'])(
+  'preserves qualified procurement bids with modifiers: %s', request => {
+    expect(isFundingDiscoveryRequest(request)).toBe(true);
+    expect(opportunityScope(request)).toBe('bids');
+  },
+);

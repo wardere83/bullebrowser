@@ -265,6 +265,18 @@ describe('keyless discovery selection', () => {
     ['Find grants for schools', 'RFP for grants management services. Vendors must submit proposals by March 1, 2027.', false],
     ['Find city consulting bids', 'RFPs for school grants. Applications are due March 1, 2027.', false],
     ['Find grants for schools', 'RFPs for school grants. Applications are due March 1, 2027.', true],
+    ['Find grants for schools', 'School grants are available. Apply online at https://issuer.example.org/apply by March 1, 2027.', true],
+    ['Find grants for schools', 'We do not offer grants to individuals. Eligible schools may apply by March 1, 2027.', true],
+    ['Find grants for schools', 'We do not offer grants to individuals. Residents may apply for a library card.', false],
+    ['Find grants for schools', 'No grants are offered to anyone. Eligible schools may apply for a library card.', false],
+    ['Find grants for schools', 'No grants are offered to individuals. Schools may apply by March 1, 2027.', true],
+    ['Find grants for schools', 'Grants are not available to individuals. Eligible schools may apply by March 1, 2027.', true],
+    ['Find grants for schools', 'We do not offer grants to individuals, eligible schools may apply by March 1, 2027.', true],
+    ['Find grants for schools', 'We do not offer grants to individuals. Individuals may apply for a library card.', false],
+    ['Find grants for schools', 'No grants are offered to individuals or schools. Eligible schools may apply by March 1, 2027.', false],
+    ['Find grants for schools', 'Individuals are not eligible for grants. Schools may apply by March 1, 2027.', true],
+    ['Find grants for schools', 'Individuals are not eligible for grants. Residents may apply for a library card.', false],
+    ['Find grants for schools', 'School grants are available. Apply at https://issuer.example.org/loan/application by March 1, 2027.', true],
     ['Find grants and fully forgivable loans for employers', 'School grants. Eligible schools may apply by March 1, 2027.', true],
     ['Find grants and fully forgivable loans for employers', 'Eligible employers may apply for a fully forgivable loan if five jobs are retained.', true],
     ['Find grants for schools', 'School grants are available, with no matching award requirement. Eligible schools may apply.', true],
@@ -317,6 +329,21 @@ describe('keyless discovery selection', () => {
     expect(reply).not.toContain('Potential opportunities');
   });
 
+  it('retains valid application evidence without displaying URL tokens or paths', async () => {
+    const { reply } = await discover('Find grants for schools', [
+      ['https://issuer.example.org/notice', 'School grants are available. Apply online at https://issuer.example.org/apply?token=private123 by March 1, 2027.'],
+    ]);
+    expect(reply).toContain('Potential opportunities');
+    expect(reply).toContain('March 1, 2027');
+    expect(reply).not.toContain('private123');
+    expect(reply).not.toContain('issuer.example.org/apply');
+  });
+  it('does not mistake an application URL path for a funding offer', async () => {
+    const { reply } = await discover('Find grants for schools', [
+      ['https://issuer.example.org/notice', 'Residents can apply for a library card at https://issuer.example.org/grants/account.'],
+    ]);
+    expect(reply).not.toContain('Potential opportunities');
+  });
   it('selects a matching notice rather than an unrelated result', async () => {
     const { reply, read } = await discover('Find grants for schools', [
       ['https://issuer.example.org/transport', 'Request for Proposals: school transport. Eligible vendors must submit by March 1, 2027. Award notification follows. Applications open now.'],

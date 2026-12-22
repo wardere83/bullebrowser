@@ -6,7 +6,7 @@ import { AGENT_IDENTITY, protectAssistantIdentity } from './product-identity.js'
 import { FUNDING_SCREENS, applyTerminology } from './terminology.js';
 import { isBlockedDestination } from './destinations.js';
 import { sourceDisplayUrl } from './source-display-url.js';
-import { affirmativeFundingText, fundingOfferMatchesScope, forgivableLoanOnly, fullyForgivable, fundingTopic, hasFinancing, opportunityScope, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant } from './funding-sources.js';
+import { fundingOfferMatchesScope, forgivableLoanOnly, fullyForgivable, fundingTopic, hasFinancing, opportunityScope, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant } from './funding-sources.js';
 import { asksAboutSuppliedText, requestIntent } from './intent.js';
 import { focusedSearchQuery, taskGoal } from './task-goal.js';
 import { assessDeadline, assessMatch, dateValues, preparationChecklist, trustedEvidence } from './funding-verify.js';
@@ -104,7 +104,18 @@ function keywords(text: string): string[] {
 }
 
 /** Page text shown as text: no image, link or other Markdown the page wrote. */
-export function plainMarkdown(text: string): string {
+export /** Links are data, not evidence to navigate or expose; preserve the issuer's
+ * application sentence while omitting the supplied URL, including private
+ * query strings or fragments. Replace before sentence splitting/classifying
+ * so URL paths alone cannot manufacture a funding or deadline keyword. */
+function redactEvidenceLinks(text: string): string {
+  return text.replace(/\b(?:https?:\/\/|www\.)[^\s<>"']+/gi, value => {
+    const punctuation = value.match(/[.!?;]+$/)?.[0] ?? '';
+    return '[link omitted]' + punctuation;
+  });
+}
+
+function plainMarkdown(text: string): string {
   return text.replace(/[\\`*_{}[\]()#+!|<>~]/g, (character) => `\\${character}`);
 }
 
@@ -411,23 +422,22 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
             readUrls.add(sourceUrl);
             firstReadTab ??= String(tab.id);
             const content = String(page.text);
+            const trusted = redactEvidenceLinks(trustedEvidence(content).text);
             if (discovery && (isGrantSearchService(sourceUrl) || !sourceUrl.startsWith('https://') || sourceDisplayUrl(sourceUrl)?.href !== sourceUrl ||
-                (!funderResearch && (ordinaryFinancing(content) ||
+                (!funderResearch && (ordinaryFinancing(trusted) ||
                 // A grant packaged with a loan is listed only when the page says the grant stands alone.
-                (/\bgrants?\b/i.test(content) && hasFinancing(content) && !separateGrant(content) && !fullyForgivable(content)))))) continue;
+                (/\bgrants?\b/i.test(trusted) && hasFinancing(trusted) && !separateGrant(trusted) && !fullyForgivable(trusted)))))) continue;
             // Evidence only from a page that offers funding or a procurement; a library-card page does not.
             // Sanitized text only, and an affirmative offer matching the request:
             // "We do not offer grants" is not one; an unrelated bid is not a grant.
-            const trusted = trustedEvidence(content).text;
-            const affirmative = affirmativeFundingText(trusted);
-            const offers = fundingOfferMatchesScope(affirmative, scope);
+            const offers = fundingOfferMatchesScope(trusted, scope);
             const fullForgiveness = fullyForgivable(trusted);
             if (loanOnly && !fullForgiveness) continue;
             const evidence = discovery && !funderResearch && offers ? trusted.split(/\n+|(?<=[.!?])\s+/)
               .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
                 /\b(?:apply|applications?|deadline|eligible|eligibility|closes?|matching funds|awards?|submit(?: by| proposals?| bids?)?|proposals?|bids? due|due by|(?:applications?|proposals?|submissions?) (?:are )?due|open to)\b/i.test(line) &&
                 !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) &&
-                (!hasFinancing(line) || (fullForgiveness && (fullyForgivable(line) || (/\b(?:this|the|that) loan\b/i.test(line) && !ordinaryFinancing(line))))) && (!hasFinancing(content) || fullForgiveness || /\bgrants?\b/i.test(line))).slice(0, 3) : [];
+                (!hasFinancing(line) || (fullForgiveness && (fullyForgivable(line) || (/\b(?:this|the|that) loan\b/i.test(line) && !ordinaryFinancing(line))))) && (!hasFinancing(trusted) || fullForgiveness || /\bgrants?\b/i.test(line))).slice(0, 3) : [];
             // Unqualified pages remain open and count as read, but cannot
             // fill the six-option cap or outrank a matching opportunity.
             if (findingOptions && !evidence.length) continue;
