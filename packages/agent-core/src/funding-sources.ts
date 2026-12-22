@@ -332,7 +332,7 @@ export function ordinaryFinancing(text: string): boolean {
   return REPAYMENT_TERMS.test(value) || NOT_FULL.some((pattern) => pattern.test(value));
 }
 
-const FORGIVENESS_STATEMENT = /\b(?:fully|100 ?%|one hundred percent|completely|entirely) forgivable loans?\b|\bloans?\b[^.;]{0,60}\b(?:fully|100 ?%|completely|entirely) (?:forgivable|forgiven)\b|\bforgiven in (?:full|its entirety)\b|\b(?:full|100 ?%) (?:loan )?forgiveness\b|\b(?:100\s?%|one hundred percent)\s+(?:of\s+(?:the\s+)?(?:loan|principal|balance|amount)\s+)?(?:(?:is|will be|shall be)\s+)?forgiven\b|\b(?:entire|whole|full) (?:loan|balance|principal)\s+(?:is|will be|was|shall be)\s+forgiven\b|\b(?:loan|principal|balance)\b[^.;]{0,60}\bconverts?\s+(?:in full|entirely|completely)\s+(?:in)?to\s+a\s+grant\b/i;
+const FORGIVENESS_STATEMENT = /\b(?:fully|100 ?%|one hundred percent|completely|entirely) forgivable loans?\b|\bloans?\b[^.;]{0,60}\b(?:fully|100 ?%|completely|entirely) (?:forgivable|forgiven)\b|\b(?:loans?|principal|balance)\s+(?:is|are|will be|shall be)\s+forgiven\s+(?:entirely\b|completely\b|100\s?%(?![\d.])|one hundred percent\b)|\bforgiven in (?:full|its entirety)\b|\b(?:full|100 ?%) (?:loan )?forgiveness\b|\b(?:100\s?%|one hundred percent)\s+(?:of\s+(?:the\s+)?(?:loan|principal|balance|amount)\s+)?(?:(?:is|will be|shall be)\s+)?forgiven\b|\b(?:entire|whole|full) (?:loan|balance|principal)\s+(?:is|will be|was|shall be)\s+forgiven\b|\b(?:loan|principal|balance)\b[^.;]{0,60}\bconverts?\s+(?:in full|entirely|completely)\s+(?:in)?to\s+a\s+grant\b/i;
 
 // Statements that make the forgiveness less than the whole principal of a
 // standalone loan. Only words about the forgiveness itself count; a deadline

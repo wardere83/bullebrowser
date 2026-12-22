@@ -201,6 +201,19 @@ describe('review findings on the verifier', () => {
     expect(assessDeadline(base + 'Application deadline:\nMarch 15, 2027', today)).toMatchObject({ status: 'open', date: '2027-03-15' });
   });
 
+
+  it('does not substitute another explicitly qualified round deadline', () => {
+    const next = 'School grants are available. Applications are open. Next application deadline: March 1, 2027.';
+    const other = ' Application deadline for the 2028 round: March 1, 2028.';
+    expect(assessDeadline(next + other, today).date).toBe('2027-03-01');
+    expect(verify(next + other, { category: 'grant', deadline: 'March 1, 2027' })).toMatchObject({ decision: 'include', deadline: '2027-03-01' });
+    const same = ' Application deadline for the 2027 round: March 1, 2027.';
+    expect(currentRoundEvidence(next + same, today)).toContain(same.trim());
+    expect(currentRoundEvidence('School grants are available. Applications are open.' + other, today)).toContain(other.trim());
+    const explicit = '2027 round: School grants are available. Applications are open. Application deadline: March 1, 2027.';
+    expect(assessDeadline(explicit + other, today).date).toBe('2027-03-01');
+  });
+
   it('rejects archived amounts while retaining current round evidence for the claimed award', () => {
     const rounds = 'School grants are available.\n2027 round: Grants of $5,000. Applications due March 1, 2027.\n2026 round: Grants of $30,000. Applications due March 1, 2026.';
     expect(verify(rounds, { category: 'grant', amount: '$30,000' }).reason).toBe('amount_not_in_source');
@@ -221,6 +234,19 @@ describe('review findings on the verifier', () => {
     expect(verify(positive + ' Principal must be repaid monthly.', candidate).decision).toBe('exclude');
     expect(verify(positive + ' If inspection fails, the loan must be repaid.', candidate).decision).toBe('include');
     expect(verify(positive, candidate).decision).toBe('include');
+  });
+
+
+  it.each([
+    ['The loan is forgiven entirely after five years.', 'include'],
+    ['The principal is forgiven completely after five years.', 'include'],
+    ['The loan is forgiven 100% after five years.', 'include'],
+    ['The loan may be forgiven entirely after five years.', 'exclude'],
+    ['The loan is not forgiven completely after five years.', 'exclude'],
+    ['The loan is forgiven 50% after five years.', 'exclude'],
+    ['The loan is forgiven entirely after five years. Principal must be repaid monthly.', 'exclude'],
+  ])('validates postfix forgiveness before saving: %s', (terms, expected) => {
+    expect(verify('Main Street Loan. ' + terms, { category: 'forgivable_loan', program: 'Main Street Loan', forgiveness: 'Forgiven after five years' }).decision).toBe(expected);
   });
 
   it('refuses an expired solicitation even when it recurs', () => {

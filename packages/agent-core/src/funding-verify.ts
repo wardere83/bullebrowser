@@ -407,8 +407,18 @@ export function currentRoundEvidence(text: string, today: Date): string {
   // not a separate round. Use the same explicit-history filter in year blocks.
   const nextDeadline = (part: string) => /^(?:the\s+)?next\s+(?:application\s+|submission\s+|response\s+)?deadline\b/i.test(part) &&
     !/\b(?:for|of)\s+(?:the\s+)?(?:next|future|upcoming|20\d{2})\s+(?:round|cycle|competition)\b/i.test(part);
-  const removeOtherRounds = (lines: string[]) => {
-    const current = lines.filter(part => nextDeadline(part) || !(otherRound.test(part) && (statusOrDate.test(part) || moneyValues(part).length > 0 || /\b(?:upcoming|future|forthcoming)\s+funding\b/i.test(part))));
+  const qualifiedRoundYear = (part: string) => part.match(/\b(?:for|of)\s+(?:the\s+)?(20\d{2})\s+(?:round|cycle|competition)\b/i)?.[1];
+  const removeOtherRounds = (lines: string[], selectedYear?: number) => {
+    // A distinct year attached to the deadline identifies a round, even when
+    // the qualifier follows the application label. Prefer an explicit round
+    // heading; otherwise use the unique, unqualified next deadline as the
+    // current window's year. Never infer from the clock or an award date.
+    const headings = new Set(lines.map(part => part.match(/^(?:the\s+)?(?:current\s+)?(20\d{2})\s+(?:grant\s+|funding\s+)?(?:round|cycle)\b/i)?.[1]).filter(Boolean));
+    const nextYears = new Set(lines.filter(nextDeadline).flatMap(part => dateValues(part).map(date => date.slice(0, 4))));
+    const currentYear = selectedYear === undefined
+      ? (headings.size === 1 ? [...headings][0] : headings.size === 0 && nextYears.size === 1 ? [...nextYears][0] : undefined)
+      : String(selectedYear);
+    const current = lines.filter(part => !(currentYear && qualifiedRoundYear(part) && qualifiedRoundYear(part) !== currentYear && statusOrDate.test(part))).filter(part => nextDeadline(part) || !(otherRound.test(part) && (statusOrDate.test(part) || moneyValues(part).length > 0 || /\b(?:upcoming|future|forthcoming)\s+funding\b/i.test(part))));
     const actionable = current.filter(part => !UNOPENED.test(part) && !unrelatedFundingApplication(part));
     return current.some(part => currentExplicit.test(part) && !unrelatedFundingApplication(part)) ||
       (actionable.some(part => activeOffer.test(part)) && actionable.some(part => application.test(part))) ? current : lines;
@@ -432,7 +442,7 @@ export function currentRoundEvidence(text: string, today: Date): string {
     if (assessDeadlineScoped(chosen[1].join('\n'), today).status === 'forecast') {
       chosen = sorted.find(([, parts]) => ['open', 'rolling'].includes(assessDeadlineScoped(parts.join('\n'), today).status)) ?? chosen;
     }
-    return removeOtherRounds([...shared, ...chosen[1], ...global]).join('\n');
+    return removeOtherRounds([...shared, ...chosen[1], ...global], chosen[0]).join('\n');
   }
   return removeOtherRounds(pieces).join('\n');
 }

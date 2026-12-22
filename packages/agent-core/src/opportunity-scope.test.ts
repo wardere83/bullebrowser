@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { forgivenessCondition, fullyForgivable, fundingQueryKind, fundingSearchQuery, fundingTopic, hasFinancing, isFundingDiscoveryRequest, opportunityScope, ordinaryFinancing, separateGrant } from './funding-sources.js';
+import { forgivenessCondition, fullyForgivable, fundingOfferKinds, fundingQueryKind, fundingSearchQuery, fundingTopic, hasFinancing, isFundingDiscoveryRequest, opportunityScope, ordinaryFinancing, separateGrant } from './funding-sources.js';
 import { grantFromInput, grantTools } from './grants.js';
 import { webSearchTool } from './search.js';
 
@@ -830,4 +830,19 @@ it.each([
   ['The loan converts in full to a grant after five years but the principal must be repaid.', false],
 ])('checks normalized retained loan terms and conversion: %s', (terms, expected) => {
   expect(fullyForgivable(terms)).toBe(expected);
+});
+
+it.each([
+  ['The loan is forgiven entirely after five years.', true],
+  ['The principal is forgiven completely after five years.', true],
+  ['The loan is forgiven 100% after five years.', true],
+  ['The loan will be forgiven one hundred percent after five years.', true],
+  ['The loan may be forgiven entirely after five years.', false],
+  ['The loan is not forgiven completely after five years.', false],
+  ['The loan is forgiven only 50% after five years.', false],
+  ['The loan is forgiven 100% after five years. Principal must be repaid monthly.', false],
+  ['The interest is forgiven entirely after five years.', false],
+])('requires a full principal promise even with postfix modifiers: %s', (terms, expected) => {
+  expect(fullyForgivable(terms)).toBe(expected);
+  expect(fundingOfferKinds(terms).forgivableLoan).toBe(expected);
 });
