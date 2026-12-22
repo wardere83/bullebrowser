@@ -11,6 +11,10 @@ on:
       - 'packages/brand-tokens/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/deploy-web.yml'
+  # Grant listings are refreshed daily, so the site is rebuilt each day and
+  # expired grants drop out of the published data.
+  schedule:
+    - cron: '23 6 * * *'
   # Desktop releases dispatch this after all release assets finish uploading,
   # so the download manifest includes the newly published installers.
   workflow_dispatch:
@@ -49,6 +53,12 @@ jobs:
 
       - name: Type-check
         run: pnpm --filter @bullebrowser/web typecheck
+
+      # Collects open U.S. grants from Grants.gov and the California Grants
+      # Portal (free public data, no key) and drops closed ones. A source that
+      # does not answer keeps its last listings; the build still runs.
+      - name: Refresh grant listings
+        run: node apps/web/scripts/fetch-grants.mjs
 
       # Served at the custom domain bullebrowser.com — apps/web/public/CNAME
       # carries the domain into the published artifact and the DNS is pointed

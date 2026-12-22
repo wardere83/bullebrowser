@@ -12,6 +12,7 @@ export const TRANSLATE_SECTION_NAMES: boolean = false;
 export const SECTIONS = {
   home: { href: '/', name: 'Home', key: 'nav.home' },
   app: { href: '/features', name: 'About the app', key: 'nav.app' },
+  grants: { href: '/grants/', name: 'Grants', key: 'nav.grants' },
   guides: { href: '/install', name: 'Guides', key: 'nav.guides' },
   download: { href: '/download', name: 'Download', key: 'nav.download' },
   about: { href: '/about', name: 'About', key: 'nav.about' },
