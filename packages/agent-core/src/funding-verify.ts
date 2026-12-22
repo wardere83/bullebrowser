@@ -43,7 +43,7 @@ export type ExclusionReason =
 
 export interface EligibilityResult { status: 'eligible' | 'ineligible' | 'unverified'; reasons: string[]; applicantTypes: ApplicantType[]; excludedTypes: ApplicantType[] }
 export interface MatchResult { required: boolean | null; ratio?: string }
-export interface DeadlineResult { status: OpportunityStatus; date?: string; amended: boolean; dates: string[] }
+export interface DeadlineResult { status: OpportunityStatus; date?: string; amended: boolean; dates: string[]; closingEvidence?: string }
 export interface ChecklistItem { item: string; evidence: string }
 
 export interface OpportunityCandidate {
@@ -479,34 +479,35 @@ function assessDeadlineScoped(evidence: string, today: Date): DeadlineResult {
   const joined = evidence.replace(/^([^\n\d.!?;]{0,60}\b(?:deadline|due(?:\s+date)?|closes?|closing\s+date|close\s+date|response\s+date|submission\s+date)\b[^\n\d.!?;]{0,20}?):?[^\S\n]*\n+[^\S\n]*(?=(?:\d|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d))/gim, '$1: ');
   const all = sentences(joined);
   const windows = all.map(applicationWindow);
-  const deadlineSentences = all.flatMap((sentence, index) => {
+  const deadlineEntries = all.flatMap((sentence, index) => {
     const window = windows[index];
     if (window) {
       const close = dateValues(window.closing)[0];
       if (!close) return [];
       const amendment = sentence.match(/\bamendment\s+(?:no\.?\s*|#\s*)?\d+/i)?.[0];
-      return [AMENDED.test(sentence) ? (amendment ?? 'Amended') + ': ' + close : close];
+      return [{ sentence, closing: AMENDED.test(sentence) ? (amendment ?? 'Amended') + ': ' + close : close }];
     }
-    return DEADLINE_WORD.test(sentence) && !(UNOPENED.test(sentence) && /\buntil\b/i.test(sentence) && !/\b(?:deadline|due|closes?|closing|submitted|received)\b/i.test(sentence)) && dateValues(sentence).length && (!OTHER_DATE.test(sentence) || APPLICATION_DATE.test(sentence)) ? [sentence] : [];
+    return DEADLINE_WORD.test(sentence) && !(UNOPENED.test(sentence) && /\buntil\b/i.test(sentence) && !/\b(?:deadline|due|closes?|closing|submitted|received)\b/i.test(sentence)) && dateValues(sentence).length && (!OTHER_DATE.test(sentence) || APPLICATION_DATE.test(sentence)) ? [{ sentence, closing: sentence }] : [];
   });
-  const dates = [...new Set(deadlineSentences.flatMap((sentence) => dateValues(sentence)))];
-  const amendedSentences = deadlineSentences.filter((sentence) => AMENDED.test(sentence));
-  const amended = amendedSentences.length > 0;
+  const dates = [...new Set(deadlineEntries.flatMap(entry => dateValues(entry.closing)))];
+  const amendedEntries = deadlineEntries.filter(entry => AMENDED.test(entry.closing));
+  const amended = amendedEntries.length > 0;
   // An amendment supersedes the original date; otherwise the latest stated close governs.
   // The governing amendment is the highest-numbered one, or else the last stated;
   // a later amendment can shorten the window, so the furthest date is not the answer.
   const amendmentNumber = (sentence: string) => Number(sentence.match(/\bamendment\s+(?:no\.?\s*|#\s*)?(\d+)/i)?.[1] ?? 0);
-  const governing = amended ? [...amendedSentences].map((sentence, index) => ({ sentence, index, number: amendmentNumber(sentence) }))
-    .sort((a, b) => a.number - b.number || a.index - b.index).at(-1)!.sentence : '';
+  const governing = amended ? amendedEntries.map((entry, index) => ({ ...entry, index, number: amendmentNumber(entry.closing) }))
+    .sort((a, b) => a.number - b.number || a.index - b.index).at(-1) : undefined;
   const amendedDate = (sentence: string) => {
     const target = sentence.match(/\b(?:to|until|now)\s+(.{0,40})$/i)?.[1];
     const preferred = target ? dateValues(target) : [];
     return (preferred.length ? preferred : dateValues(sentence).slice(-1)).at(-1);
   };
-  const date = amended ? amendedDate(governing) : [...dates].sort().at(-1);
+  const date = governing ? amendedDate(governing.closing) : [...dates].sort().at(-1);
+  const closingEvidence = date ? (governing?.sentence ?? deadlineEntries.find(entry => dateValues(entry.closing).includes(date))?.sentence) : undefined;
   const now = today.toISOString().slice(0, 10);
   const recurring = RECURRING.test(evidence);
-  const result = (status: OpportunityStatus): DeadlineResult => ({ status, ...(date ? { date } : {}), amended, dates });
+  const result = (status: OpportunityStatus): DeadlineResult => ({ status, ...(date ? { date } : {}), amended, dates, ...(closingEvidence ? { closingEvidence } : {}) });
   if (said(CANCELLED, evidence)) return result('cancelled');
   if (said(ENDED, evidence)) return result('closed');
   if (said(UNOPENED, evidence)) {
@@ -514,7 +515,15 @@ function assessDeadlineScoped(evidence: string, today: Date): DeadlineResult {
       dateValues(sentence.slice(sentence.search(/\buntil\b/i))).some(opening => opening >= now));
     return result(said(NOT_YET_OPEN, evidence) || futureOpening || FORECAST.test(evidence) ? 'forecast' : 'closed');
   }
-  const announcedOpening = windows.some(window => {
+  // Apply amendment precedence to the opening boundary independently of
+  // the close: a later closing-only extension cannot revive a superseded
+  // opening date, and an explicit opening-only amendment retains the close.
+  const amendedOpenings = all.map((sentence, index) => ({ sentence, index, window: windows[index], number: amendmentNumber(sentence) }))
+    .filter(entry => entry.window && AMENDED.test(entry.sentence))
+    .sort((a, b) => a.number - b.number || a.index - b.index);
+  const governingOpening = amendedOpenings.at(-1);
+  const effectiveWindows = governingOpening ? [governingOpening.window] : windows;
+  const announcedOpening = effectiveWindows.some(window => {
     if (!window) return false;
     const fullDates = dateValues(window.opening);
     if (fullDates.length) return window.announced ? fullDates[0]! >= now : fullDates[0]! > now;

@@ -9,7 +9,7 @@ import { sourceDisplayUrl } from './source-display-url.js';
 import { matchingFundingEvidence, redactFundingLinks, requestedFundingInstruments, fullyForgivable, fundingTopic, hasFinancing, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant, unrelatedFundingApplication } from './funding-sources.js';
 import { asksAboutSuppliedText, requestIntent } from './intent.js';
 import { focusedSearchQuery, taskGoal } from './task-goal.js';
-import { assessDeadline, assessMatch, currentRoundEvidence, noticeWideStatus, dateValues, preparationChecklist, trustedEvidence } from './funding-verify.js';
+import { assessDeadline, assessMatch, currentRoundEvidence, noticeWideStatus, preparationChecklist, trustedEvidence } from './funding-verify.js';
 
 type Call = (name: string, input: Record<string, unknown>) => Promise<ToolCallOutcome>;
 
@@ -258,8 +258,9 @@ export function explainFundingPage(page: { title?: string; url?: string; text: s
         ?? first(new RegExp(`(?=.*(?:${money.source}))(?!.*(?:${cost.source}))`, 'i'));
     })()],
     // The statement of the governing date: an extension or amendment, not the original.
-    ['Deadline', (deadline.date ? lines.find((line) => dateValues(line).includes(deadline.date!) && /\b(?:deadline|due|closes?|closing|extended|amend\w*|until|through)\b/i.test(line)) : undefined)
-      ?? first(/\b(?:deadline|due|closes?|closing|rolling|accepted (?:until|through))\b/i)],
+    ['Deadline', deadline.date
+      ? (deadline.closingEvidence && deadline.closingEvidence.length < 400 ? deadline.closingEvidence : undefined)
+      : first(/\b(?:deadline|due|closes?|closing|rolling|accepted (?:until|through))\b/i)],
     ['Who can apply', first(/\beligib\w*|\bmay apply\b|\bopen to\b|\bapplicants? must\b|\blimited to\b/i)],
     ['Match', first(/\b(?:match\w*|cost[- ]shar\w*)\b/i)],
     ['How to apply', first(/\b(?:apply|submit\w*|application portal|submission)\b/i)],

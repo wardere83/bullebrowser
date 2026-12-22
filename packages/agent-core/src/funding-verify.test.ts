@@ -300,6 +300,25 @@ describe('review findings on the verifier', () => {
     expect(assessDeadline(future + ' This opportunity is cancelled.', today).status).toBe('cancelled');
   });
 
+
+  it('uses the governing amended opening as well as the governing closing date', () => {
+    const base = 'School grants are available. Eligible schools may apply. ';
+    const future = 'Applications are open from March 1, 2027 through April 1, 2027.';
+    const reopened = ' Amendment 2: Applications are open from December 1, 2026 through March 1, 2027.';
+    expect(assessDeadline(base + future + reopened, today)).toMatchObject({ status: 'open', date: '2027-03-01', amended: true });
+    expect(verify(base + future + reopened, { category: 'grant', deadline: 'March 1, 2027' })).toMatchObject({ decision: 'include', status: 'open', deadline: '2027-03-01' });
+    const past = 'Applications are open from November 1, 2026 through March 1, 2027.';
+    const postponed = ' Amendment 3: Applications are open from March 1, 2027 through April 1, 2027.';
+    expect(assessDeadline(base + past + postponed, today)).toMatchObject({ status: 'forecast', date: '2027-04-01', amended: true });
+    expect(assessDeadline(base + past + postponed + reopened, today)).toMatchObject({ status: 'forecast', date: '2027-04-01', amended: true });
+    expect(assessDeadline(base + future + reopened + ' Amendment 3: Deadline extended to April 1, 2027.', today)).toMatchObject({ status: 'open', date: '2027-04-01' });
+    expect(assessDeadline(base + future + ' Amendment 2: Deadline extended to May 1, 2027.', today)).toMatchObject({ status: 'forecast', date: '2027-05-01' });
+    expect(assessDeadline(base + future + ' Amendment 2: Applications are open from December 1, 2026.', today)).toMatchObject({ status: 'open', date: '2027-04-01' });
+    expect(assessDeadline(base + future + ' Revised: Applications are open from December 1, 2026 through March 1, 2027. Revised: Applications are open from November 1, 2026 through February 1, 2027.', today)).toMatchObject({ status: 'open', date: '2027-02-01' });
+    expect(assessDeadline(base + '2026 round: Amendment 9: Applications are open from March 1, 2027 through April 1, 2027.\n2027 round: ' + past, today)).toMatchObject({ status: 'open', date: '2027-03-01' });
+    expect(assessDeadline(base + future + reopened + ' This opportunity is cancelled.', today).status).toBe('cancelled');
+  });
+
   it('distinguishes future openings, rolling windows and actual next deadlines', () => {
     const base = 'School grants are available. ';
     for (const opening of ['Applications are not open yet.', 'Applications are not open until March 1, 2027.']) {

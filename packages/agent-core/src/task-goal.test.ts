@@ -554,6 +554,20 @@ describe('keyless discovery selection', () => {
     expect(explanation).toContain('Forecast: not open yet.');
     expect(explanation).toContain('April 1, 2027');
   });
+
+  it('qualifies a currently open amended window instead of its superseded future opening', async () => {
+    const body = 'School grants are available. Eligible schools may apply. Applications are open from March 1, 2027 through April 1, 2027. Amendment 2: Applications are open from December 1, 2026 through March 1, 2027.';
+    const { reply } = await discover('Find only currently open grants for schools', [
+      ['https://issuer.example.org/amended', body],
+      ['https://issuer.example.org/postponed', body + ' Amendment 3: Applications are open from March 1, 2027 through April 1, 2027.'],
+    ], 'find_grants');
+    expect(reply).toContain('issuer.example.org/amended');
+    expect(reply).not.toContain('issuer.example.org/postponed');
+    const explanation = explainFundingPage({ text: body }, new Date('2026-12-22'))!;
+    expect(explanation).toContain('Open; the stated deadline is 2027-03-01.');
+    expect(explanation).toContain('**Deadline:** Amendment 2: Applications are open from December 1, 2026 through March 1, 2027.');
+    expect(explanation).not.toContain('**Deadline:** Applications are open from March 1, 2027 through April 1, 2027.');
+  });
   it('does not qualify unverified notices as currently open', async () => {
     const { reply } = await discover('Find only currently open grants for schools', [
       ['https://issuer.example.org/unknown', 'School grants are available. Eligible schools may apply.'],
