@@ -45,6 +45,13 @@ it('searches visibly without a key and filters prohibited or duplicate result UR
   expect(destination.searchParams.get('q')).toBe('school grants official grant program eligibility');
   expect(fetch).not.toHaveBeenCalled();
 });
+it.each(['123456789', '123 45 6789', '123-45-6789'])('redacts unlabeled SSN-like values from visible funding searches: %s', async identifier => {
+  const f = fixture();
+  const tool = webSearchTool({ browserSearch: f.search });
+  await tool.execute({ query: `Find grants for clinics, ${identifier}` });
+  const destination = new URL(f.navigate.mock.calls[0]![1]);
+  expect(destination.searchParams.get('q')).toBe('grants for clinics official grant program eligibility');
+});
 it('rejects a prohibited search redirect before reading links', async () => {
   const f = fixture('https://lite.\u0064uckduckgo.com/');
   await expect(f.search('grants', 3)).rejects.toThrow('blocked');

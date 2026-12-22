@@ -6,7 +6,7 @@ import { AGENT_IDENTITY, protectAssistantIdentity } from './product-identity.js'
 import { FUNDING_SCREENS, applyTerminology } from './terminology.js';
 import { isBlockedDestination } from './destinations.js';
 import { sourceDisplayUrl } from './source-display-url.js';
-import { fullyForgivable, fundingTopic, hasFinancing, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant } from './funding-sources.js';
+import { affirmativeFundingText, fundingOfferMatchesScope, fullyForgivable, fundingTopic, hasFinancing, opportunityScope, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant } from './funding-sources.js';
 import { asksAboutSuppliedText, requestIntent } from './intent.js';
 import { focusedSearchQuery, taskGoal } from './task-goal.js';
 import { assessDeadline, assessMatch, dateValues, preparationChecklist, trustedEvidence } from './funding-verify.js';
@@ -363,6 +363,8 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     const explicitUrls = (message.match(/https?:\/\/[^\s<>]+/g) ?? []).map((url) => url.replace(/[),.;!?]+$/, ''));
     const exploring = input.browserTask === 'explore_page' || (!input.browserTask && (CURRENT_PAGE.test(message) || explicitUrls.length > 0));
     const discovery = isFundingDiscoveryRequest(message) || ['find_grants', 'research_funder', 'compare_grants'].includes(input.browserTask ?? '');
+    const findingOptions = discovery && (!!input.browserTask || taskGoal(message) === 'discover');
+    const scope = opportunityScope(message);
     const topic = discovery ? fundingTopic(message) || 'funding opportunities' : message;
     const query = input.browserTask === 'find_grants' ? `open grants funding ${topic}`
       : input.browserTask === 'research_funder' ? `${topic} official grants programs eligibility`
@@ -412,15 +414,19 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
                 // A grant packaged with a loan is listed only when the page says the grant stands alone.
                 (/\bgrants?\b/i.test(content) && hasFinancing(content) && !separateGrant(content) && !fullyForgivable(content)))) continue;
             // Evidence only from a page that offers funding or a procurement; a library-card page does not.
-            // Sanitized text only, and an affirmative offer: "We do not offer grants" is not one.
+            // Sanitized text only, and an affirmative offer matching the request:
+            // "We do not offer grants" is not one; an unrelated bid is not a grant.
             const trusted = trustedEvidence(content).text;
-            const offers = /\b(?:grants?|funding|awards?|fellowships?|rf[pqi]s?|solicitations?|bids?|tenders?|procurement|forgivable|nofos?|requests? for (?:proposals?|quotations?|qualifications?|information|bids?)|invitations? (?:to|for) bid|sources sought|notices? of funding)\b/i
-              .test(trusted.replace(/\b(?:(?:do|does|will|did)\s+not|don't|doesn't|never|no longer)\s+(?:\w+\s+){0,2}?(?:offer|provide|award|fund|accept)\w*\b[^.;\n]*|\bno (?:grants?|funding|awards?|solicitations?|bids?)\b[^.;\n]*(?:available|offered|at this time)?/gi, ' '));
-            const evidence = discovery && offers ? trusted.split(/\n+|(?<=[.!?])\s+/)
+            const affirmative = affirmativeFundingText(trusted);
+            const offers = fundingOfferMatchesScope(affirmative, scope);
+            const evidence = discovery && offers ? affirmative.split(/\n+|(?<=[.!?])\s+/)
               .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
                 /\b(?:apply|application|deadline|eligible|eligibility|closes?|matching funds|award|submit by)\b/i.test(line) &&
                 !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) &&
                 !hasFinancing(line) && (!hasFinancing(content) || fullyForgivable(content) || /\bgrants?\b/i.test(line))).slice(0, 3) : [];
+            // Unqualified pages remain open and count as read, but cannot
+            // fill the six-option cap or outrank a matching opportunity.
+            if (findingOptions && !evidence.length) continue;
             options.push({ id: String(tab.id), url: sourceUrl, title: String(page.title ?? ''), text: String(page.text ?? ''), evidence });
           }
         } catch (error) {
@@ -429,7 +435,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
         }
       }
       // Rank by evidence only when finding options; a named grant keeps its relevance order.
-      if (discovery && (input.browserTask || taskGoal(message) === 'discover')) options.sort((a, b) => b.evidence.length - a.evidence.length);
+      if (findingOptions) options.sort((a, b) => b.evidence.length - a.evidence.length);
       const selected = options[0]?.id ?? firstReadTab;
       if (selected) await run('switch_tab', { tabId: selected });
       const progress = `I opened and read ${readUrls.size} source pages in browser tabs.`;

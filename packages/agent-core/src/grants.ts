@@ -211,9 +211,19 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
   // but inside Nevada, are eligible" excludes nobody. A bare qualifier with no
   // predicate at all ("outside region") states the applicant's position.
   if (typeof area === 'string') {
-    const stated = area.replace(/\b(?:no|none|not any|nobody|no one)\b[^.;]{0,30}\b(?:ineligible|excluded|restrict\w*)\b|\bnot ineligible\b/gi, ' ');
-    const predicate = /\b(?:cannot|can't|may not|must not|are not able to)\s+apply\b|\b(?:not|in)eligible\b|\bnot open to\b|\b(?:is|are)\s+(?:excluded|not accepted|barred|disqualified)\b|\bexcluded\b|\bno applicants? (?:from|outside)\b/i;
-    const bare = /\boutside\b/i.test(stated) && !/\b(?:eligible|apply|applicants? may|welcome|accepted|open to|qualif\w*)\b/i.test(stated);
+    // Keep a positive predicate for the waiver, rather than removing it and
+    // turning "no geographic restrictions for applicants outside X" into a
+    // bare outside-location exclusion. Do not swallow other predicates.
+    const stated = area.replace(/[‘’ʼ]/g, "'")
+      .replace(/\b(?:no|not any)\s+(?:(?:geographic(?:al)?|regional|location|residency|area)\s+)?(?:restrictions?|ineligible\s+(?:areas?|regions?|locations?)|excluded\s+(?:areas?|regions?|locations?))\b/gi, 'eligible')
+      .replace(/\b(?:not|never)\s+(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible')
+      .replace(/\bno\s+(?:areas?|regions?|locations?|applicants?|residents?)\s+(?:are|is)\s+(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible')
+      .replace(/\b(?:nobody|no one|none)\s+(?:(?:is|are)\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible');
+    const predicate = /\b(?:cannot|can't|may not|must not|are not able to)\s+apply\b|\b(?:not\s+eligible|ineligible)\b|\bnot open to\b|\b(?:is|are)\s+(?:excluded|not accepted|barred|disqualified)\b|\bexcluded\b|\bno applicants? (?:from|outside)\b/i;
+    // Explicit predicates are tested everywhere; check only independent
+    // fragments for bare locations, keeping coordinated locations together.
+    const bare = stated.split(/;|\n+/).some(clause => /\boutside\b/i.test(clause) &&
+      !/\b(?:eligible|apply|applicants? may|welcome|accepted|open to|qualif\w*)\b/i.test(clause));
     if (predicate.test(stated) || bare) checks.geographicExclusion = true;
   }
   // An unmet prerequisite, not a waived one: the waived prerequisite's own words

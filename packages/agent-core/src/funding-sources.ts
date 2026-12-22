@@ -25,12 +25,39 @@ export function opportunityScope(request: string): 'bids' | 'grants' | 'both' {
   const topic = request.replace(/\b(?:no|without|exclude|excluding)\s+(?:public |commercial )?(?:bids?|contracts?|loans?|grants?|procurement)\b/gi, '');
   const grantQualifiedRfp = /\bgrants?\b/i.test(topic)
     && /\b(?:rfps?|rfqs?|rfis?|solicitations?|grant solicitations?|requests?\s+for\s+proposals?)\b/i.test(topic)
+    // "Grants and school transport RFPs" asks for two kinds of opportunity,
+    // not just a grant RFP. Keep both when the nouns are coordinated.
+    && !/\bgrants?\b[^.;\n]{0,80}\b(?:and|or)\b[^.;\n]{0,80}\b(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\b|\b(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\b[^.;\n]{0,80}\b(?:and|or)\b[^.;\n]{0,80}\bgrants?\b/i.test(topic)
     && !/\b(?:purchase|procurement|contract|construction|supplies|hardware|services|bids?|commercial|government contracts?)\b/i.test(topic);
   const procurement = bids.test(topic) && !grantQualifiedRfp;
   const grants = /\b(?:grants?|nofos?)\b/i.test(topic) || charity.test(topic);
   if (procurement && !grants) return 'bids';
   if (grants && !procurement) return 'grants';
   return 'both';
+}
+
+/** Remove denied offers without swallowing an independent affirmative clause.
+ *  Keep "grants, funding, or awards" together as one negated list.
+ *  The caller supplies already-sanitized issuer evidence, never search snippets.
+ */
+export function affirmativeFundingText(text: string): string {
+  return text.split(/\n+|(?<=[.!?;])\s+|(?:,?\s+)\b(?:but|yet|however)\b[,]?\s+|(?:,\s*|\s+and\s+)(?=(?:[\w-]+\s+){1,5}(?:may|can|must|will)\s+(?:apply|submit)\b)/i)
+    .map(clause => clause.replace(/\b(?:(?:do|does|will|did)\s+not|don't|doesn't|never|no longer)\s+(?:\w+\s+){0,2}?(?:offer|provide|award|fund|accept)\w*\b[^.;\n]*|\bno (?:grants?|funding|awards?|solicitations?|bids?)\b[^.;\n]*/gi, ' ').trim())
+    .filter(Boolean).join('\n');
+}
+
+/** A page's affirmative offer must match the user's requested scope.
+ *  A grant-qualified RFP is a grant, not a procurement purchase. Generic
+ *  award/funding words in a procurement notice do not make it a grant.
+ */
+export function fundingOfferMatchesScope(text: string, scope: ReturnType<typeof opportunityScope>): boolean {
+  const offerScope = opportunityScope(text);
+  const procurement = offerScope !== 'grants' && (bids.test(text) || /\b(?:bids?|tenders?|requests? for bids?)\b/i.test(text));
+  const grant = grantOffered(plain(text)) ||
+    /\b(?:nofos?|notices? of funding|fellowships?|sbir|sttr)\b/i.test(text) ||
+    (!procurement && /\b(?:funding|awards?)\b/i.test(text)) ||
+    (!procurement && fullyForgivable(text));
+  return (scope !== 'grants' && procurement) || (scope !== 'bids' && grant);
 }
 
 function plain(text: string): string {
@@ -153,7 +180,9 @@ const ON_FAILURE = String.raw`(?:(?:if|should|in the event (?:of|that)|upon|on|w
 const OBLIGATION = String.raw`(?:(?:must|will|shall|is to|has to)\s+(?:also\s+)?be\s+repaid|(?:must|will|shall|has to|have to)\s+(?:also\s+)?repay\b|(?:is|are|becomes?)\s+(?:repayable|due)|(?:cannot|can't|will not|won't|is not|isn't|may not)\s+be\s+(?:\w+\s+)?forgiven(?:\s+in full)?|(?:is|are)\s+not\s+forgiven(?:\s+in full)?)`;
 const CONDITIONAL_OBLIGATIONS = [
   // "…must be repaid if residency, income, and employment requirements are not met"
-  new RegExp(String.raw`(?:\b(?:the\s+)?(?:principal|loan|balance|funds?|amount|it|this|award|borrowers?|recipients?|applicants?|owners?|they)\b[^.;,]{0,30}?)?\b${OBLIGATION}(?:\s+\w+){0,3}?\s+${ON_FAILURE}[^.;,]*`, 'gi'),
+  // Allow longer repayment modifiers, but never jump across an independent
+  // conjunction or punctuation to borrow a condition from another obligation.
+  new RegExp(String.raw`(?:\b(?:the\s+)?(?:principal|loan|balance|funds?|amount|it|this|award|borrowers?|recipients?|applicants?|owners?|they)\b[^.;,]{0,30}?)?\b${OBLIGATION}(?:\s+(?!(?:and|or|but|yet|however|if|unless|should|when|upon|on)\b)\w+){0,12}?\s+${ON_FAILURE}[^.;,]*`, 'gi'),
   // "If inspection fails, the principal and interest must be repaid"; "Upon default, …"
   new RegExp(String.raw`^\s*${ON_FAILURE}[^,.;]*,\s*[^,.;]{0,40}?\b${OBLIGATION}\b[^,.;]*`, 'gi'),
 ];
@@ -246,7 +275,7 @@ function removeLabeledPrivateValues(text: string): string {
       while (end < value.length && /\s|:|=|#/.test(value[end]!)) end++;
     }
     const numberStart = end;
-    while (end < value.length && /[\d\s+().-]/.test(value[end]!)) end++;
+    while (end < value.length && /[\d\s+().‐‑‒–—−-]/.test(value[end]!)) end++;
     if (/\d/.test(value.slice(numberStart, end))) {
       value = `${value.slice(0, match.index)}${value.slice(end)}`;
       label.lastIndex = 0;
@@ -258,7 +287,9 @@ function removeLabeledPrivateValues(text: string): string {
 export function fundingTopic(request: string): string {
   return removeLabeledPrivateValues(request)
     .replace(/\b(?:(?:my|our)\s+(?:email|e-mail|phone|ein|tax id|password|account number)(?:\s+address)?(?:\s+is\b|\s*[:=])?|(?:email|e-mail|phone|ein|tax id|password|account number)(?:\s+address)?(?:\s+is\b|\s*[:=]))(?:\s*\S+)?/gi, ' ')
-    .replace(/\S+@\S+|https?:\/\/\S+|\b\d{2}-\d{7}\b|\b\d{3}-\d{2}-\d{4}\b|\b\d{10}\b|\b\d{3}[ .-]\d{3}[ .-]\d{4}\b/gi, ' ')
+    // Unlabeled SSNs look like nine digits, with or without separators.
+    // Redact conservatively before truncating a public funding query.
+    .replace(/\S+@\S+|https?:\/\/\S+|\b\d{2}-\d{7}\b|\b\d{3}[\s.‐‑‒–—−-]+\d{2}[\s.‐‑‒–—−-]+\d{4}\b|\b\d{9,10}\b|\b\d{3}[ .-]\d{3}[ .-]\d{4}\b/gi, ' ')
     .replace(/\b(?:and |then )?(?:show|give|tell|list|include|provide|save|summari[sz]e|draft|write|rank|explain|return|send)\s+(?:me |us )?(?:the |a |their )?(?:application links?|deadlines?|links?|results?|proposals?|summary|table|next steps?|them|these|how to apply)(?:\s+(?:and|with)\s+(?:the |their )?(?:application links?|deadlines?|links?|amounts?|eligibility|summary))?\b/gi, ' ')
     .replace(/^\s*(?:(?:please|hi|hello|hey)[,\s]+)?(?:(?:could|can|would|will) you\s+(?:please\s+)?)?(?:help (?:me|us)\s+(?:to\s+)?)?(?:please\s+)?(?:find|search(?: the web)?(?: for)?|look for|show me|get me|locate|identify|i(?:'m| am) looking for|i (?:need|want)(?: to find)?|we (?:need|want)(?: to find)?)\s+(?:me |us )?/i, '')
     .replace(/\s+that (?:we|i) can apply for\b/gi, ' ')

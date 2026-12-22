@@ -350,3 +350,67 @@ it('settles the fifth #162 review round', async () => {
     'Applicants outside California cannot apply, and California residents are eligible', 'This applicant is outside California and cannot apply; California nonprofits are eligible.'])
     expect(await area(excluded), excluded).toBe(true);
 });
+
+it.each(['123-45-6789', '123 45 6789', '123456789', '123–45–6789', '123.45.6789', 'my SSN is 123–45–6789'])(
+  'removes an unlabeled SSN-like identifier (%s) before public funding search', async identifier => {
+    const request = `Find grants for clinics, ${identifier}`;
+    expect(fundingTopic(request)).toBe('grants for clinics');
+    expect(fundingSearchQuery(request, true)).toContain('grants for clinics official grant');
+    let outgoing = '';
+    const tool = webSearchTool({ apiKey: 'fixture', fetch: async (url) => {
+      outgoing = new URL(String(url)).searchParams.get('q') ?? '';
+      return Response.json({ web: { results: [] } });
+    } });
+    await tool.execute({ query: request });
+    expect(outgoing).not.toContain(identifier);
+    expect(outgoing).not.toMatch(/123|6789/);
+  },
+);
+
+it('keeps ordinary funding amounts and dates, and does not alter non-funding search', () => {
+  const request = 'Find grants for clinics up to $50,000 in 2027';
+  expect(fundingTopic(request)).toBe('grants for clinics up to $50 000 in 2027');
+  expect(fundingSearchQuery('Find product 123456789', false)).toBe('Find product 123456789');
+});
+
+it('classifies separate coordinated grant and RFP requests as both', () => {
+  expect(opportunityScope('Find grants and school transport RFPs')).toBe('both');
+  expect(opportunityScope('Find school transport RFPs and grants')).toBe('both');
+  expect(opportunityScope('Find grant RFPs for housing')).toBe('grants');
+});
+
+it.each(['in a lump sum', 'in full with interest', 'in equal monthly installments over five years'])(
+  'accepts repayment %s only if forgiveness conditions fail', modifier => {
+    const text = `Fully forgivable loan after inspection. The principal must be repaid ${modifier} if inspection fails.`;
+    expect(fullyForgivable(text)).toBe(true);
+    expect(ordinaryFinancing(text)).toBe(false);
+    expect(forgivenessCondition(text)).toBe('inspection');
+    const unconditional = `Fully forgivable loan after inspection. The principal must be repaid ${modifier} and penalties apply if inspection fails.`;
+    expect(fullyForgivable(unconditional)).toBe(false);
+    expect(ordinaryFinancing(unconditional)).toBe(true);
+  },
+);
+
+it.each([
+  ['Applicants outside California are not eligible.', true],
+  ['Applicants outside California can’t apply.', true],
+  ['No geographic restrictions for applicants outside California', false],
+  ['Applicants outside California are not excluded and are eligible', false],
+  ['Applicants outside California are not excluded', false],
+  ['No regions are excluded', false],
+  ['No geographic restrictions for applicants outside California; applicants outside Nevada are not eligible.', true],
+  ['Applicants outside California are not excluded, but applicants outside Nevada are barred.', true],
+  ['No geographic restrictions for schools; outside region', true],
+] as const)('reviews geographic eligibility without losing independent clauses: %s', async (area, excluded) => {
+  const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+  const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
+  expect(result.checks.geographicExclusion).toBe(excluded ? true : undefined);
+  expect(result.checks.disqualified).toBe(excluded ? true : undefined);
+});
+
+it('returns the full-forgiveness instrument and condition through the funding review tool', async () => {
+  const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+  const terms = 'Fully forgivable loan after inspection. The principal must be repaid in a lump sum if inspection fails.';
+  await expect(tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', terms }] }))
+    .resolves.toMatchObject({ checks: { fullForgiveness: true, instrument: 'fully forgivable loan', forgivenessCondition: 'inspection' } });
+});
