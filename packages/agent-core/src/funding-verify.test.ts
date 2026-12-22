@@ -193,6 +193,27 @@ describe('review findings on the verifier', () => {
     expect(assessDeadline(earlier + ' Amendment 2: Applications open February 1, 2027.', today)).toMatchObject({status: 'forecast', date: '2027-04-01'});
   });
 
+  it('recognizes affirmative recipient-qualified acceptance, not eligibility or negative acceptance', () => {
+    const offer = 'School grants are available. ';
+    for (const statement of ['Applications are being accepted from eligible schools.', 'Applications are currently being accepted from eligible nonprofits.', 'The program is accepting new applications from eligible schools.']) {
+      expect(assessDeadline(offer + statement, today)).toMatchObject({status: 'open'});
+      expect(verify(offer + statement, {category: 'grant'})).toMatchObject({decision: 'include', status: 'open'});
+    }
+    for (const statement of ['Applications are open to eligible schools.', 'Eligible schools may apply.', 'Applications are not being accepted from eligible schools.', 'Applications are being accepted from no eligible schools.']) {
+      expect(assessDeadline(offer + statement, today).status).toBe('unverified');
+    }
+  });
+
+  it('reads opening and closing dates directly following present-tense open', () => {
+    const text = 'School grants are available. Applications are open January 1, 2027 through March 1, 2027.';
+    expect(assessDeadline(text, today)).toMatchObject({status: 'forecast', date: '2027-03-01', dates: ['2027-03-01']});
+    expect(assessDeadline(text, new Date('2027-01-01'))).toMatchObject({status: 'open', date: '2027-03-01'});
+    expect(assessDeadline(text, new Date('2027-03-02'))).toMatchObject({status: 'closed', date: '2027-03-01'});
+    expect(assessDeadline(text.replace('are open January', 'are currently open January'), today)).toMatchObject({status: 'forecast', date: '2027-03-01'});
+    expect(assessDeadline('School grants. Applications are open January 1, 2027.', today)).toMatchObject({status: 'forecast', dates: []});
+    expect(assessDeadline('School grants. Applications are open to schools. Project start January 1, 2027.', today).status).toBe('unverified');
+  });
+
   it('exposes independent forecast rounds without changing default current-round verification', () => {
     const notice = 'School grants are available.\n2027 round: Grants of $5,000 are available. Applications are due March 1, 2027.\n2028 round: Grants of $8,000. Applications will open January 2028. Applications are due March 1, 2028.';
     const options = fundingRoundOptions(notice, today);
@@ -248,6 +269,21 @@ describe('review findings on the verifier', () => {
       expect(options[0]).not.toContain('$8,000');
       expect(options[1]).not.toContain('$5,000');
     }
+    const multiple = current + '\n2029 round: Applications will open January 2029. Grants of $9,000. Applications due March 1, 2029.\n2028 round: Applications will open January 2028. Grants of $8,000. Applications due March 1, 2028.';
+    const options = fundingRoundOptions(multiple, today);
+    expect(options.map(option => assessDeadline(option, today))).toMatchObject([
+      {status: 'open', date: '2027-03-01'},
+      {status: 'forecast', date: '2028-03-01'},
+      {status: 'forecast', date: '2029-03-01'},
+    ]);
+    expect(options[0]).toBe(currentRoundEvidence(multiple, today));
+    expect(options[0]).not.toContain('$8,000');
+    expect(options[0]).not.toContain('$9,000');
+    expect(options[1]).not.toContain('$9,000');
+    expect(options[2]).not.toContain('$8,000');
+    expect(verify(multiple, {category: 'grant', amount: '$5,000'})).toMatchObject({decision: 'include', deadline: '2027-03-01'});
+    expect(verify(multiple, {category: 'grant', deadline: 'March 1, 2029'}).reason).toBe('deadline_not_in_source');
+    expect(fundingRoundOptions(multiple + '\nThis notice is cancelled.', today).map(option => assessDeadline(option, today).status)).toEqual(['cancelled']);
     const sole = 'School grants are available.\nNext round: Applications will open January 2028. Applications are due March 1, 2028.';
     expect(assessDeadline(currentRoundEvidence(sole, today), today)).toMatchObject({status: 'forecast', date: '2028-03-01'});
     expect(fundingRoundOptions(sole, today)).toHaveLength(1);

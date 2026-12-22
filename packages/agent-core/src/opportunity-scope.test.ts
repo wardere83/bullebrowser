@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { forgivenessCondition, fullyForgivable, fundingOfferKinds, fundingQueryKind, fundingSearchQuery, fundingTopic, hasFinancing, isFundingDiscoveryRequest, opportunityScope, ordinaryFinancing, separateGrant } from './funding-sources.js';
+import { requestedFundingInstruments, forgivenessCondition, fullyForgivable, fundingOfferKinds, fundingQueryKind, fundingSearchQuery, fundingTopic, hasFinancing, isFundingDiscoveryRequest, opportunityScope, ordinaryFinancing, separateGrant } from './funding-sources.js';
 import { grantFromInput, grantTools } from './grants.js';
 import { webSearchTool } from './search.js';
 
@@ -1024,4 +1024,43 @@ it.each(['Track my auction bids', 'Check my eBay bids', 'Track my game bids', 'p
   } });
   await tool.execute({ query });
   expect(outgoing).toBe(query);
+});
+
+it.each([
+  ['Applicants located outside California cannot apply. This applicant resides outside California.', true, false],
+  ['Applicants who reside outside California cannot apply. This applicant lives outside California.', true, false],
+  ['Applicants who are currently located outside California cannot apply. This applicant lives outside California.', true, false],
+  ['Not open to applicants based outside California. This applicant lives outside California.', true, false],
+  ['Applicants who live outside California cannot apply. This applicant lives in California.', true, null],
+  ['For-profit businesses located outside California cannot apply. This applicant resides outside California.', true, null],
+  ['For-profit businesses who operate outside California cannot apply. This applicant is a for-profit business. This applicant resides outside California.', true, false],
+  ['Small businesses located outside California cannot apply. This applicant is a business. This applicant resides outside California.', true, null],
+  ['Applicants located outside California cannot apply. This applicant was outside California. This applicant lives in California.', true, null],
+] as const)('keeps residence modifiers distinct from actual applicant classes: %s', async (area, excluded, eligibility) => {
+  const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+  const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
+  expect(result.checks.geographicExclusion).toBe(excluded);
+  expect(result.checks.geographicEligibility).toBe(eligibility);
+  expect(result.checks.disqualified).toBe(eligibility === false ? true : undefined);
+});
+
+it.each([
+  ['Find grants for schools, not grant-writing services', true, false],
+  ['Find grants for schools, excluding grant writing services', true, false],
+  ['Find grants for schools, no grant-management software', true, false],
+  ['Find grants for schools, without grant application software', true, false],
+  ['Find school grants and janitorial bids, not grant-writing services', true, true],
+  ['Find janitorial bids, excluding grant-writing services', false, true],
+  ['Find janitorial bids, excluding grants', false, true],
+  ['Find grants and bids, not grants and grant-writing services', false, true],
+  ['Find grants, excluding loans', true, false],
+] as const)('treats exclusions of grant services/software independently from funding instruments: %s', (request, grant, procurement) => {
+  const kinds = requestedFundingInstruments(request);
+  expect(kinds.grant).toBe(grant);
+  expect(kinds.procurement).toBe(procurement);
+  // The engine scope stays broad when the request positively names both
+  // instruments but later explicitly excludes one; actual result selection
+  // uses the instrument flags above, so the excluded grant stays rejected.
+  const expectedScope = request.includes('not grants and') ? 'both' : grant && procurement ? 'both' : grant ? 'grants' : 'bids';
+  expect(opportunityScope(request)).toBe(expectedScope);
 });

@@ -383,8 +383,9 @@ const ALERT_NAVIGATION = /^(?:please\s+)?(?:(?:sign\s+up|subscribe|register|join
 const UNOPENED = /(?<!paper )(?<!printed )(?<!mail )(?<!postal )(?<!mailed )(?<!hard copy )(?<!hard-copy )(?<!in-person )(?<!in person )\b(?:applications?|submissions?|(?:this|current)\s+(?:round|cycle|opportunity|solicitation))\s+(?:(?:is|are)\s+)?(?:currently\s+|now\s+)?not\s+(?:yet\s+)?(?:open|being\s+accepted)\b(?!\s+(?:to|for|from|by|via|through|in|on)\b)|\b(?:we|the\s+program|the\s+agency)\s+(?:are|is)\s+not\s+(?:yet\s+)?accepting\s+(?:new\s+)?applications?\b(?!\s+(?:to|for|from|by|via|through|in|on)\b)/i;
 // Explicit present-tense application availability can establish open status
 // without establishing a deadline. Recipient rules ("open to schools") and
-// mere eligibility are not evidence of a currently accepting window.
-const EXPLICIT_OPEN = /(?<!paper )(?<!printed )(?<!mail )\b(?:applications?|submissions?|proposals?|bids?)\s+(?:are|is)\s+(?:(?:currently|now)\s+)?(?:open\b(?!\s+(?:to|for)\b)|being\s+accepted\b(?!\s+(?:from|by|via|through)\b))|\b(?:we|the\s+program|the\s+agency)\s+(?:are|is)\s+(?:(?:currently|now)\s+)?accepting\s+(?:new\s+)?applications?\b|\b(?:this|the\s+current)\s+(?:opportunity|round|cycle|solicitation)\s+is\s+(?:(?:currently|now)\s+)?open\s+for\s+(?:new\s+)?applications?\b/i;
+// mere eligibility are not evidence of a currently accepting window. An
+// affirmative acceptance predicate remains valid with named recipients.
+const EXPLICIT_OPEN = /(?<!paper )(?<!printed )(?<!mail )\b(?:applications?|submissions?|proposals?|bids?)\s+(?:are|is)\s+(?:(?:currently|now)\s+)?(?:open\b(?!\s+(?:to|for)\b)|being\s+accepted\b(?!\s+(?:(?:by|via|through)\b|from\s+(?:no|not\s+any)\b)))|\b(?:we|the\s+program|the\s+agency)\s+(?:are|is)\s+(?:(?:currently|now)\s+)?accepting\s+(?:new\s+)?applications?\b|\b(?:this|the\s+current)\s+(?:opportunity|round|cycle|solicitation)\s+is\s+(?:(?:currently|now)\s+)?open\s+for\s+(?:new\s+)?applications?\b/i;
 const NOT_YET_OPEN = /\bnot\s+(?:yet\s+(?:open|being\s+accepted|accepting)|(?:open|being\s+accepted|accepting)\s+yet)\b/i;
 
 // Only an explicit notice-wide subject is safe to carry across an archived
@@ -480,11 +481,13 @@ function selectFundingRounds(text: string, today: Date, includeAlternatives: boo
   let selectedYear: number | undefined;
   let primary: string;
   const sharedScope = removeOtherRounds([...shared, ...global]).join('\n');
-  const loneFutureAfterCurrent = groups.length === 1 && (groups[0]!.relative === 'future' || groups[0]!.year !== undefined) &&
-    shared.some(part => (currentExplicit.test(part) || application.test(part)) && !unrelatedFundingApplication(part)) &&
+  const futureAfterCurrent = groups.length > 0 &&
+    shared.some(part => (currentExplicit.test(part) || application.test(part) || EXPLICIT_OPEN.test(part)) && !unrelatedFundingApplication(part)) &&
     ['open', 'rolling'].includes(assessDeadlineScoped(sharedScope, today).status) &&
-    ['forecast', 'recurring'].includes(assessDeadlineScoped(groups[0]!.parts.join('\n'), today).status);
-  if (loneFutureAfterCurrent) {
+    groups.every(group =>
+      (group.relative === 'future' || (group.year !== undefined && group.year >= today.getUTCFullYear())) &&
+      ['forecast', 'recurring'].includes(assessDeadlineScoped(group.parts.join('\n'), today).status));
+  if (futureAfterCurrent) {
     // The unheaded opening belongs to the current offer, not the future
     // block whose explicit heading follows it.
     primary = sharedScope;
@@ -506,7 +509,7 @@ function selectFundingRounds(text: string, today: Date, includeAlternatives: boo
   } else {
     primary = removeOtherRounds(pieces).join('\n');
   }
-  if (!includeAlternatives || !groups.length || (groups.length === 1 && !loneFutureAfterCurrent)) return [primary];
+  if (!includeAlternatives || !groups.length || (groups.length === 1 && !futureAfterCurrent)) return [primary];
 
   // Carry program identity and broad context into a separately presented
   // future round, but not an unheaded current application's award, dates or
@@ -548,7 +551,7 @@ function applicationWindow(sentence: string): { opening: string; closing: string
   // A terse dated start ("Applications open March 1, 2027") can be
   // the entire amendment. Only recognize this form when the object starts
   // with a date, not "open to schools" or unrelated dates later in a clause.
-  const short = sentence.match(/\b(?:(?:applications?|submissions?|proposals?|bids?|application\s+(?:window|period|cycle)|(?:this|current)\s+(?:round|cycle|opportunity|solicitation))\s+(?:opens?|begins?|starts?)(?:\s+(?:on|in|from))?\s+|application\s+opening\s+date\s*:\s*)([^.!?;]+)/i);
+  const short = sentence.match(/\b(?:(?:applications?|submissions?|proposals?|bids?|application\s+(?:window|period|cycle)|(?:this|current)\s+(?:round|cycle|opportunity|solicitation))\s+(?:(?:are|is)\s+(?:(?:currently|now)\s+)?open|opens?|begins?|starts?)(?:\s+(?:on|in|from))?\s+|application\s+opening\s+date\s*:\s*)([^.!?;]+)/i);
   const shortDate = short?.[1]?.trim() ?? '';
   const datedStart = new RegExp(String.raw`^(?:\d|${MONTH}\s+\d)`, 'i').test(shortDate) &&
     (dateValues(shortDate).length > 0 || new RegExp(String.raw`^${MONTH}\s+20\d{2}\b`, 'i').test(shortDate));

@@ -309,7 +309,10 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
     const classKey = (value: string) => value.toLowerCase().replace(/[-–—]+/g, ' ').replace(/\bnon\s+profit\b/g, 'nonprofit').replace(/\bbusinesses\b/g, 'business').replace(/\b(?:organizations|organisations)\b/g, 'organization').replace(/\bcompanies\b/g, 'company').replace(/\bmunicipalities\b/g, 'municipality').replace(/\b(school|nonprofit|student|individual|farmer|enterprise|applicant|resident|retailer)s\b/g, '$1').replace(/\s+/g, ' ').trim();
     const classQualifier = (clause: string) => {
       const preceding = clause.split(/\b(?:outside|inside|in|from)\s+/i)[0] ?? '';
-      const subject = preceding.trim().replace(/^(?:(?:applications?\s+(?:are|is)\s+)?not open to|no|all|only|the|those|any)\s+/i, '');
+      // Residence verbs/relative clauses describe where the applicant is,
+      // not what kind of applicant it is. Keep any preceding class intact.
+      const subject = preceding.trim().replace(/^(?:(?:applications?\s+(?:are|is)\s+)?not open to|no|all|only|the|those|any)\s+/i, '')
+        .replace(/\s+(?:(?:who|that|which)\s+)?(?:(?:is|are|was|were)\s+)?(?:(?:currently|ordinarily|permanently|presently|physically|legally)\s+)?(?:located|based|resid(?:e|es|ing)|liv(?:e|es|ing)|operat(?:e|es|ing))\s*$/i, '');
       // Keep all modifiers, not just the last noun; a small business is not
       // necessarily a women-owned small business, for example.
       if (!subject || /^(?:(?:if|when)\s+)?(?:(?:an?|the|any|each|every)\s+)?(?:applicants?|residents?|people|persons?|those|they)(?:\s+(?:is|are|resides?|lives?|live|operates?|operate))?$/i.test(subject)) return undefined;

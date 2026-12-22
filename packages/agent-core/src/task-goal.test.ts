@@ -386,6 +386,15 @@ describe('keyless discovery selection', () => {
     ['Find grants for schools', 'School grants are available. Eligible schools may apply for up to £5,000 by March 1, 2027.', true],
     ['Find grants for schools', 'School grants are available. Eligible schools may apply for up to €5,000 by March 1, 2027.', true],
     ['Find grants for schools', 'School grants are available. Eligible schools may apply for USD 5,000 by March 1, 2027.', true],
+
+    ['Find grants for schools', 'School grants. Maximum award: $5,000. Eligible schools may apply by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants. Awards of up to $5,000. Eligible schools may apply by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants. Award range: $1,000–$5,000. Matching funds: 10%. Project period: one year. Eligible schools may apply by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants. Maximum award: $5,000. Request for Proposals: transport services. Vendors must submit proposals by April 1, 2027.', false],
+    ['Find grants for schools', 'School grants. Maximum award: $5,000. Library cards. Applications are due March 1, 2027.', false],
+    ['Find grants for schools', 'How to apply for grants. Maximum award: $5,000. Eligible schools may apply by March 1, 2027.', false],
+    ['Find grants for schools', 'The library received a grant last year. Maximum award: $5,000. Residents may apply for library cards.', false],
+    ['Find grants for schools', 'School grants. Maximum award: $5,000. Eligible schools may apply by March 1, 2027. Request for Proposals: transport services. Vendors must submit proposals by April 1, 2027.', true],
     ['Find grants for schools', 'School grants. Submit an application by March 1, 2027.', true],
     ['Find grants for schools', 'Funding for classroom equipment is provided by the Example Foundation. Submit an application by March 1, 2027.', true],
     ['Find grants for schools', 'How to apply for grants. Applicants must prepare a project budget and submit an application.', false],
@@ -579,6 +588,42 @@ describe('keyless discovery selection', () => {
     expect(reply).not.toContain('issuer.example.org/postponed');
   });
 
+
+  it('includes a genuine grant heading with intervening award details but not another instrument deadline', async () => {
+    const { reply } = await discover('Find grants for schools', [
+      ['https://issuer.example.org/grant', 'School grants. Maximum award: $5,000. Eligible schools may apply by March 1, 2027. Request for Proposals: transport services. Vendors must submit proposals by April 1, 2027.'],
+      ['https://issuer.example.org/other', 'School grants. Maximum award: $5,000. Request for Proposals: transport services. Vendors must submit proposals by April 1, 2027.'],
+    ]);
+    expect(reply).toContain('issuer.example.org/grant');
+    expect(reply).toContain('March 1, 2027');
+    expect(reply).not.toContain('April 1, 2027');
+    expect(reply).not.toContain('issuer.example.org/other');
+  });
+  it('keeps explicit grant search when the user excludes grant-writing services', async () => {
+    const { reply } = await discover('Find grants for schools, not grant-writing services', [['https://issuer.example.org/grant', 'School grants are available. Eligible schools may apply by March 1, 2027.']]);
+    expect(reply).toContain('issuer.example.org/grant');
+  });
+  it('recognizes recipient-qualified acceptance and filters directly dated future opening windows', async () => {
+    const { reply } = await discover('Find only currently open grants for schools', [
+      ['https://issuer.example.org/accepted', 'School grants are available. Applications are being accepted from eligible schools.'],
+      ['https://issuer.example.org/negated', 'School grants are available. Applications are not being accepted from eligible schools.'],
+      ['https://issuer.example.org/future', 'School grants are available. Applications are open January 1, 2027 through March 1, 2027.'],
+    ], 'find_grants');
+    expect(reply).toContain('issuer.example.org/accepted');
+    expect(reply).not.toContain('issuer.example.org/negated');
+    expect(reply).not.toContain('issuer.example.org/future');
+  });
+  it('keeps an unheaded active round and both explicitly dated forecasts separate', async () => {
+    const page = 'School grants are available. Eligible schools may apply by March 1, 2027.\n2028 round: Grants of $8,000. Applications will open January 2028. Applications are due March 1, 2028.\n2029 round: Grants of $9,000. Applications will open January 2029. Applications are due March 1, 2029.';
+    const { reply } = await discover('Find open and upcoming grants for schools', [['https://issuer.example.org/rounds', page]], 'find_grants');
+    const [current, upcoming] = reply.split('Upcoming or recurring notices (not currently open)');
+    expect(current).toContain('March 1, 2027');
+    expect(current).not.toContain('March 1, 2028');
+    expect(current).not.toContain('March 1, 2029');
+    expect(upcoming).toContain('March 1, 2028');
+    expect(upcoming).toContain('March 1, 2029');
+    expect(upcoming).not.toContain('March 1, 2027');
+  });
   it('uses shared procurement classification for guided public tenders', async () => {
     const { reply, queries } = await discover('Find public tenders for school transport', [
       ['https://issuer.example.org/grant', 'School grants are available. Eligible schools may apply by March 1, 2027.'],

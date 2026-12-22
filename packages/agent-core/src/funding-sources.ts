@@ -28,17 +28,21 @@ const charity = /\b(?:philanthrop\w*|charitable|foundations?|corporate giving)\b
 
 // Remove the procurement words that are themselves qualified by a grant.
 // The remaining request may still name an independently requested bid.
-const GRANT_WORK = String.raw`(?:management|writing|administration|advisory|consulting|tracking|research|monitoring|reporting|processing|evaluation|accounting|software|systems?|services?|support)`;
+const GRANT_WORK = String.raw`(?:management|writing|administration|advisory|consulting|tracking|research|monitoring|reporting|processing|evaluation|accounting|software|systems?|services?|support|tools?|platforms?|applications?\s+(?:software|systems?|services?|support|tools?|platforms?))`;
+// A grant used to modify a service/software noun is not itself a funding
+// instrument. Match the complete grant noun, without a backtracking plural.
+const GRANT_INSTRUMENT = String.raw`grants?\b(?![ -]+${GRANT_WORK}\b)`;
+const SIMPLE_INSTRUMENT_EXCLUSION = new RegExp(String.raw`\b(?:no|without|exclude|excluding|not)\s+(?:public |commercial )?(?:bids?|contracts?|loans?|${GRANT_INSTRUMENT}|procurement)\b`, 'gi');
 const GRANT_SERVICE = new RegExp(String.raw`\bgrants?[ -]+(?=${GRANT_WORK}\b)`, 'gi');
 const SERVICE_SOLICITATION_PREFIX = new RegExp(String.raw`\b(?:grants?|funding)[ -]+(?=(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\s+for\s+(?:the\s+)?(?:grants?|funding)[ -]+${GRANT_WORK}\b)`, 'gi');
 const GRANT_SOLICITATION = new RegExp(String.raw`\b(?:grants?|funding)[ -]+(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\b(?!\s+for\s+(?:the\s+)?(?:grants?|funding)[ -]+${GRANT_WORK}\b)|\b(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\s+for\s+(?:the\s+)?(?:(?!(?:and|or|but|yet|however|services?|management|procurement|support)\b)[\w-]+\s+){0,4}?grants?\b(?![ -]+${GRANT_WORK}\b)`, 'gi');
 
 function requestedScopeKinds(request: string): { procurement: boolean; grants: boolean } {
-  const topic = request.replace(/\b(?:no|without|exclude|excluding)\s+(?:public |commercial )?(?:bids?|contracts?|loans?|grants?|procurement)\b/gi, '');
+  const topic = request.replace(SIMPLE_INSTRUMENT_EXCLUSION, '');
   const qualified = topic.replace(SERVICE_SOLICITATION_PREFIX, '').replace(GRANT_SOLICITATION, 'grant');
   const unqualified = withoutAuctionBids(qualified);
   const procurement = bids.test(unqualified) || /\b(?:and|or|alongside|as well as)\s+(?:[\w-]+\s+){0,4}bids?\b/i.test(unqualified);
-  const grants = /\b(?:grants?|nofos?|fellowships?|forgivable\s+loans?|loan\s+forgiveness)\b/i.test(procurement ? qualified.replace(GRANT_SERVICE, ' ') : qualified) || charity.test(topic) || /\bfunding\s+(?:and|or|alongside|as well as)\b|\b(?:and|or|alongside|as well as)\s+funding\b/i.test(qualified);
+  const grants = /\b(?:grants?|nofos?|fellowships?|forgivable\s+loans?|loan\s+forgiveness)\b/i.test(qualified.replace(GRANT_SERVICE, ' ')) || charity.test(topic) || /\bfunding\s+(?:and|or|alongside|as well as)\b|\b(?:and|or|alongside|as well as)\s+funding\b/i.test(qualified);
   // A generic "janitorial bids Ohio" request is still procurement; do
   // not treat auction bids or an explicit mixed grant request as such.
   // Generic auction/game actions are not the terse supplier searches this
@@ -203,6 +207,21 @@ function grantProgramOffered(text: string): boolean {
   const lines = splitOfferClauses(text);
   const application = (line: string) => !unrelatedFundingApplication(line) &&
     /\bsubmit\s+(?:an?|the|your|our)?\s*(?:completed\s+)?(?:applications?|proposals?|responses?)\b|\b(?:applications?|proposals?)\s+(?:are\s+)?(?:due|open|invited|accepted)|\b(?:may|can|must)\s+apply\b|\b(?:apply|eligible|open to|deadline)\b/i.test(line);
+  // A notice heading can be followed by several award, budget or term
+  // details before the application instruction. Walk only those notice
+  // details; never cross an unrelated application, another instrument, or
+  // unrelated page content to borrow the latter's application evidence.
+  const noticeDetail = /^\s*(?:(?:maximum|minimum|total|individual|per[- ]applicant|per[- ]award)\s+(?:grant\s+)?(?:award|amount|funding|budget|grant|request)|(?:grant\s+)?(?:awards?(?:\s+of|\s+(?:amount|range|size|ceiling|value|limit|details?))|amount(?:\s+available)?|funding\s+(?:amount|range|ceiling)|matching\s+funds?|cost[- ]shar\w*|project\s+(?:period|duration)|period\s+of\s+performance|grant\s+(?:amount|range|ceiling|duration))|(?:up\s+to\s+)?[$£€]\s*\d)\b/i;
+  const scopedApplication = (index: number, direction: -1 | 1) => {
+    for (let offset = index + direction; offset >= 0 && offset < lines.length; offset += direction) {
+      const part = lines[offset]!;
+      if (unrelatedFundingApplication(part) || unrelatedTarget(part) ||
+          bids.test(withoutAuctionBids(part).replace(GRANT_SOLICITATION, 'grant'))) return false;
+      if (application(part)) return true;
+      if (!noticeDetail.test(part)) return false;
+    }
+    return false;
+  };
   return lines.some((line, i) => {
     if (GUIDANCE_HEADING.test(line) || (!grantOffered(plain(line), true) && !/\bfellowships?\b/i.test(line)) || /\b(?:(?:guide|guides|advice|tips)\s+(?:to|for|on)\s+(?:[\w-]+\s+){0,3}grants?|grant[- ](?:writing|management|administration|consulting|tracking|services?|software|guides?))\b/i.test(line)) return false;
     const issuer = line.split(/\b(?:who|that|which)\b/i)[0] ?? line;
@@ -212,7 +231,7 @@ function grantProgramOffered(text: string): boolean {
     // Instructions can support a neighboring program heading but do not
     // themselves establish that a particular grant is being offered.
     if (/^\s*(?:(?:grant|funding)\s+)?applicants?\s+(?:must|should|need|are required|can)\b|^\s*submit\s+(?:an?|the|your)\s+(?:grant\s+|funding\s+)?application\b/i.test(line)) return false;
-    return [line, lines[i-1] ?? '', lines[i+1] ?? ''].some(application);
+    return application(line) || scopedApplication(i, -1) || scopedApplication(i, 1);
   });
 }
 
@@ -278,7 +297,7 @@ export function fundingOfferMatchesScope(text: string, scope: ReturnType<typeof 
 
 /** Keep requested instruments independent of the broad search-engine scope. */
 export function requestedFundingInstruments(request: string, { defaultGrantOnly = false } = {}): FundingInstruments {
-  const instrument = String.raw`(?:(?:ordinary|public|commercial|government|fully|100%|completely|forgivable)\s+)*(?:grants?|loans?|bids?|contracts?|procurement|rfps?)`;
+  const instrument = String.raw`(?:(?:ordinary|public|commercial|government|fully|100%|completely|forgivable)\s+)*(?:${GRANT_INSTRUMENT}|loans?|bids?|contracts?|procurement|rfps?)`;
   const exclusion = new RegExp(String.raw`\b(?:no|without|exclude|excluding|not)\s+(${instrument}(?:\s*(?:,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+)${instrument})*)\b`, 'gi');
   // A prior-recipient restriction is not an instruction to exclude that
   // instrument from search. Keep the applicant's history in the query.
@@ -580,7 +599,7 @@ export type FundingQueryKind = 'grant' | 'procurement' | 'forgivable_loan';
 
 /** What kind of funding a search is for, so the engine is asked the right question. */
 export function fundingQueryKind(request: string): FundingQueryKind {
-  const query = request.replace(/\b(?:no|without|exclude|excluding|not)\s+(?:public |commercial )?(?:bids?|contracts?|loans?|grants?|procurement)\b/gi, '');
+  const query = request.replace(SIMPLE_INSTRUMENT_EXCLUSION, '').replace(GRANT_SERVICE, ' ');
   if (/\bforgivable\s+loans?\b|\bloan\s+forgiveness\b/i.test(query)) return 'forgivable_loan';
   if (new RegExp(String.raw`\b(?:rf[pqi]s?|ifbs?|solicitations?|${TENDER}|subcontract\w*|procurement|bids?|invitations?\s+(?:for|to)\s+bid|contract(?:s|ing)?\b|b2[gb]|sources\s+sought|vendor\s+opportunit\w*)\b`, 'i').test(query)
     && !/\b(?:grants?|nofos?|notices? of funding)\b/i.test(query) && !charity.test(query)) return 'procurement';
@@ -588,9 +607,9 @@ export function fundingQueryKind(request: string): FundingQueryKind {
 }
 
 export function forgivableLoanOnly(request: string): boolean {
-  const topic = request.replace(/\b(?:no|without|exclude|excluding|not)\s+(?:public |commercial )?(?:bids?|contracts?|loans?|grants?|procurement)\b/gi, '');
+  const topic = request.replace(SIMPLE_INSTRUMENT_EXCLUSION, '');
   if (fundingQueryKind(topic) !== 'forgivable_loan') return false;
-  const rest = topic.replace(/\bforgivable\s+loans?\b|\bloan\s+forgiveness\b/gi, ' ');
+  const rest = topic.replace(/\bforgivable\s+loans?\b|\bloan\s+forgiveness\b/gi, ' ').replace(GRANT_SERVICE, ' ');
   return !/\b(?:grants?|nofos?|fellowships?|notices? of funding)\b/i.test(rest) && !charity.test(rest) && !bids.test(rest);
 }
 
