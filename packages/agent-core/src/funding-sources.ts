@@ -635,7 +635,7 @@ function normalizeFundingSearchText(request: string): string {
  * fragment, including scheme-less domain/path links. Keep trailing sentence
  * punctuation so the caller can still distinguish the surrounding clauses. */
 export function redactFundingLinks(text: string, replacement = ' '): string {
-  return text.replace(/\b(?:https?:\/\/|www\.)[^\s<>"“”]+|\b(?:[a-z0-9](?:[a-z0-9-]{0,62})\.)+[a-z]{2,63}(?::\d{1,5})?[/?#][^\s<>"“”]*/gi, value => {
+  return text.replace(/\bhttps?:\/\/[^\s<>"“”]+|\b(?:[a-z0-9](?:[a-z0-9-]{0,62})\.)+[a-z]{2,63}(?::\d{1,5})?[/?#][^\s<>"“”]*/gi, value => {
     const punctuation = value.match(/[.!?;,)\]}'’]+$/)?.[0] ?? '';
     return replacement + punctuation;
   });

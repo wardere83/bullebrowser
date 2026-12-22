@@ -837,9 +837,23 @@ it.each([
   expect(outgoing).toContain('workforce grants for clinics in Seattle');
   expect(outgoing).not.toMatch(/\p{Nd}|secret|privatefragment|issuer\.test|token=|\bSSN\b/iu);
 });
-it('preserves a bare public domain and ordinary geography and funding amount', () => {
+it('preserves a bare public domain and ordinary geography and funding amount', async () => {
   expect(fundingTopic('Find grants for Seattle clinics at issuer.test up to $50,000')).toContain('issuer.test');
   expect(fundingTopic('Find grants for Seattle clinics at issuer.test up to $50,000')).toContain('Seattle clinics');
+
+  expect(fundingTopic('Find grants for Seattle clinics at www.issuer.test up to $50,000')).toContain('www.issuer.test');
+  expect(fundingSearchQuery('Find grants at www.issuer.test', true)).toContain('www.issuer.test');
+  expect(fundingSearchQuery('Find grants at www.issuer.test/path?token=secret123', true)).not.toContain('secret123');
+  let outgoing = '';
+  const tool = webSearchTool({ apiKey: 'fixture', fetch: async url => {
+    outgoing = new URL(String(url)).searchParams.get('q') ?? '';
+    return Response.json({ web: { results: [] } });
+  } });
+  await tool.execute({ query: 'Find grants for Seattle clinics at www.issuer.test; other.issuer.test/path?token=private123' });
+  expect(outgoing).toContain('www.issuer.test');
+  expect(outgoing).toContain('Seattle clinics');
+  expect(outgoing).not.toContain('private123');
+
 });
 
 it.each(['Ｆｉｎｄ ｇｒａｎｔｓ', 'Find gra\u200bnts'])('detects funding before redacting a Unicode search: %s', async goal => {

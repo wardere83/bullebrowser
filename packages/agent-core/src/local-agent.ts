@@ -266,7 +266,7 @@ export function explainFundingPage(page: { title?: string; url?: string; text: s
   ];
   const found = facts.filter((fact): fact is [string, string] => !!fact[1]);
   if (found.length < 2) return null;
-  const status = { open: deadline.date ? `Open; the stated deadline is ${deadline.date}.` : 'Open.', rolling: 'Accepts applications on a rolling basis.', forecast: 'Forecast: not open yet.', recurring: 'The latest round has closed; the page says it repeats.', closed: 'The deadline on this page has passed.', cancelled: 'The page says this was cancelled.', unverified: '' }[deadline.status];
+  const status = { open: deadline.date ? `Open; the stated deadline is ${deadline.date}.` : 'Open; no application deadline stated.', rolling: 'Accepts applications on a rolling basis.', forecast: 'Forecast: not open yet.', recurring: 'The latest round has closed; the page says it repeats.', closed: 'The deadline on this page has passed.', cancelled: 'The page says this was cancelled.', unverified: '' }[deadline.status];
   const checklist = preparationChecklist(text, procurement ? 'procurement' : 'grant', match).map((item) => item.item);
   const quote = (value: string) => plainMarkdown(value);
   const source = page.url ? sourceDisplayUrl(page.url)?.href : undefined;

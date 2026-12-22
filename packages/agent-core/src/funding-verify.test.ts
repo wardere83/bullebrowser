@@ -249,6 +249,22 @@ describe('review findings on the verifier', () => {
     expect(assessDeadline('Applications will open June 2026. Applications are due March 1, 2027.', today).status).toBe('open');
   });
 
+
+  it('recognizes explicitly open applications without inventing a deadline', () => {
+    const base = 'School grants are available. Eligible schools may apply. ';
+    for (const opening of ['Applications are currently open.', 'Applications are open.', 'Applications are now open.', 'Applications are being accepted.', 'We are currently accepting applications.', 'This opportunity is now open for applications.']) {
+      expect(assessDeadline(base + opening, today)).toMatchObject({ status: 'open', dates: [] });
+      expect(assessDeadline(base + opening, today).date).toBeUndefined();
+      expect(verify(base + opening, { category: 'grant' })).toMatchObject({ decision: 'include', status: 'open' });
+    }
+    for (const ambiguous of ['', 'Applications are open to schools.', 'Applicants should submit applications.', 'Applications were open.', 'Applications may be open.']) {
+      expect(assessDeadline(base + ambiguous, today).status).toBe('unverified');
+    }
+    expect(assessDeadline(base + 'Applications are currently open. This opportunity is cancelled.', today).status).toBe('cancelled');
+    expect(assessDeadline(base + 'Applications are currently open. Applications are closed.', today).status).toBe('closed');
+    expect(assessDeadline(base + 'Applications will open January 2028.', today).status).toBe('forecast');
+  });
+
   it('distinguishes future openings, rolling windows and actual next deadlines', () => {
     const base = 'School grants are available. ';
     for (const opening of ['Applications are not open yet.', 'Applications are not open until March 1, 2027.']) {

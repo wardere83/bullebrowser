@@ -526,6 +526,21 @@ describe('keyless discovery selection', () => {
     expect(reply).toContain('March 1, 2027');
     expect(reply).not.toContain('April 5, 2027');
   });
+
+  it('keeps explicitly open no-deadline notices in guided discovery while excluding ambiguous ones', async () => {
+    const source = 'School grants are available. Applications are currently open. Eligible schools may apply.';
+    const { reply } = await discover('Find only currently open grants for schools', [
+      ['https://issuer.example.org/explicit', source],
+      ['https://issuer.example.org/unknown', 'School grants are available. Eligible schools may apply.'],
+      ['https://issuer.example.org/future', 'School grants are available. Applications will open January 2028. Eligible schools may apply.'],
+      ['https://issuer.example.org/closed', 'School grants are available. Applications are closed. Eligible schools may apply.'],
+    ], 'find_grants');
+    expect(reply).toContain('issuer.example.org/explicit');
+    for (const path of ['unknown', 'future', 'closed']) expect(reply).not.toContain('issuer.example.org/' + path);
+    const explained = explainFundingPage({ text: source + ' Awards of $5,000 are available.' }, new Date('2026-12-22'))!;
+    expect(explained).toContain('Open; no application deadline stated.');
+    expect(explained).not.toContain('2027');
+  });
   it('does not qualify unverified notices as currently open', async () => {
     const { reply } = await discover('Find only currently open grants for schools', [
       ['https://issuer.example.org/unknown', 'School grants are available. Eligible schools may apply.'],

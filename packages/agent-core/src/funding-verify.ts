@@ -381,6 +381,10 @@ const APPLICATION_DATE = /\b(?:applications?|proposals?|responses?|bids?|quotes?
 const ALERT_NAVIGATION = /^(?:please\s+)?(?:(?:sign\s+up|subscribe|register|join|opt\s+in|click\s+here)\s+(?:for|to(?:\s+receive)?|our|the)\s+|(?:receive|get)\s+)(?:(?:the|our)\s+)?(?:[\w-]+\s+){0,3}(?:alerts?|newsletters?|notifications?|updates?|mailing\s+lists?)\b/i;
 // A channel or recipient restriction is not a notice-wide inability to apply.
 const UNOPENED = /(?<!paper )(?<!printed )(?<!mail )(?<!postal )(?<!mailed )(?<!hard copy )(?<!hard-copy )(?<!in-person )(?<!in person )\b(?:applications?|submissions?|(?:this|current)\s+(?:round|cycle|opportunity|solicitation))\s+(?:(?:is|are)\s+)?(?:currently\s+|now\s+)?not\s+(?:yet\s+)?(?:open|being\s+accepted)\b(?!\s+(?:to|for|from|by|via|through|in|on)\b)|\b(?:we|the\s+program|the\s+agency)\s+(?:are|is)\s+not\s+(?:yet\s+)?accepting\s+(?:new\s+)?applications?\b(?!\s+(?:to|for|from|by|via|through|in|on)\b)/i;
+// Explicit present-tense application availability can establish open status
+// without establishing a deadline. Recipient rules ("open to schools") and
+// mere eligibility are not evidence of a currently accepting window.
+const EXPLICIT_OPEN = /(?<!paper )(?<!printed )(?<!mail )\b(?:applications?|submissions?|proposals?|bids?)\s+(?:are|is)\s+(?:(?:currently|now)\s+)?(?:open\b(?!\s+(?:to|for)\b)|being\s+accepted\b(?!\s+(?:from|by|via|through)\b))|\b(?:we|the\s+program|the\s+agency)\s+(?:are|is)\s+(?:(?:currently|now)\s+)?accepting\s+(?:new\s+)?applications?\b|\b(?:this|the\s+current)\s+(?:opportunity|round|cycle|solicitation)\s+is\s+(?:(?:currently|now)\s+)?open\s+for\s+(?:new\s+)?applications?\b/i;
 const NOT_YET_OPEN = /\bnot\s+(?:yet\s+(?:open|being\s+accepted|accepting)|(?:open|being\s+accepted|accepting)\s+yet)\b/i;
 
 // Only an explicit notice-wide subject is safe to carry across an archived
@@ -510,6 +514,7 @@ function assessDeadlineScoped(evidence: string, today: Date): DeadlineResult {
   if (FORECAST.test(evidence) && (!date || date >= now)) return result('forecast');
   if (date && date < now) return result(recurring ? 'recurring' : 'closed');
   if (CLOSED_TEXT.test(evidence)) return result(recurring ? 'recurring' : 'closed');
+  if (all.some(sentence => EXPLICIT_OPEN.test(sentence) && !unrelatedFundingApplication(sentence))) return result('open');
   return result('unverified');
 }
 
