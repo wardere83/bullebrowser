@@ -363,7 +363,8 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     const explicitUrls = (message.match(/https?:\/\/[^\s<>]+/g) ?? []).map((url) => url.replace(/[),.;!?]+$/, ''));
     const exploring = input.browserTask === 'explore_page' || (!input.browserTask && (CURRENT_PAGE.test(message) || explicitUrls.length > 0));
     const discovery = isFundingDiscoveryRequest(message) || ['find_grants', 'research_funder', 'compare_grants'].includes(input.browserTask ?? '');
-    const findingOptions = discovery && (!!input.browserTask || taskGoal(message) === 'discover');
+    const funderResearch = input.browserTask === 'research_funder';
+    const findingOptions = discovery && !funderResearch && (!!input.browserTask || taskGoal(message) === 'discover');
     const scope = opportunityScope(message);
     const topic = discovery ? fundingTopic(message) || 'funding opportunities' : message;
     const query = input.browserTask === 'find_grants' ? `open grants funding ${topic}`
@@ -410,18 +411,18 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
             firstReadTab ??= String(tab.id);
             const content = String(page.text);
             if (discovery && (isGrantSearchService(sourceUrl) || !sourceUrl.startsWith('https://') || sourceDisplayUrl(sourceUrl)?.href !== sourceUrl ||
-                ordinaryFinancing(content) ||
+                (!funderResearch && (ordinaryFinancing(content) ||
                 // A grant packaged with a loan is listed only when the page says the grant stands alone.
-                (/\bgrants?\b/i.test(content) && hasFinancing(content) && !separateGrant(content) && !fullyForgivable(content)))) continue;
+                (/\bgrants?\b/i.test(content) && hasFinancing(content) && !separateGrant(content) && !fullyForgivable(content)))))) continue;
             // Evidence only from a page that offers funding or a procurement; a library-card page does not.
             // Sanitized text only, and an affirmative offer matching the request:
             // "We do not offer grants" is not one; an unrelated bid is not a grant.
             const trusted = trustedEvidence(content).text;
             const affirmative = affirmativeFundingText(trusted);
             const offers = fundingOfferMatchesScope(affirmative, scope);
-            const evidence = discovery && offers ? affirmative.split(/\n+|(?<=[.!?])\s+/)
+            const evidence = discovery && !funderResearch && offers ? trusted.split(/\n+|(?<=[.!?])\s+/)
               .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
-                /\b(?:apply|application|deadline|eligible|eligibility|closes?|matching funds|award|submit by)\b/i.test(line) &&
+                /\b(?:apply|applications?|deadline|eligible|eligibility|closes?|matching funds|awards?|submit(?: by| proposals?| bids?)?|proposals?|bids? due|due by|(?:applications?|proposals?|submissions?) (?:are )?due|open to)\b/i.test(line) &&
                 !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) &&
                 !hasFinancing(line) && (!hasFinancing(content) || fullyForgivable(content) || /\bgrants?\b/i.test(line))).slice(0, 3) : [];
             // Unqualified pages remain open and count as read, but cannot
@@ -442,8 +443,8 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
       // Asked to explain one grant: explain the best page, not just list the tabs.
       const explained = options[0] && !input.browserTask && ['understand', 'prepare'].includes(taskGoal(message)) ? explainFundingPage(options[0]) : null;
       report = explained ? `${explained}${options.length > 1 ? `\n\nI also opened ${options.length - 1} related ${options.length === 2 ? 'page' : 'pages'} in tabs on the left.` : ''}` : options.length
-        ? `${progress} The top result is selected on the left. Review those options there; eligibility and deadlines still need verification.`
-        : readUrls.size ? `${progress} None qualified as a verified opportunity. Check the issuer’s current HTTPS notice before applying.`
+        ? (funderResearch ? `${progress} The top result is selected on the left. Review the funder’s mission and priorities there.` : `${progress} The top result is selected on the left. Review those options there; eligibility and deadlines still need verification.`)
+        : readUrls.size ? (funderResearch ? `${progress} No qualifying official funder pages were found. Try the funder’s official website.` : `${progress} None qualified as a verified opportunity. Check the issuer’s current HTTPS notice before applying.`)
         : exploring ? 'I checked this page but found no readable linked options. The page remains open on the left.'
           : 'Search returned no readable verified source pages. Try a more specific funding goal or an official website URL.';
       if (!explained && discovery && options.some((option) => option.evidence.length)) {

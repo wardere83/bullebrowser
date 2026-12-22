@@ -215,16 +215,20 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
     // turning "no geographic restrictions for applicants outside X" into a
     // bare outside-location exclusion. Do not swallow other predicates.
     const stated = area.replace(/[‘’ʼ]/g, "'")
-      .replace(/\b(?:no|not any)\s+(?:(?:geographic(?:al)?|regional|location|residency|area)\s+)?(?:restrictions?|ineligible\s+(?:areas?|regions?|locations?)|excluded\s+(?:areas?|regions?|locations?))\b/gi, 'eligible')
-      .replace(/\b(?:not|never)\s+(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible')
-      .replace(/\bno\s+(?:areas?|regions?|locations?|applicants?|residents?)\s+(?:are|is)\s+(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible')
+      .replace(/\b(?:no|not any)\s+(?:(?:geographic(?:al)?|regional|location|residency|area)\s+)?(?:restrictions?|limits?|ineligible\s+(?:areas?|regions?|locations?|states?)|excluded\s+(?:areas?|regions?|locations?|states?))\b/gi, 'eligible')
+      .replace(/\b(?:not|never)\s+(?:be\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible')
+      .replace(/\bno\s+(?:areas?|regions?|locations?|states?|applicants?|residents?)(?:\s+(?:from|in|outside)\s+[^,;.!?]{1,80}?)?\s+(?:are|is|will be)\s+(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible')
       .replace(/\b(?:nobody|no one|none)\s+(?:(?:is|are)\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible');
     const predicate = /\b(?:cannot|can't|may not|must not|are not able to)\s+apply\b|\b(?:not\s+eligible|ineligible)\b|\bnot open to\b|\b(?:is|are)\s+(?:excluded|not accepted|barred|disqualified)\b|\bexcluded\b|\bno applicants? (?:from|outside)\b/i;
     // Explicit predicates are tested everywhere; check only independent
     // fragments for bare locations, keeping coordinated locations together.
     const bare = stated.split(/;|\n+/).some(clause => /\boutside\b/i.test(clause) &&
       !/\b(?:eligible|apply|applicants? may|welcome|accepted|open to|qualif\w*)\b/i.test(clause));
-    if (predicate.test(stated) || bare) checks.geographicExclusion = true;
+    // A waiver with an exception still excludes the exception ("no regions
+    // are excluded except those outside California"). Keep that exception
+    // separate from the affirmative waiver marker.
+    const exception = /\beligible\s+(?:except(?: for)?|other than)\b[^.;\n]+/i.test(stated);
+    if (predicate.test(stated) || bare || exception) checks.geographicExclusion = true;
   }
   // An unmet prerequisite, not a waived one: the waived prerequisite's own words
   // are removed and the rest is checked, so "No invitation required; missing

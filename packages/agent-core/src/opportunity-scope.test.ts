@@ -414,3 +414,48 @@ it('returns the full-forgiveness instrument and condition through the funding re
   await expect(tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', terms }] }))
     .resolves.toMatchObject({ checks: { fullForgiveness: true, instrument: 'fully forgivable loan', forgivenessCondition: 'inspection' } });
 });
+
+it('keeps each grant-qualified solicitation in grant scope', () => {
+  const request = 'Find grant RFPs and grant solicitations for schools';
+  expect(opportunityScope(request)).toBe('grants');
+  expect(fundingSearchQuery(request, true)).not.toContain('procurement');
+  expect(opportunityScope('Find grant RFPs and school transport RFPs')).toBe('both');
+  expect(opportunityScope('Find RFPs for grants for schools')).toBe('grants');
+});
+
+it.each([
+  'Borrowers must repay principal and interest if inspection fails.',
+  'The principal must be repaid in a lump sum if inspection fails.',
+  'If inspection fails, the principal and interest must be repaid.',
+])('keeps repayment exclusively triggered by failure: %s', repayment => {
+  const text = 'Fully forgivable loan after inspection. ' + repayment;
+  expect(fullyForgivable(text)).toBe(true);
+  expect(ordinaryFinancing(text)).toBe(false);
+});
+
+it.each([
+  'The principal must be repaid if inspection does not fail.',
+  'If inspection does not fail, the principal must be repaid.',
+  'The principal must be repaid on June 1, and failure to pass inspection incurs a penalty.',
+  'The principal must be repaid upon June 1, and the applicant’s failure to pass inspection incurs a penalty.',
+  'The principal must be repaid if inspection passes or fails.',
+  'The principal must be repaid in full and penalties apply if inspection fails.',
+])('preserves repayment not confined to failure: %s', repayment => {
+  const text = 'Fully forgivable loan after inspection. ' + repayment;
+  expect(fullyForgivable(text)).toBe(false);
+  expect(ordinaryFinancing(text)).toBe(true);
+});
+
+it.each([
+  ['No geographic limits for applicants outside California', false],
+  ['No states are excluded', false],
+  ['Applicants outside California will not be excluded', false],
+  ['No applicants from Nevada are excluded', false],
+  ['No regions are excluded except those outside California.', true],
+  ['No applicants from Nevada are excluded; applicants outside California are barred.', true],
+] as const)('keeps geographic waiver exceptions and independent exclusions: %s', async (area, excluded) => {
+  const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+  const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
+  expect(result.checks.geographicExclusion).toBe(excluded ? true : undefined);
+  expect(result.checks.disqualified).toBe(excluded ? true : undefined);
+});

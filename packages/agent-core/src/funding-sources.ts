@@ -21,42 +21,54 @@ const BID = String.raw`(?:(?:commercial|supplier|vendor|contract|construction|pu
 const bids = new RegExp(String.raw`\b(?:procurement|${TENDER}|${BID}|rfps?|rfqs?|rfis?|ifbs?|solicitations?|subcontracts?|subcontracting|b2g|requests?\s+for\s+(?:proposals?|quotations?|qualifications?|information)|sources\s+sought)\b|\b(?:government|public|commercial|corporate|private|federal|state|city|county|school district|b2b)\b.{0,48}\bcontracts?\b`, 'i');
 const charity = /\b(?:philanthrop\w*|charitable|foundations?|corporate giving)\b/i;
 
+// Remove the procurement words that are themselves qualified by a grant.
+// The remaining request may still name an independently requested bid.
+const GRANT_SOLICITATION = /\b(?:grant|grants|funding)[ -]+(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\b|\b(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\s+for\s+(?:the\s+)?grants?\b/gi;
+
 export function opportunityScope(request: string): 'bids' | 'grants' | 'both' {
   const topic = request.replace(/\b(?:no|without|exclude|excluding)\s+(?:public |commercial )?(?:bids?|contracts?|loans?|grants?|procurement)\b/gi, '');
-  const grantQualifiedRfp = /\bgrants?\b/i.test(topic)
-    && /\b(?:rfps?|rfqs?|rfis?|solicitations?|grant solicitations?|requests?\s+for\s+proposals?)\b/i.test(topic)
-    // "Grants and school transport RFPs" asks for two kinds of opportunity,
-    // not just a grant RFP. Keep both when the nouns are coordinated.
-    && !/\bgrants?\b[^.;\n]{0,80}\b(?:and|or)\b[^.;\n]{0,80}\b(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\b|\b(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\b[^.;\n]{0,80}\b(?:and|or)\b[^.;\n]{0,80}\bgrants?\b/i.test(topic)
-    && !/\b(?:purchase|procurement|contract|construction|supplies|hardware|services|bids?|commercial|government contracts?)\b/i.test(topic);
-  const procurement = bids.test(topic) && !grantQualifiedRfp;
+  const procurement = bids.test(topic.replace(GRANT_SOLICITATION, 'grant'));
   const grants = /\b(?:grants?|nofos?)\b/i.test(topic) || charity.test(topic);
   if (procurement && !grants) return 'bids';
   if (grants && !procurement) return 'grants';
   return 'both';
 }
 
-/** Remove denied offers without swallowing an independent affirmative clause.
- *  Keep "grants, funding, or awards" together as one negated list.
- *  The caller supplies already-sanitized issuer evidence, never search snippets.
+// Only split independent issuer clauses; "not yet offer" is a verb phrase,
+// and "schools and nonprofits" is a coordinated applicant group.
+const OFFER_CLAUSE = /\n+|(?<=[.!?;])\s+|,\s*(?:but|yet|however)\b[,]?\s+|\s+(?:but|however)\s+|\s+yet\s+(?=(?:[\w-]+\s+){1,5}(?:may|can|must|will|are|is|offer|provide)\b)|(?:,\s*|\s+and\s+)(?=(?:[\w-]+\s+){1,5}(?:may|can|must|will)\s+(?:apply|submit)\b)/i;
+const OFFER_NOUN = String.raw`(?:grants?|funding|awards?|solicitations?|bids?|loans?|fellowships?)`;
+const OFFER_LIST = String.raw`(?:${OFFER_NOUN})(?:\s*(?:,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+)${OFFER_NOUN})*`;
+const DENY_ISSUER = /\b(?:(?:do|does|will|did|is|are|was|were)\s+not|don['’]t|doesn['’]t|isn['’]t|aren['’]t|can['’]t|cannot|never|no longer)\s+(?:yet\s+|currently\s+|now\s+|any longer\s+)?(?:offer|provid|award|fund|accept)\w*\b/i;
+const DENY_PASSIVE = new RegExp(String.raw`(?:\bno\s+${OFFER_LIST}\b|\b${OFFER_LIST}\s+(?:(?:is|are|was|were|will be)\s+)?(?:unavailable|not\s+(?:available|offered|provided|included|awarded)|no longer\s+(?:available|offered|provided)))`, 'i');
+const CONDITIONAL_OFFER = /\b(?:without|unless|except|other than|apart from|only if|until)\b/i;
+const APPLICANT_ELIGIBILITY = /\b(?:who|that|which)\b[^.;\n]*\b(?:may|can|must|will|are eligible to)\s+apply\b/i;
+
+/** Remove unconditional issuer denials, not applicant eligibility or conditional
+ *  offers. Used for classification only; preserve original trusted text for quotes.
  */
 export function affirmativeFundingText(text: string): string {
-  return text.split(/\n+|(?<=[.!?;])\s+|(?:,?\s+)\b(?:but|yet|however)\b[,]?\s+|(?:,\s*|\s+and\s+)(?=(?:[\w-]+\s+){1,5}(?:may|can|must|will)\s+(?:apply|submit)\b)/i)
-    .map(clause => clause.replace(/\b(?:(?:do|does|will|did)\s+not|don't|doesn't|never|no longer)\s+(?:\w+\s+){0,2}?(?:offer|provide|award|fund|accept)\w*\b[^.;\n]*|\bno (?:grants?|funding|awards?|solicitations?|bids?)\b[^.;\n]*/gi, ' ').trim())
-    .filter(Boolean).join('\n');
+  return text.split(OFFER_CLAUSE)
+    .filter(clause => {
+      if (CONDITIONAL_OFFER.test(clause) || APPLICANT_ELIGIBILITY.test(clause)) return true;
+      return !(DENY_ISSUER.test(clause) || DENY_PASSIVE.test(clause));
+    })
+    .map(clause => clause.trim()).filter(Boolean).join('\n');
 }
 
-/** A page's affirmative offer must match the user's requested scope.
- *  A grant-qualified RFP is a grant, not a procurement purchase. Generic
- *  award/funding words in a procurement notice do not make it a grant.
- */
+// A funding source is not necessarily the instrument on offer. Remove
+// descriptions of an existing grant financing a purchase before classifying it.
+const EXISTING_FUNDING_SOURCE = /\b(?:funded|financed|supported|paid for)\s+(?:in part\s+)?(?:by|through|with)\b[^,.;\n]*(?:\bgrants?\b|\bfunding\b)|\b(?:funding|grants?)\s+(?:for|of)\s+[^,.;\n]{1,80}\s+(?:is|are|was|were)\s+(?:provided|supplied|awarded)\s+by\b[^,.;\n]*/gi;
+const GENERIC_OFFER = /\b(?:nonprofits?|schools?|organizations?|businesses?|applicants?)\b[^.;\n]{0,120}\b(?:do not receive|without)\b[^.;\n]{0,50}\bfunding\b[^.;\n]{0,50}\b(?:may|can)\s+apply\b|\b(?:apply|applying|applications? (?:are |is )?(?:invited|accepted|open))\s+(?:for|to receive)\s+(?:[\w-]+\s+){0,4}(?:funding|awards?|fellowships?)\b|\b(?:funding|awards?|fellowships?)\s+(?:are|is|will be|remain)\s+(?:available|offered|open|awarded)\b|\b(?:offers?|provides?|announces?|awards?)\s+(?:[\w-]+\s+){0,4}(?:funding|awards?|fellowships?)\b|\b(?:notice|call|opportunities?)\s+(?:for|of)\s+funding\b|\bfunding opportunit(?:y|ies)\b|\bfunding\s+(?:program|round)\b|\b(?:grant|funding|award)\s+applications?\s+(?:are|is)\s+(?:open|accepted|invited)\b/i;
+
+/** Classify an issuer's offer, not the requester's search or incidental funding. */
 export function fundingOfferMatchesScope(text: string, scope: ReturnType<typeof opportunityScope>): boolean {
-  const offerScope = opportunityScope(text);
-  const procurement = offerScope !== 'grants' && (bids.test(text) || /\b(?:bids?|tenders?|requests? for bids?)\b/i.test(text));
-  const grant = grantOffered(plain(text)) ||
-    /\b(?:nofos?|notices? of funding|fellowships?|sbir|sttr)\b/i.test(text) ||
-    (!procurement && /\b(?:funding|awards?)\b/i.test(text)) ||
-    (!procurement && fullyForgivable(text));
+  const offer = text.replace(EXISTING_FUNDING_SOURCE, ' ').replace(/\b(?:grants?|funding)[ -]+funded\b/gi, ' ');
+  const unqualified = offer.replace(GRANT_SOLICITATION, 'grant');
+  const procurement = bids.test(unqualified) || /\b(?:bids?|tenders?|requests? for bids?)\b/i.test(unqualified);
+  const grant = grantOffered(plain(offer)) ||
+    /\b(?:nofos?|notices? of funding|sbir|sttr)\b/i.test(offer) ||
+    (!procurement && (GENERIC_OFFER.test(offer) || fullyForgivable(offer)));
   return (scope !== 'grants' && procurement) || (scope !== 'bids' && grant);
 }
 
@@ -144,7 +156,7 @@ export function fullyForgivable(text: string): boolean {
   // written, so "…available after inspection, but not guaranteed" and
   // "…repaid in monthly installments, and penalties apply if…" still count.
   const terms = value.split(/((?<=[.!?])\s+|;\s*)/)
-    .map((clause, index) => index % 2 ? clause : CONDITIONAL_OBLIGATIONS.reduce((rest, pattern) => rest.replace(pattern, ' '), clause))
+    .map((clause, index) => index % 2 ? clause : removeConditionalObligations(clause))
     .join('');
   // The promise of full forgiveness must survive: a conditional denial alone
   // ("will not be forgiven in full if inspection fails") promises nothing.
@@ -176,16 +188,42 @@ const MET = String.raw`(?:met|satisfied|completed|maintained|retained|fulfilled|
 // A failure that triggers the obligation: "if inspection fails", "on default",
 // "unless requirements are met". "Unless inspection fails" reverses it and is
 // never a failure-only condition.
-const ON_FAILURE = String.raw`(?:(?:if|should|in the event (?:of|that)|upon|on|when)\b[^.;]*?\b${FAILED}\b|unless\b[^.;]*?(?<!not )\b${MET}\b)`;
+const TRIGGER = String.raw`(?:if|should|in the event (?:of|that)|upon|on|when|unless)`;
 const OBLIGATION = String.raw`(?:(?:must|will|shall|is to|has to)\s+(?:also\s+)?be\s+repaid|(?:must|will|shall|has to|have to)\s+(?:also\s+)?repay\b|(?:is|are|becomes?)\s+(?:repayable|due)|(?:cannot|can't|will not|won't|is not|isn't|may not)\s+be\s+(?:\w+\s+)?forgiven(?:\s+in full)?|(?:is|are)\s+not\s+forgiven(?:\s+in full)?)`;
-const CONDITIONAL_OBLIGATIONS = [
-  // "…must be repaid if residency, income, and employment requirements are not met"
-  // Allow longer repayment modifiers, but never jump across an independent
-  // conjunction or punctuation to borrow a condition from another obligation.
-  new RegExp(String.raw`(?:\b(?:the\s+)?(?:principal|loan|balance|funds?|amount|it|this|award|borrowers?|recipients?|applicants?|owners?|they)\b[^.;,]{0,30}?)?\b${OBLIGATION}(?:\s+(?!(?:and|or|but|yet|however|if|unless|should|when|upon|on)\b)\w+){0,12}?\s+${ON_FAILURE}[^.;,]*`, 'gi'),
-  // "If inspection fails, the principal and interest must be repaid"; "Upon default, …"
-  new RegExp(String.raw`^\s*${ON_FAILURE}[^,.;]*,\s*[^,.;]{0,40}?\b${OBLIGATION}\b[^,.;]*`, 'gi'),
-];
+// A conjunction between coordinated repayment objects does not end the
+// obligation. A conjunction introducing an independent clause does.
+const OBJECT_WORDS = String.raw`(?:\s+(?!(?:and|or|but|yet|however|if|unless|should|when|upon|on)\b)\w+|\s+(?:and|or)\s+(?:the\s+)?(?:principal|interest|fees?|balance|amount|loan))`;
+const INDEPENDENT_CONDITION = /(?:,\s*|\s+)(?:but|yet|however)\b|(?:,\s*|\s+)and\s+(?=(?:failure\b|penalt\w*|(?:the\s+)?(?:principal|loan|balance|borrowers?|recipients?)\s+(?:must|will|shall|is|are|have|has)|(?:the\s+)?(?:issuer|funder|lender)\s+(?:must|will|shall|is|are|has|may)))/i;
+const CONDITION_LEADING = new RegExp(String.raw`^\s*(${TRIGGER})\b([^,;.!?]*),\s*([^,.;]{0,60}?\b${OBLIGATION}\b[^,.;]*)`, 'i');
+const CONDITION_TRAILING = new RegExp(String.raw`(?:\b(?:the\s+)?(?:principal|loan|balance|funds?|amount|it|this|award|borrowers?|recipients?|applicants?|owners?|they)\b[^.;,]{0,30}?)?\b${OBLIGATION}${OBJECT_WORDS}{0,12}?\s+(${TRIGGER})\b([^.;]*)`, 'gi');
+
+function failureOnly(marker: string, condition: string): boolean {
+  // "does not fail" or "never defaults" is a successful outcome, not a
+  // failure trigger. Do not strip such a repayment promise.
+  if (new RegExp(String.raw`\b(?:not|never|no|can['’]t|doesn['’]t|didn['’]t|won['’]t|isn['’]t)\s+(?:\w+\s+){0,1}?(?:fail\w*|default\w*|breach\w*|violat\w*|terminat\w*)\b`, 'i').test(condition)) return false;
+  // A disjunction admitting successful completion cannot be failure-only.
+  if (/\bor\b/i.test(condition) && new RegExp(String.raw`\b(?:pass(?:es|ed)?|succeed(?:s|ed)?|success(?:ful(?:ly)?)?)\b`, 'i').test(condition)) return false;
+  const failed = new RegExp(String.raw`\b${FAILED}\b`, 'i').test(condition);
+  if (marker.toLowerCase() !== 'unless') return failed;
+  return !failed && new RegExp(String.raw`(?<!not )\b${MET}\b`, 'i').test(condition);
+}
+
+function removeConditionalObligations(sentence: string): string {
+  const leading = sentence.replace(CONDITION_LEADING, (whole, marker: string, condition: string, obligation: string) => {
+    if (INDEPENDENT_CONDITION.test(condition) || !failureOnly(marker, condition)) return whole;
+    const split = obligation.search(INDEPENDENT_CONDITION);
+    return split < 0 ? ' ' : ' ' + obligation.slice(split);
+  });
+  return leading.replace(CONDITION_TRAILING, (whole, marker: string, tail: string) => {
+    // For event markers ('on June 1') the event itself ends before an
+    // independent comma/conjunction; never use a later event's failure.
+    const eventBoundary = /^(?:on|upon)$/i.test(marker) ? tail.search(/,\s*(?:and|but|or|yet|however)\b|\s+(?:and|but|yet|however)\s+/i) : -1;
+    const clauseBoundary = tail.search(INDEPENDENT_CONDITION);
+    const split = [eventBoundary, clauseBoundary].filter(index => index >= 0).sort((a, b) => a - b)[0] ?? -1;
+    const condition = split < 0 ? tail : tail.slice(0, split);
+    return failureOnly(marker, condition) ? ' ' + (split < 0 ? '' : tail.slice(split)) : whole;
+  });
+}
 
 /** The condition attached to the forgiveness statement itself, or nothing when the statement gives none. */
 export function forgivenessCondition(text: string): string | undefined {
