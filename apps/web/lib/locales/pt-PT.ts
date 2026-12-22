@@ -51,6 +51,7 @@ export const ptPT: Messages = {
   'nav.home': 'Início',
   'nav.app': 'Sobre a aplicação',
   'nav.guides': 'Guias',
+  'nav.grants': 'Subsídios',
   'nav.download': 'Transferir',
   'nav.about': 'Sobre',
   'nav.privacy': 'Privacidade',
