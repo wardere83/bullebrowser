@@ -22,8 +22,8 @@ import { TranslationMenu } from './TranslationMenu';
 // menu still lists it), so the bar fits a 320px-wide view; at 360px the
 // wordmark, the button, the language control and the menu button come to about
 // 345px. Check that sum again if a label here gets longer.
-const BAR_LINKS: SectionId[] = ['home', 'app', 'guides'];
-const MENU_LINKS: SectionId[] = ['home', 'app', 'guides', 'download', 'about', 'privacy'];
+const BAR_LINKS: SectionId[] = ['home', 'app', 'grants', 'guides'];
+const MENU_LINKS: SectionId[] = ['home', 'app', 'grants', 'guides', 'download', 'about', 'privacy'];
 
 export function Header() {
   const pathname = usePathname();

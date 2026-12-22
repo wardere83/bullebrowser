@@ -11,7 +11,7 @@ import { SECTIONS, useSectionNames, type SectionId } from './sections';
 // Dark footer in the Bulle Consulting style: the light wordmark, the tagline
 // and what the product is not on the left, a quick-links column on the right,
 // and the copyright on a hairline below.
-const LINKS: SectionId[] = ['app', 'guides', 'download', 'about', 'privacy'];
+const LINKS: SectionId[] = ['app', 'grants', 'guides', 'download', 'about', 'privacy'];
 
 export function Footer() {
   const t = useT();
