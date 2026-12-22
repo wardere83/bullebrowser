@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error the scenario runner is plain JS shared by both apps
 import { runScenarios } from '../../../benchmarks/scenarios/runner.mjs';
 import {
-  SourceLedger, assessDeadline, currentRoundEvidence, noticeWideStatus, assessEligibility, canonicalSourceUrl, preparationChecklist, dateValues, inferFunderType, moneyValues, normalizeSourceText,
+  SourceLedger, assessDeadline, currentRoundEvidence, noticeWideStatus, entireNoticeStatus, assessEligibility, canonicalSourceUrl, preparationChecklist, dateValues, inferFunderType, moneyValues, normalizeSourceText,
   opportunityNumbers, rankOpportunities, sameOpportunity, trustedEvidence, verifyOpportunity,
 } from './funding-verify.js';
 import { grantTools, groupGrants, grantFromInput, mergeGrants, type GrantOpportunity } from './grants.js';
@@ -141,6 +141,56 @@ describe('review findings on the verifier', () => {
     expect(verify(historic, { category: 'grant', deadline: 'March 1, 2026' }).reason).toBe('deadline_not_in_source');
     expect(assessDeadline(rounds + '\nThis grant opportunity was cancelled.', today).status).toBe('cancelled');
     expect(verify(rounds + '\nThe program has ended.', { category: 'grant' }).reason).toBe('ended');
+  });
+
+  it('does not share single-instrument or round-limited closures across sections', () => {
+    expect(noticeWideStatus('This RFP was cancelled.')).toBe(true);
+    expect(entireNoticeStatus('This RFP was cancelled.')).toBe(false);
+    expect(entireNoticeStatus('This notice has been cancelled.')).toBe(true);
+    expect(entireNoticeStatus('The program has ended.')).toBe(true);
+    expect(entireNoticeStatus('The program is temporarily closed.')).toBe(false);
+    expect(entireNoticeStatus('The entire notice is closed.')).toBe(true);
+    expect(entireNoticeStatus('All opportunities are cancelled.')).toBe(true);
+    expect(assessDeadline('School grants are available. Applications due March 1, 2027. The entire notice is closed.', today).status).toBe('closed');
+    expect(assessDeadline('School grants are available. Applications due March 1, 2027. All opportunities are cancelled.', today).status).toBe('cancelled');
+    expect(noticeWideStatus('The program is closed for this round.')).toBe(false);
+    expect(noticeWideStatus('The program is closed this round.')).toBe(false);
+    expect(noticeWideStatus('The program is closed until the next round.')).toBe(false);
+    expect(noticeWideStatus('The current opportunity is closed for the 2026 year.')).toBe(false);
+    const relative = 'School grants are available.\nPrevious round:\nThe program is closed for this round.\nGrants of $90,000 were available.\nCurrent round:\nGrants of $5,000 are available.\nApplications due March 1, 2027.';
+    expect(currentRoundEvidence(relative, today)).not.toContain('closed for this round');
+    expect(assessDeadline(relative, today)).toMatchObject({status: 'open', date: '2027-03-01'});
+    expect(verify(relative, { category: 'grant', amount: '$5,000' }).decision).toBe('include');
+  });
+
+  it('starts a current block at explicit current applications without a current-round heading', () => {
+    const notice = 'School grants are available.\nPrevious round:\nAwards of $90,000 were available.\nCurrent applications are due March 1, 2027.\nGrants of $5,000 are available.';
+    expect(currentRoundEvidence(notice, today)).not.toContain('$90,000');
+    expect(verify(notice, { category: 'grant', amount: '$90,000' }).reason).toBe('amount_not_in_source');
+    expect(verify(notice, { category: 'grant', amount: '$5,000' })).toMatchObject({decision: 'include', deadline: '2027-03-01'});
+    const numeric = 'School grants.\n2026 round: Grants of $90,000.\n2027 round: Grants of $5,000. Current applications are due March 1, 2027.';
+    expect(verify(numeric, { category: 'grant', amount: '$5,000' })).toMatchObject({decision: 'include', deadline: '2027-03-01'});
+  });
+
+  it('ignores deadline dates for unrelated applications in status and save validation', () => {
+    const grant = 'School grants are available. Eligible schools may apply for a grant. Library card applications are due March 1, 2027.';
+    expect(assessDeadline(grant, today).date).toBeUndefined();
+    expect(verify(grant, { category: 'grant', deadline: 'March 1, 2027' }).reason).toBe('deadline_not_in_source');
+    const mixed = grant + ' Grant applications are due April 1, 2027.';
+    expect(assessDeadline(mixed, today)).toMatchObject({status: 'open', date: '2027-04-01'});
+    expect(verify(mixed, { category: 'grant', deadline: 'April 1, 2027' }).decision).toBe('include');
+  });
+
+  it('lets an explicitly amended opening override the original not-open-until date', () => {
+    const original = 'School grants are available. Applications are not open until March 1, 2027. Applications are due April 1, 2027.';
+    expect(assessDeadline(original, today)).toMatchObject({status: 'forecast', date: '2027-04-01'});
+    const earlier = original + ' Amendment 1: Applications are open from December 1, 2026 through April 1, 2027.';
+    expect(assessDeadline(earlier, today)).toMatchObject({status: 'open', date: '2027-04-01'});
+    expect(assessDeadline(earlier + ' This notice is cancelled.', today).status).toBe('cancelled');
+    expect(assessDeadline(earlier + ' The program has ended.', today).status).toBe('closed');
+    expect(assessDeadline(earlier + ' Applications are not open.', today).status).toBe('closed');
+    expect(assessDeadline(original + ' Amendment 1: Application deadline extended to April 15, 2027.', today)).toMatchObject({status: 'forecast', date: '2027-04-15'});
+    expect(assessDeadline(earlier + ' Amendment 2: Applications open February 1, 2027.', today)).toMatchObject({status: 'forecast', date: '2027-04-01'});
   });
 
   it('does not treat sign-up alerts as actual notice forecasts', () => {
@@ -418,6 +468,19 @@ describe('review findings on the verifier', () => {
   ])('verifies shared full principal and wrapped forgiveness promises before saving: %s', (terms, expected) => {
     const forgiveness = terms.includes('inspection') ? 'Forgiven after inspection' : terms.includes('five years') ? 'Forgiven after five years' : 'Forgiven 100%';
     expect(verify('Main Street Loan. ' + terms, { category: 'forgivable_loan', program: 'Main Street Loan', forgiveness }).decision).toBe(expected);
+  });
+
+  it.each([
+    ['Only half of the loan is forgiven after inspection.', false],
+    ['The loan must be repaid at maturity.', false],
+    ['The balance must be repaid.', false],
+    ['The principal must be repaid even if inspection fails.', false],
+    ['The principal must be repaid only if inspection fails.', true],
+    ['If inspection fails, principal must be repaid.', true],
+  ] as const)('uses shared forgiveness validation for source-backed save terms: %s', (terms, valid) => {
+    const evidence = 'Fully forgivable loan after inspection. ' + terms;
+    const candidate = { category: 'forgivable_loan', program: 'Inspection Loan', forgiveness: 'Forgiven after inspection' };
+    expect(verify(evidence, candidate).decision).toBe(valid ? 'include' : 'exclude');
   });
 
   it('refuses an expired solicitation even when it recurs', () => {

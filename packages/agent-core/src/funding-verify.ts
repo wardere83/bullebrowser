@@ -229,14 +229,14 @@ const ENDED = /\b(?:programs?|funds?|funding|initiatives?|grants?|awards?|fellow
 const INVITATION = /\binvitation[- ]only\b|\bby\s+invitation\s+only\b|\b(?:does|do)\s+not\s+accept\s+unsolicited\b|\bapplications?\s+(?:are\s+)?(?:by|upon)\s+invitation\b|\bonly\s+invited\s+(?:organizations|applicants)\b/i;
 const AWARD_NEWS = /\b(?:announces?|announced|celebrates?)\s+(?:\$[\d,.]+\s+(?:million\s+)?in\s+)?(?:new\s+)?(?:grants?|awards?|contracts?|funding)\s+(?:to|for)\b|\b(?:has\s+been|were|was)\s+awarded\s+(?:to)?\b|\bcontract\s+award\s+notice\b|\baward(?:ed)?\s+to\s+[A-Z]|\b(?:grantees|recipients)\s+(?:were|have\s+been)\s+(?:selected|announced)\b/;
 const APPLY_SIGNAL = /\bhow\s+to\s+apply\b|\bapplications?\s+(?:are\s+)?(?:due|accepted|open|must)|\bsubmit\s+(?:an?\s+)?(?:application|proposal|bid|quote|response)|\b(?:proposals?|bids?|quotes?|responses?)\s+(?:are\s+)?due\b|\bdeadline\b|\bapply\s+(?:by|online|now|through)\b/i;
-const CANCELLED = /\b(?:solicitation|rfp|rfq|ifb|bid|tender|opportunity|notice|(?:current|this)\s+(?:round|cycle))\s+(?:(?:has|had)\s+been\s+|(?:is|was)\s+(?:hereby\s+)?)?(?:cancel(?:l)?ed|withdrawn|rescinded)\b|\bcancel(?:l)?ation\s+notice\b/i;
+const CANCELLED = /\b(?:solicitations?|rfp|rfq|ifb|bid|tender|opportunit(?:y|ies)|notices?|(?:current|this)\s+(?:round|cycle))\s+(?:(?:has|have|had)\s+been\s+|(?:is|are|was|were)\s+(?:hereby\s+)?)?(?:cancel(?:l)?ed|withdrawn|rescinded)\b|\bcancel(?:l)?ation\s+notice\b/i;
 const PAY_TO_APPLY = /\b(?:application|processing|registration|release)\s+fee\s+of\s+(?:\$|USD)|\bpay\s+(?:a\s+)?(?:\$\s?\d[\d,]*\s+)?(?:\w+\s+)?fee\s+to\s+(?:apply|claim|receive|release)|\bguaranteed\s+(?:approval|grant|funding)\b/i;
 const RECURRING = /\b(?:annual\s+(?:cycle|round|competition|deadline|application\s+(?:cycle|period|window)|call|solicitation|(?:grant|funding)\s+(?:cycle|round|competition))|(?:accepted|held|offered|awarded|opens?|reopens?|released|issued|announced)\s+annually|annually\s+(?:in|each|every)\b|each\s+year|every\s+year|yearly|next\s+(?:cycle|round|funding\s+cycle)|(?:re)?opens?\s+(?:again\s+)?(?:in|each|every)\b|recurring|biannual(?:ly)?|twice\s+(?:a|per)\s+year|quarterly\s+(?:cycles|deadlines))\b/i;
 const ROLLING = /\brolling\s+(?:basis|deadline|applications?|admissions?)?\b|\b(?:accepted|reviewed)\s+(?:on\s+a\s+rolling\s+basis|year[- ]round|at\s+any\s+time|continuously)\b|\bopen\s+until\s+(?:all\s+)?funds\s+(?:are\s+)?(?:exhausted|expended|committed)\b|\bno\s+(?:application\s+)?deadline\b|\bcontinuous(?:ly)?\s+open\b|\bopen\s+continuously\b/i;
 const FORECAST = /\bforecast(?:ed)?\b|\banticipated\s+(?:release|posting|opening)|\bexpected\s+to\s+(?:open|be\s+released|post|be\s+posted)|\bpre-?solicitation\b|\bsources\s+sought\b|\bupcoming\s+(?:solicitation|opportunity|funding)\b/i;
 // A round may temporarily close and reopen; a recipient-specific restriction
 // (e.g. "grants are closed to individuals") does not close the whole offer.
-const CLOSED_TEXT = /\b(?:applications?|submissions?|programs?|funds?|funding|initiatives?|grants?|awards?|fellowships?|scholarships?|opportunit(?:y|ies)|solicitations?|(?:this|current)\s+(?:round|cycle))\s+(?:(?:is|are|was|were|has\s+been|have\s+been)\s+)?(?:now\s+|temporarily\s+)?closed(?:\s+for\s+(?:this|the\s+current|the\s+20\d{2}|20\d{2})\s+(?:round|cycle|year|season)\b|(?!\s+(?:to|for)\b)\b)|\bno\s+longer\s+accepting\b|\bclosed\s+to\s+new\s+applications\b|\bdeadline\s+has\s+passed\b/i;
+const CLOSED_TEXT = /\b(?:applications?|submissions?|notices?|programs?|funds?|funding|initiatives?|grants?|awards?|fellowships?|scholarships?|opportunit(?:y|ies)|solicitations?|(?:this|current)\s+(?:round|cycle))\s+(?:(?:is|are|was|were|has\s+been|have\s+been)\s+)?(?:now\s+|temporarily\s+)?closed(?:\s+for\s+(?:this|the\s+current|the\s+20\d{2}|20\d{2})\s+(?:round|cycle|year|season)\b|(?!\s+(?:to|for)\b)\b)|\bno\s+longer\s+accepting\b|\bclosed\s+to\s+new\s+applications\b|\bdeadline\s+has\s+passed\b/i;
 const AMENDED = /\b(?:amend(?:ment|ed)|extended|extension|revised|postponed|modified|modification|updated\s+deadline|new\s+deadline)\b/i;
 const DEADLINE_WORD = /\b(?:deadline|due|closes?|closing|close\s+date|submission|response\s+date|must\s+be\s+(?:received|submitted)|accepted\s+(?:through|until)|applications?\s+(?:open|accepted)\s+until|until|extended\s+to|apply\s+(?:online\s+)?by)\b/i;
 
@@ -391,11 +391,26 @@ const NOT_YET_OPEN = /\bnot\s+(?:yet\s+(?:open|being\s+accepted|accepting)|(?:op
 // year or a group offering a different funding instrument. A round-local
 // statement ("This round is cancelled") or an instruction about application
 // forms is not notice-wide.
+function roundLimitedStatus(part: string): boolean {
+  return /\b(?:for|in|during)\s+(?:(?:this|the(?:\s+current)?|(?:the\s+)?20\d{2})\s+)?(?:round|cycle|year|season)\b|\b(?:closed|cancel(?:l)?ed)\s+(?:(?:until\s+(?:the\s+)?next)|(?:this|current|20\d{2}))\s+(?:round|cycle|year|season)\b/i.test(part);
+}
+
 export function noticeWideStatus(part: string): boolean {
+  if (roundLimitedStatus(part)) return false;
+  if (entireNoticeStatus(part)) return true;
   const notice = /^\s*(?:this|the\s+entire|the\s+current)\s+(?:(?:grant|funding|contract|procurement)\s+)?(?:opportunity|solicitation|notice|RFP|RFQ|IFB|bid|tender)\b/i.test(part);
   const program = /^\s*(?:this|the)\s+(?:program|fund|funding|initiative|grant)\b/i.test(part);
   return (notice && (CANCELLED.test(part) || CLOSED_TEXT.test(part) || UNOPENED.test(part) || ENDED.test(part))) ||
     (program && (ENDED.test(part) || CLOSED_TEXT.test(part)));
+}
+
+// Only explicitly whole-notice status is safe to carry across instruments.
+export function entireNoticeStatus(part: string): boolean {
+  if (roundLimitedStatus(part)) return false;
+  const whole = /^\s*(?:(?:this|the\s+current|the\s+entire|the\s+whole)\s+notice|the\s+(?:entire|whole)\s+opportunity|all\s+(?:opportunities|instruments|programs|solicitations))\b/i.test(part);
+  const explicitProgramEnd = /^\s*(?:this|the)\s+(?:program|fund|funding|initiative)\b/i.test(part) && ENDED.test(part);
+  return explicitProgramEnd || whole && (CANCELLED.test(part) || CLOSED_TEXT.test(part) || UNOPENED.test(part) || ENDED.test(part) ||
+    /\b(?:notice|opportunity|opportunities|instruments|programs|solicitations)\s+(?:(?:is|are|was|were|has\s+been|have\s+been)\s+)?(?:closed|cancel(?:l)?ed|withdrawn|rescinded)\b(?!\s+(?:to|for)\b)/i.test(part));
 }
 
 export function currentRoundEvidence(text: string, today: Date): string {
@@ -440,6 +455,10 @@ export function currentRoundEvidence(text: string, today: Date): string {
     const relative = part.match(/^(?:the\s+)?(previous|prior|past|last|current|this|next|future|upcoming|forthcoming)\s+(?:grant\s+|funding\s+)?(?:round|cycle|competition)\s*(?::|$)/i)?.[1]?.toLowerCase();
     if (year) groups.push({ year: Number(year), parts: [part] });
     else if (relative) groups.push({ relative: /^(?:current|this)$/.test(relative) ? 'current' : /^(?:previous|prior|past|last)$/.test(relative) ? 'past' : 'future', parts: [part] });
+    else if (groups.length && ['past', 'future'].includes(groups[groups.length - 1]!.relative ?? '') &&
+      /^(?:the\s+)?current\s+(?:applications?|submissions?|proposals?|bids?)\b/i.test(part) && currentExplicit.test(part) && !unrelatedFundingApplication(part)) {
+      groups.push({ relative: 'current', parts: [part] });
+    }
     else if (groups.length) groups[groups.length - 1]!.parts.push(part);
     else shared.push(part);
   }
@@ -488,6 +507,7 @@ function assessDeadlineScoped(evidence: string, today: Date): DeadlineResult {
   const all = sentences(joined);
   const windows = all.map(applicationWindow);
   const deadlineEntries = all.flatMap((sentence, index) => {
+    if (unrelatedFundingApplication(sentence)) return [];
     const window = windows[index];
     if (window) {
       const close = dateValues(window.closing)[0];
@@ -518,11 +538,6 @@ function assessDeadlineScoped(evidence: string, today: Date): DeadlineResult {
   const result = (status: OpportunityStatus): DeadlineResult => ({ status, ...(date ? { date } : {}), amended, dates, ...(closingEvidence ? { closingEvidence } : {}) });
   if (said(CANCELLED, evidence)) return result('cancelled');
   if (said(ENDED, evidence)) return result('closed');
-  if (said(UNOPENED, evidence)) {
-    const futureOpening = all.some(sentence => UNOPENED.test(sentence) && /\buntil\b/i.test(sentence) &&
-      dateValues(sentence.slice(sentence.search(/\buntil\b/i))).some(opening => opening >= now));
-    return result(said(NOT_YET_OPEN, evidence) || futureOpening || FORECAST.test(evidence) ? 'forecast' : 'closed');
-  }
   // Apply amendment precedence to the opening boundary independently of
   // the close: a later closing-only extension cannot revive a superseded
   // opening date, and an explicit opening-only amendment retains the close.
@@ -530,6 +545,16 @@ function assessDeadlineScoped(evidence: string, today: Date): DeadlineResult {
     .filter(entry => entry.window && AMENDED.test(entry.sentence))
     .sort((a, b) => a.number - b.number || a.index - b.index);
   const governingOpening = amendedOpenings.at(-1);
+  const explicitAmendedOpening = governingOpening?.window &&
+    (dateValues(governingOpening.window.opening).length > 0 || /^(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+20\d{2}\b/i.test(governingOpening.window.opening.trim()));
+  const activeUnopened = all.filter((sentence, index) => UNOPENED.test(sentence) &&
+    (!explicitAmendedOpening || !governingOpening ||
+      (index >= governingOpening.index && !(AMENDED.test(sentence) && amendmentNumber(sentence) < governingOpening.number))));
+  if (activeUnopened.length) {
+    const futureOpening = activeUnopened.some(sentence => /\buntil\b/i.test(sentence) &&
+      dateValues(sentence.slice(sentence.search(/\buntil\b/i))).some(opening => opening >= now));
+    return result(activeUnopened.some(sentence => NOT_YET_OPEN.test(sentence)) || futureOpening || FORECAST.test(evidence) ? 'forecast' : 'closed');
+  }
   const effectiveWindows = governingOpening ? [governingOpening.window] : windows;
   const announcedOpening = effectiveWindows.some(window => {
     if (!window) return false;

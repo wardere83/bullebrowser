@@ -282,7 +282,10 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
       if (!conditionalResult && /^\s*(?:,|and\b|or\b)/i.test(rest)) return undefined;
       return { direction: direction(match[1]!), place: placeKey(match[2]!) };
     };
-    const criteria = clauses.map(waiver).filter(clause => !applicantFinding(clause) && !shorthandFinding(clause));
+    // A prior location is neither a current applicant fact nor an issuer
+    // restriction. Keep these statements out of both checks.
+    const historicalApplicant = (clause: string) => /^\s*(?:(?:this|the|our|your)\s+)?applicant\s+(?:(?:previously|formerly|historically)\s+|(?:was|were|lived|resided|operated|used to|had been|wasn't|did not|didn't)\b)/i.test(clause);
+    const criteria = clauses.map(waiver).filter(clause => !historicalApplicant(clause) && !applicantFinding(clause) && !shorthandFinding(clause));
     // A waiver's affirmative scope and its exception are different logical
     // claims. An exception overrides that waiver, not an independent rule.
     const exception = (clause: string) => {
@@ -300,12 +303,33 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
       const located = location(clause);
       return /^\s*only\b/i.test(clause) && located && located.direction !== 'from' && affirmative.test(clause) ? [{ direction: located.direction === 'outside' ? 'inside' : 'outside', place: located.place }] : [];
     });
+    // Location restrictions on a named applicant class require evidence of
+    // both the place and the class. Normalize plurality/punctuation only;
+    // do not infer a business is for-profit from its location or name.
+    const classKey = (value: string) => value.toLowerCase().replace(/[-–—]+/g, ' ').replace(/\bnon\s+profit\b/g, 'nonprofit').replace(/\bbusinesses\b/g, 'business').replace(/\b(?:organizations|organisations)\b/g, 'organization').replace(/\bcompanies\b/g, 'company').replace(/\bmunicipalities\b/g, 'municipality').replace(/\b(school|nonprofit|student|individual|farmer|enterprise|applicant|resident|retailer)s\b/g, '$1').replace(/\s+/g, ' ').trim();
+    const classQualifier = (clause: string) => {
+      const preceding = clause.split(/\b(?:outside|inside|in|from)\s+/i)[0] ?? '';
+      const subject = preceding.trim().replace(/^(?:(?:applications?\s+(?:are|is)\s+)?not open to|no|all|only|the|those|any)\s+/i, '');
+      // Keep all modifiers, not just the last noun; a small business is not
+      // necessarily a women-owned small business, for example.
+      if (!subject || /^(?:(?:if|when)\s+)?(?:(?:an?|the|any|each|every)\s+)?(?:applicants?|residents?|people|persons?|those|they)(?:\s+(?:is|are|resides?|lives?|live|operates?|operate))?$/i.test(subject)) return undefined;
+      // Unknown noun-phrase classes are also scoped, rather than silently
+      // turning them into a restriction on all applicants.
+      return /^[\p{L}\p{M}\p{N}'’ -]+$/u.test(subject) ? classKey(subject) : undefined;
+    };
+    const confirmedClasses = clauses.flatMap(clause => {
+      if (historicalApplicant(clause) || !applicantFinding(clause)) return [];
+      const match = clause.match(/^\s*(?:(?:this|the|our|your)\s+)?applicant\s+is\s+(?:(?:a|an|the)\s+)?([^,.;]+?)(?=\s+(?:in|from|outside|inside|and|but)\b|[,.!?;]|$)/i);
+      return match ? [classKey(match[1]!)] : [];
+    });
     const restricted = [...exclusions.flatMap(clause => {
       const waived = exception(clause);
       // A negated or unless condition reverses its place predicate. Without
       // an explicit direction we cannot match that criterion to a fact.
       if (!waived && /\bunless\b|\b(?:if|when)\b[^,.;]*\b(?:not|doesn't|don't|isn't|aren't)\b/i.test(clause)) return [];
       const located = location(waived?.excluded ?? clause);
+      const qualifier = classQualifier(waived?.excluded ?? clause);
+      if (qualifier && !confirmedClasses.includes(qualifier)) return [];
       if (waived) return located ? [located] : [];
       if (located) return [located];
       const match = clause.match(/^\s*([\p{L}\p{M}\p{N}'’· -]+?)\s+residents?\s+(?:are|may|can|cannot|will)\b/iu);
@@ -322,7 +346,7 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
       // an ambiguous or conflicting geographic disqualification below.
       return located && !(excepted && excepted.direction === located.direction && excepted.place === located.place) ? [located] : [];
     });
-    const findings = clauses.map(waiver).filter(clause => applicantFinding(clause) || shorthandFinding(clause));
+    const findings = clauses.map(waiver).filter(clause => !historicalApplicant(clause) && (applicantFinding(clause) || shorthandFinding(clause)));
     const outsideCoverage = (clause: string) => {
       // The named coverage region is the eligibility boundary, unlike an
       // arbitrary named place. Honor service/program/funding possessives.

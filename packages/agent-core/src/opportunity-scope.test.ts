@@ -940,3 +940,62 @@ it.each([
 ] as const)('recognizes full principal forgiveness and line-wrapped failure-only repayment: %s', (terms, expected) => {
   expect(fullyForgivable(terms)).toBe(expected);
 });
+
+it.each([
+  ['Only half of the loan is forgiven after inspection.', false],
+  ['A portion of the principal is forgiven after inspection.', false],
+  ['The balance is forgiven only in part.', false],
+  ['The loan is not forgivable.', false],
+  ['The loan must be repaid at maturity.', false],
+  ['The balance shall be repaid at maturity.', false],
+  ['The loan remains payable at maturity.', false],
+  ['Borrowers must repay the loan at maturity.', false],
+  ['The principal must be repaid even if inspection fails.', false],
+  ['The loan must be repaid even when inspection fails.', false],
+  ['Even if inspection fails, the balance must be repaid.', false],
+  ['The loan must be repaid if inspection fails.', true],
+  ['The balance must be repaid only if inspection fails.', true],
+  ['The principal must be repaid when inspection fails.', true],
+  ['Half of the employees must remain employed.', true],
+] as const)('rejects partial forgiveness, unconditional repayment and concessive failure conditions: %s', (extra, expected) => {
+  const terms = 'Fully forgivable loan after inspection. ' + extra;
+  expect(fullyForgivable(terms)).toBe(expected);
+});
+
+it.each([
+  ['Applicants outside California cannot apply. This applicant was outside California. This applicant lives in California.', true, null],
+  ['Applicants outside California cannot apply. This applicant previously lived outside California.', true, null],
+  ['Applicants outside California cannot apply. This applicant was in California. This applicant resides outside California.', true, false],
+  ['This applicant previously lived outside California.', undefined, undefined],
+  ['For-profit businesses in California cannot apply. This applicant lives in California.', true, null],
+  ['For-profit businesses in California cannot apply. This applicant is a for-profit business. This applicant lives in California.', true, false],
+  ['For-profit businesses in California cannot apply. This applicant is a nonprofit organization. This applicant lives in California.', true, null],
+  ['Nonprofit organizations in California cannot apply. This applicant is a nonprofit organization in California.', true, false],
+  ['Small businesses in Nevada cannot apply. This applicant is a business. This applicant lives in Nevada.', true, null],
+  ['Retailers in Nevada cannot apply. This applicant lives in Nevada.', true, null],
+  ['Retailers in Nevada cannot apply. This applicant is a retailer. This applicant lives in Nevada.', true, false],
+  ['For-profit applicants in Nevada cannot apply. This applicant lives in Nevada.', true, null],
+  ['Women-owned small businesses in Nevada cannot apply. This applicant is a small business. This applicant lives in Nevada.', true, null],
+  ['Women-owned small businesses in Nevada cannot apply. This applicant is a women-owned small business. This applicant lives in Nevada.', true, false],
+  ['Applicants in California cannot apply. This applicant lives in California.', true, false],
+] as const)('uses current applicant location and confirmed class together for exclusions: %s', async (area, excluded, eligibility) => {
+  const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+  const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
+  expect(result.checks.geographicExclusion).toBe(excluded);
+  expect(result.checks.geographicEligibility).toBe(eligibility);
+  expect(result.checks.disqualified).toBe(eligibility === false ? true : undefined);
+});
+
+it.each(['issuer.みんな/apply?token=private123', 'école.fr/apply?token=private123', 'issuer.xn--p1ai/apply?token=private123', '例え。テスト/apply?token=private123#privatefragment'])('redacts internationalized schemeless URLs from outgoing searches: %s', async link => {
+  let outgoing = '';
+  const tool = webSearchTool({ apiKey: 'fixture', fetch: async url => {
+    outgoing = new URL(String(url)).searchParams.get('q') ?? '';
+    return Response.json({ web: { results: [] } });
+  } });
+  await tool.execute({ query: 'Find grants for clinics in Seattle at ' + link + ' or public.みんな' });
+  expect(outgoing).toContain('clinics in Seattle');
+  expect(outgoing).toContain('public.みんな');
+  expect(outgoing).not.toContain('private123');
+  expect(outgoing).not.toContain('privatefragment');
+  expect(outgoing).not.toContain(link.split('/')[0]);
+});

@@ -33,7 +33,7 @@ const GRANT_SERVICE = new RegExp(String.raw`\bgrants?[ -]+(?=${GRANT_WORK}\b)`, 
 const SERVICE_SOLICITATION_PREFIX = new RegExp(String.raw`\b(?:grants?|funding)[ -]+(?=(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\s+for\s+(?:the\s+)?(?:grants?|funding)[ -]+${GRANT_WORK}\b)`, 'gi');
 const GRANT_SOLICITATION = new RegExp(String.raw`\b(?:grants?|funding)[ -]+(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\b(?!\s+for\s+(?:the\s+)?(?:grants?|funding)[ -]+${GRANT_WORK}\b)|\b(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\s+for\s+(?:the\s+)?(?:(?!(?:and|or|but|yet|however|services?|management|procurement|support)\b)[\w-]+\s+){0,4}?grants?\b(?![ -]+${GRANT_WORK}\b)`, 'gi');
 
-export function opportunityScope(request: string): 'bids' | 'grants' | 'both' {
+function requestedScopeKinds(request: string): { procurement: boolean; grants: boolean } {
   const topic = request.replace(/\b(?:no|without|exclude|excluding)\s+(?:public |commercial )?(?:bids?|contracts?|loans?|grants?|procurement)\b/gi, '');
   const qualified = topic.replace(SERVICE_SOLICITATION_PREFIX, '').replace(GRANT_SOLICITATION, 'grant');
   const unqualified = withoutAuctionBids(qualified);
@@ -42,7 +42,12 @@ export function opportunityScope(request: string): 'bids' | 'grants' | 'both' {
   // A generic "janitorial bids Ohio" request is still procurement; do
   // not treat auction bids or an explicit mixed grant request as such.
   const fallback = !grants && !procurement && /\bbids?\b/i.test(withoutAuctionBids(qualified)) && fundingQueryKind(qualified) === 'procurement';
-  if ((procurement || fallback) && !grants) return 'bids';
+  return { procurement: procurement || fallback, grants };
+}
+
+export function opportunityScope(request: string): 'bids' | 'grants' | 'both' {
+  const { procurement, grants } = requestedScopeKinds(request);
+  if (procurement && !grants) return 'bids';
   if (grants && !procurement) return 'grants';
   return 'both';
 }
@@ -268,7 +273,7 @@ export function fundingOfferMatchesScope(text: string, scope: ReturnType<typeof 
 }
 
 /** Keep requested instruments independent of the broad search-engine scope. */
-export function requestedFundingInstruments(request: string): FundingInstruments {
+export function requestedFundingInstruments(request: string, { defaultGrantOnly = false } = {}): FundingInstruments {
   const instrument = String.raw`(?:(?:ordinary|public|commercial|government|fully|100%|completely|forgivable)\s+)*(?:grants?|loans?|bids?|contracts?|procurement|rfps?)`;
   const exclusion = new RegExp(String.raw`\b(?:no|without|exclude|excluding|not)\s+(${instrument}(?:\s*(?:,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+)${instrument})*)\b`, 'gi');
   // A prior-recipient restriction is not an instruction to exclude that
@@ -293,7 +298,7 @@ export function requestedFundingInstruments(request: string): FundingInstruments
   const scope = opportunityScope(positive);
   return {
     grant: scope !== 'bids' && !excludedGrant && (!loanRequested || coordinatedGrant),
-    procurement: scope !== 'grants' && !excludedProcurement,
+    procurement: scope !== 'grants' && !excludedProcurement && (!defaultGrantOnly || requestedScopeKinds(positive).procurement),
     forgivableLoan: scope !== 'bids' && !excludedLoan,
   };
 }
@@ -389,13 +394,17 @@ const NOT_FULL = [
   /\b(?:may|might|could|possibly|potentially|eligible to|subject to)\s+(?:be\s+)?(?:\w+\s+){0,2}forgiv/i,
   /\bup to\s+(?:\d{1,3} ?%|half|a portion|a percentage)[^.;]{0,40}\bforgiv/i,
   /\bforgiv\w*\b[^.;]{0,30}\bup to\s+\d{1,3} ?%/i,
+  // Partial shares of the principal, not completion requirements involving
+  // a fraction of employees or milestones.
+  /\b(?:half|quarter|third|portion|part|fraction)\s+(?:of\s+)?(?:the\s+|each\s+|your\s+)?(?:loan|principal|balance|amount|award)\b[^.;]{0,40}\bforgiv/i,
+  /\bforgiv\w*\s+(?:only\s+)?(?:in\s+part|(?:a\s+)?(?:half|quarter|third|portion|part|fraction)\s+of\s+(?:the\s+|each\s+)?(?:loan|principal|balance|amount|award))\b/i,
   /\bpartial\w*\s+(?:\w+\s+){0,2}forgiv|\bforgiv\w*\s+(?:\w+\s+){0,2}partial/i,
   // A share of the loan, not a percentage in the condition ("if 50% of workers are retained").
   /\b(?:[1-9]|[1-9]\d) ?%\s+(?:of\s+(?:the\s+|each\s+|your\s+)?(?:loan|principal|balance|amount|award)\s+)?(?:(?:is|are|will|may|can|be|gets?)\s+){0,3}forgiv/i,
   /\bforgiv\w*\s+(?:(?:of|for|at|by|up to|only|is|are|limited to|capped at)\s+){0,3}(?:[1-9]|[1-9]\d) ?%(?!\s+of\s+(?:the\s+)?(?:\w+\s+)?(?:workers|employees|jobs|staff|positions|payroll|headcount|residents|units|participants|students))/i,
   /\b(?:interest|fees?)\s+(?:only\s+)?(?:is|are|will be|shall be)\s+(?:fully|entirely|completely|100\s?%|one hundred percent)\s+forgiven\b/i,
   /\bforgiv\w*\s+(?:of\s+)?(?:the\s+)?(?:accrued\s+)?(?:interest|fees?)\b|\b(?:interest|fees?)(?:\s+and\s+fees?)?\s+(?:only\s+)?(?:is|are|will be)?\s*forgiv|\b(?:interest|fee)[- ]only\b/i,
-  /\bprincipal\b[^.;]{0,40}\b(?:must|will|shall|is to|has to)\s+be\s+repaid\b|\brepay(?:ment of)?\s+(?:the\s+)?principal\b|\bprincipal\s+(?:is|remains)\s+(?:due|payable|repayable)\b|\b(?:remaining|outstanding|unforgiven)\s+(?:balance|principal|amount|portion)\b[^.;]{0,60}\b(?:repaid|repay|due|payable)/i,
+  /\b(?:principal|loan|balance)\b[^.;]{0,40}\b(?:must|will|shall|is to|has to)\s+be\s+repaid\b|\brepay(?:ment of)?\s+(?:the\s+)?(?:principal|loan|balance)\b|\b(?:principal|loan|balance)\s+(?:is|remains)\s+(?:due|payable|repayable)\b|\b(?:remaining|outstanding|unforgiven)\s+(?:balance|principal|amount|portion)\b[^.;]{0,60}\b(?:repaid|repay|due|payable)/i,
   /\b(?:bundled|paired|combined|together|coupled|packaged)\s+with\b[^.;]{0,60}\b(?:loans?|financing|borrowing)\b|\bin conjunction with\b[^.;]{0,40}\bloans?\b|\bplus\s+(?:a|an)\s+(?:\w+\s+){0,3}loan\b|\balongside\s+(?:a|an)\s+(?:\w+\s+){0,3}loan\b/i,
   /\b(?:mandatory|required|compulsory|additional|second|companion)\s+(?:\w+\s+){0,2}(?:loans?|borrowing|financing)\b|\bmust\s+(?:also\s+)?(?:take|accept|obtain|borrow|close on)\b[^.;]{0,40}\bloan/i,
   /\bloan guarantees?\b|\bguaranteed loans?\b|\bequity (?:investment|financing|stake)\b|\bcredit lines?\b|\blines? of credit\b|(?<!non )\brepayable\b/i,
@@ -512,6 +521,8 @@ function removeConditionalObligations(sentence: string): string {
     return split < 0 ? ' ' : ' ' + obligation.slice(split);
   });
   return leading.replace(CONDITION_TRAILING, (whole, marker: string, tail: string) => {
+    // Concessive language does not restrict repayment to failure.
+    if (/\beven\s+(?:if|when|though)\b/i.test(whole)) return whole;
     // For event markers ('on June 1') the event itself ends before an
     // independent comma/conjunction; never use a later event's failure.
     const eventBoundary = /^(?:on|upon)$/i.test(marker) ? tail.search(/,\s*(?:and|but|or|yet|however)\b|\s+(?:and|but|yet|however)\s+/i) : -1;
@@ -635,7 +646,7 @@ function normalizeFundingSearchText(request: string): string {
  * fragment, including scheme-less domain/path links. Keep trailing sentence
  * punctuation so the caller can still distinguish the surrounding clauses. */
 export function redactFundingLinks(text: string, replacement = ' '): string {
-  return text.replace(/\bhttps?:\/\/[^\s<>"“”]+|\b(?:[a-z0-9](?:[a-z0-9-]{0,62})\.)+[a-z]{2,63}(?::\d{1,5})?[/?#][^\s<>"“”]*/gi, value => {
+  return text.replace(/\bhttps?:\/\/[^\s<>"“”]+|(?<![\p{L}\p{M}\p{N}_-])(?:[\p{L}\p{N}][\p{L}\p{M}\p{N}-]{0,62}[.\u3002\uFF0E\uFF61])+\p{L}[\p{L}\p{M}\p{N}-]{1,62}(?::\d{1,5})?[/?#][^\s<>"“”]*/giu, value => {
     const punctuation = value.match(/[.!?;,)\]}'’]+$/)?.[0] ?? '';
     return replacement + punctuation;
   });

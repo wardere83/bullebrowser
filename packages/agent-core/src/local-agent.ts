@@ -9,7 +9,7 @@ import { sourceDisplayUrl } from './source-display-url.js';
 import { matchingFundingEvidence, redactFundingLinks, requestedFundingInstruments, fullyForgivable, fundingTopic, hasFinancing, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant, unrelatedFundingApplication } from './funding-sources.js';
 import { asksAboutSuppliedText, requestIntent } from './intent.js';
 import { focusedSearchQuery, taskGoal } from './task-goal.js';
-import { assessDeadline, assessMatch, currentRoundEvidence, noticeWideStatus, preparationChecklist, trustedEvidence } from './funding-verify.js';
+import { assessDeadline, assessMatch, currentRoundEvidence, entireNoticeStatus, preparationChecklist, trustedEvidence } from './funding-verify.js';
 
 type Call = (name: string, input: Record<string, unknown>) => Promise<ToolCallOutcome>;
 
@@ -375,12 +375,15 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     const discovery = isFundingDiscoveryRequest(message) || ['find_grants', 'research_funder', 'compare_grants'].includes(input.browserTask ?? '');
     const funderResearch = input.browserTask === 'research_funder';
     const findingOptions = discovery && !funderResearch && (input.browserTask === 'find_grants' || (taskGoal(message) === 'discover' && input.browserTask !== 'compare_grants'));
-    const instruments = requestedFundingInstruments(message);
-    if (input.browserTask === 'find_grants' && !/\b(?:bids?|rfps?|rfqs?|procurement|contracts?|solicitations?|sources sought)\b/i.test(message)) instruments.procurement = false;
+    const instruments = requestedFundingInstruments(message, { defaultGrantOnly: input.browserTask === 'find_grants' });
     const topic = discovery ? fundingTopic(message) || 'funding opportunities' : message;
-    const requestedFuture = /\b(?:forecast(?:ed|s)?|upcoming|future|recurring|annual)\s+(?:grants?|funding|opportunities?|solicitations?|bids?|rounds?|cycles?)\b|\b(?:next\s+(?:round|cycle)|sources\s+sought|pre-?solicitations?)\b/i.test(message);
-    const openOnly = (input.browserTask === 'find_grants' && !requestedFuture) || /\b(?:currently|now|only)\s+open\b(?!\s+to\b)|\bopen\s+(?:now|only|grants?|opportunities?|bids?|funding)\b(?!\s+to\b)|\bactive\s+(?:grants?|opportunities?|bids?)\b/i.test(message);
-    const query = input.browserTask === 'find_grants' ? `${openOnly ? 'open ' : ''}grants funding ${topic}`
+    const futureIntent = /\b(?:forecast(?:ed|s)?|upcoming|future)\s+(?:grants?|funding|opportunities?|solicitations?|bids?|rounds?|cycles?)\b|\b(?:next\s+(?:round|cycle)|sources\s+sought|pre-?solicitations?)\b/i;
+    const mixedStatus = /\b(?:open|current|active)(?:\s+(?:grants?|funding|opportunities?|solicitations?|bids?))?\s+(?:and|or|as well as)\s+(?:upcoming|future|forecast(?:ed|s)?|recurring|annual)\b|\b(?:upcoming|future|forecast(?:ed|s)?|recurring|annual)(?:\s+(?:grants?|funding|opportunities?|solicitations?|bids?))?\s+(?:and|or|as well as)\s+(?:open|current|active)\b/i.test(message);
+    const requestedFuture = mixedStatus || futureIntent.test(message) || /\b(?:recurring|annual)\s+(?:grants?|funding|opportunities?|solicitations?|bids?|rounds?|cycles?)\b/i.test(message);
+    const explicitOpenOnly = /\b(?:only|exclusively|just)\s+(?:(?:currently|now)\s+)?open\b(?!\s+to\b)|\bopen\s+only\b/i.test(message);
+    const openOnly = (input.browserTask === 'find_grants' && !requestedFuture) || explicitOpenOnly || (!mixedStatus && /\b(?:currently|now|only)\s+open\b(?!\s+to\b)|\bopen\s+(?:now|only|grants?|opportunities?|bids?|funding)\b(?!\s+to\b)|\bactive\s+(?:grants?|opportunities?|bids?)\b/i.test(message));
+    const futureOnly = !openOnly && !mixedStatus && futureIntent.test(message);
+    const query = input.browserTask === 'find_grants' ? `${openOnly ? 'open ' : ''}${instruments.procurement ? '' : 'grants funding '}${topic}`
       : input.browserTask === 'research_funder' ? `${topic} official grants programs eligibility`
       : input.browserTask === 'compare_grants' ? `grants funding eligibility ${topic}` : discovery ? focusedSearchQuery(topic) : focusedSearchQuery(message);
     if (exploring && explicitUrls[0]) await run('navigate', { url: explicitUrls[0] });
@@ -413,7 +416,10 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
       const ranked = [...candidates].sort((a, b) => b[1] - a[1]).slice(0, 10);
       for (const [url] of ranked) {
         // Six qualifying options; rejected pages do not use up the limit.
-        if ((requestedFuture ? options.length : options.filter(option => !option.statusLabel).length) >= 6 || readUrls.size >= 10 || budget.used + 3.5 > budget.total) break;
+        const currentCount = options.filter(option => !option.statusLabel).length;
+        const futureCount = options.filter(option => option.statusLabel).length;
+        const full = !findingOptions ? options.length >= 6 : futureOnly ? futureCount >= 6 : requestedFuture && !openOnly ? currentCount >= 6 && futureCount >= 6 : currentCount >= 6;
+        if (full || readUrls.size >= 10 || budget.used + 3.5 > budget.total) break;
         try {
           const tab = await run('new_tab', { url });
           const page = await run('read_page', { tabId: String(tab.id) });
@@ -425,34 +431,36 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
             firstReadTab ??= String(tab.id);
             const content = String(page.text);
             const trusted = redactEvidenceLinks(trustedEvidence(content).text);
-            if (discovery && (isGrantSearchService(sourceUrl) || !sourceUrl.startsWith('https://') || sourceDisplayUrl(sourceUrl)?.href !== sourceUrl ||
-                (!funderResearch && (ordinaryFinancing(trusted) ||
-                // A grant packaged with a loan is listed only when the page says the grant stands alone.
-                (/\bgrants?\b/i.test(trusted) && hasFinancing(trusted) && !separateGrant(trusted) && !fullyForgivable(trusted)))))) continue;
-            // Evidence only from a page that offers funding or a procurement; a library-card page does not.
-            // Sanitized text only, and an affirmative offer matching the request:
-            // "We do not offer grants" is not one; an unrelated bid is not a grant.
+            if (discovery && (isGrantSearchService(sourceUrl) || !sourceUrl.startsWith('https://') || sourceDisplayUrl(sourceUrl)?.href !== sourceUrl)) continue;
+            // Select the current round before checking financing; archived
+            // financing terms cannot disqualify a current independent offer.
             const today = input.now ?? new Date();
             const currentNotice = currentRoundEvidence(trusted, today);
-            const matchingNotice = matchingFundingEvidence(currentNotice, instruments, noticeWideStatus);
+            if (discovery && !funderResearch && (ordinaryFinancing(currentNotice) ||
+                (/\bgrants?\b/i.test(currentNotice) && hasFinancing(currentNotice) && !separateGrant(currentNotice) && !fullyForgivable(currentNotice)))) continue;
+            // Only an explicit whole-notice closure crosses instrument sections.
+            const matchingNotice = matchingFundingEvidence(currentNotice, instruments, entireNoticeStatus);
             const scoped = matchingNotice || currentNotice;
             const fullForgiveness = fullyForgivable(scoped);
             if (findingOptions && !matchingNotice) continue;
-            const { status } = assessDeadline(matchingNotice || currentNotice, today);
+            const deadline = assessDeadline(scoped, today);
+            const { status } = deadline;
             const sourcesSought = /\bsources\s+sought\b/i.test(currentNotice);
             if (findingOptions && !funderResearch && (['closed', 'cancelled'].includes(status) ||
-              (openOnly && !['open', 'rolling'].includes(status)))) continue;
+              (openOnly && !['open', 'rolling'].includes(status)) || (futureOnly && !['forecast', 'recurring'].includes(status)))) continue;
             const statusLabel = status === 'forecast' ? (sourcesSought ? 'Sources sought: market research notice, not an open award solicitation' : 'Forecast: not open yet') :
               status === 'recurring' ? 'Recurring: latest round closed; verify the next opening' : !findingOptions && status === 'closed' ? 'Closed: not accepting applications' : !findingOptions && status === 'cancelled' ? 'Cancelled: not accepting applications' : undefined;
             const independentGrant = separateGrant(scoped);
-            const evidence = discovery && !funderResearch && matchingNotice ? matchingNotice.split(/\n+|(?<=[.!?])\s+/)
+            const evidenceLines = [deadline.closingEvidence ?? '', ...matchingNotice.split(/\n+|(?<=[.!?])\s+/)];
+            const evidence = discovery && !funderResearch && matchingNotice ? [...new Set(evidenceLines)]
               .map(line => line.trim()).filter(line => line.length > 8 &&
+                (!deadline.amended || line === deadline.closingEvidence || !assessDeadline(line, today).date) &&
                 /\b(?:apply|applications?|deadline|eligible|eligibility|closes?|matching funds|awards?|submit(?: by| (?:an?|the|your) applications?| proposals?| bids?)?|proposals?|responses?|bids? due|due by|(?:applications?|proposals?|submissions?) (?:are )?due|open to)\b/i.test(line) &&
                 !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) && !unrelatedFundingApplication(line) &&
                 (!hasFinancing(line) || (fullForgiveness && (fullyForgivable(line) || (/\b(?:this|the|that) loan\b|\bloan applications?\b|\bapply\s+for\s+(?:a|the|this)\s+loan\b|\bloan eligibility\b/i.test(line) && !ordinaryFinancing(line))))) && (!hasFinancing(scoped) || fullForgiveness || /\bgrants?\b/i.test(line) || (independentGrant && !/\b(?:interest|apr|repayment|borrowers?|collateral|credit (?:line|check|score)|monthly payments?|loan term)\b/i.test(line)))).slice(0, 3) : [];
             // Unqualified pages remain open and count as read, but cannot
             // fill the six-option cap or outrank a matching opportunity.
-            if (findingOptions && (!evidence.length || (statusLabel && !requestedFuture && options.filter(option => option.statusLabel).length >= 3))) continue;
+            if (findingOptions && (!evidence.length || (statusLabel ? futureCount >= (requestedFuture ? 6 : 3) : currentCount >= 6))) continue;
             options.push({ id: String(tab.id), url: sourceUrl, title: String(page.title ?? ''), text: String(page.text ?? ''), evidence, statusLabel });
           }
         } catch (error) {
