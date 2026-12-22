@@ -436,11 +436,10 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
             // "We do not offer grants" is not one; an unrelated bid is not a grant.
             const today = input.now ?? new Date();
             const currentNotice = currentRoundEvidence(trusted, today);
-            const matchingNotice = matchingFundingEvidence(currentNotice, instruments);
+            const matchingNotice = matchingFundingEvidence(currentNotice, instruments, noticeWideStatus);
             const fullForgiveness = fullyForgivable(trusted);
             if (findingOptions && !matchingNotice) continue;
-            const globalStatus = currentNotice.split(/\n+|(?<=[.!?])\s+/).filter(noticeWideStatus).join("\n");
-            const { status } = assessDeadline((matchingNotice || currentNotice) + "\n" + globalStatus, today);
+            const { status } = assessDeadline(matchingNotice || currentNotice, today);
             const sourcesSought = /\bsources\s+sought\b/i.test(currentNotice);
             if (findingOptions && !funderResearch && (['closed', 'cancelled'].includes(status) ||
               (['forecast', 'recurring'].includes(status) && openOnly))) continue;

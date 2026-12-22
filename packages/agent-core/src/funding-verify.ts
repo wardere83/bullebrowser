@@ -1,5 +1,5 @@
 import { detectPageInstructions } from './untrusted.js';
-import { isGrantSearchService, unrelatedFundingApplication } from './funding-sources.js';
+import { fullyForgivable, isGrantSearchService, unrelatedFundingApplication } from './funding-sources.js';
 import { isBlockedDestination } from './destinations.js';
 import { isSensitiveSourceParameter } from './source-display-url.js';
 
@@ -134,7 +134,7 @@ function sentences(value: string): string[] {
 /** True when one sentence matches: page titles and neighbouring lines never combine into a claim. */
 const said = (pattern: RegExp, value: string) => sentences(value).some((sentence) => pattern.test(sentence));
 /** An affirmative statement that the whole loan is forgiven, with no statement that it is not. */
-const fullyForgiven = (value: string) => !said(NOT_FORGIVEN, value) && said(FULL_FORGIVENESS, value);
+const fullyForgiven = fullyForgivable;
 
 // ---------------------------------------------------------------- money and dates
 
@@ -217,8 +217,6 @@ function urlProblem(value: unknown): ExclusionReason | null {
 const PROCUREMENT = /\b(?:request\s+for\s+(?:proposals?|quotations?|quotes?|qualifications|information|applications)|rf[pqi]s?\b|ifbs?\b|invitation\s+(?:for|to)\s+(?:bids?|tender)|solicitations?|tenders?\b|bids?\b|bidders?|subcontract\w*|sources\s+sought|contract\s+opportunit\w*|procurement|purchasing|vendors?\s+(?:may|must|are\s+invited)|offerors?|proposals?\s+(?:are\s+)?due|statement\s+of\s+work|scope\s+of\s+work)\b/i;
 const LOAN = /(?:\b|micro)loans?\b|\bborrow\w*|\blend(?:ing|er)?\b/i;
 const GRANT = /\bgrants?\b|\bawards?\b(?!\s+notice)|\bsubgrants?\b|\bfunding\s+opportunit|\bcooperative\s+agreements?\b|\bfellowships?\b|\bstipends?\b|\bprizes?\b|\bscholarships?\b/i;
-const FULL_FORGIVENESS = /\b(?:100\s?%|one\s+hundred\s+percent)\s+(?:of\s+(?:the\s+)?(?:loan|principal|balance|amount)\s+)?(?:\w+\s+){0,3}forgiv|\bforgiv\w*\s+(?:\w+\s+){0,2}(?:in\s+full|in\s+(?:its|their)\s+entirety|entirely|completely|100\s?%)|\bfully\s+forgiv|\bfull\s+(?:loan\s+)?forgiveness\b|\bentire\s+(?:loan|balance|principal)\b[^.]{0,60}\bforgiv|\bconverts?\s+(?:in\s+full\s+)?(?:in)?to\s+a\s+grant\b/i;
-const NOT_FORGIVEN = /\bnot\s+(?:be\s+)?(?:(?:fully|entirely|completely|100\s?%)\s+)?forgiv|\bnon-?forgivable\b|\bno\s+(?:portion|part)\s+(?:of\s+the\s+loan\s+)?(?:is|will\s+be)\s+forgiv/i;
 const PARTIAL_FORGIVENESS = /\bup\s+to\s+(?:\d{1,3}\s?%|half|a\s+portion)[^.]{0,40}\bforgiv|\bforgiv[^.]{0,50}\bup\s+to\b|\bpartial(?:ly)?\s+forgiv|\bpartial\s+forgiveness|\b(?:[1-9]\d?)\s?%\s+(?:of\s+(?:the\s+)?(?:loan|principal|balance)\s+)?(?:\w+\s+){0,3}forgiv|\bforgiv\w*\s+(?:\w+\s+){0,4}(?:[1-9]\d?)\s?%|\b(?:remaining|outstanding|unforgiven)\s+(?:balance|principal|amount|portion)[^.]{0,60}\b(?:repaid|repay|due|payable)|\bportion\s+of\s+the\s+loan\b[^.]{0,40}\bforgiv|\bhalf\s+of\s+the\s+loan\b[^.]{0,30}forgiv/i;
 const INTEREST_FREE = /\b(?:interest[- ]free|zero[- ]interest|0\s?%\s+interest|no[- ]interest)\b/i;
 const FORGIVENESS_ANY = /\bforgiv(?:en|eness|e|ing)\b|\b(?:is|are|be|may\s+be)\s+forgivable\b/i;
@@ -380,7 +378,7 @@ const APPLICATION_DATE = /\b(?:applications?|proposals?|responses?|bids?|quotes?
 // sentences: an alert for future opportunities is not itself a forecast.
 const ALERT_NAVIGATION = /^(?:please\s+)?(?:(?:sign\s+up|subscribe|register|join|opt\s+in|click\s+here)\s+(?:for|to(?:\s+receive)?|our|the)\s+|(?:receive|get)\s+)(?:(?:the|our)\s+)?(?:[\w-]+\s+){0,3}(?:alerts?|newsletters?|notifications?|updates?|mailing\s+lists?)\b/i;
 const UNOPENED = /\b(?:applications?|submissions?|(?:this|current)\s+(?:round|cycle|opportunity|solicitation))\s+(?:(?:is|are)\s+)?(?:currently\s+|now\s+)?not\s+(?:yet\s+)?(?:open(?!\s+(?:to|for)\b)|being\s+accepted)\b|\b(?:we|the\s+program|the\s+agency)\s+(?:are|is)\s+not\s+(?:yet\s+)?accepting\s+(?:new\s+)?applications?\b/i;
-const NOT_YET_OPEN = /\bnot\s+yet\s+(?:open|being\s+accepted|accepting)\b/i;
+const NOT_YET_OPEN = /\bnot\s+(?:yet\s+(?:open|being\s+accepted|accepting)|(?:open|being\s+accepted|accepting)\s+yet)\b/i;
 
 // Only an explicit notice-wide subject is safe to carry across an archived
 // year or a group offering a different funding instrument. A round-local
@@ -405,6 +403,16 @@ export function currentRoundEvidence(text: string, today: Date): string {
   // the last year heading. Explicitly dated/historical cancellations remain
   // in their own round. "This round is cancelled" is still round-local.
   const noticeWide = (part: string) => !otherRound.test(part) && noticeWideStatus(part);
+  // A next application deadline can be the deadline of a rolling program,
+  // not a separate round. Use the same explicit-history filter in year blocks.
+  const nextDeadline = (part: string) => /^(?:the\s+)?next\s+(?:application\s+|submission\s+|response\s+)?deadline\b/i.test(part) &&
+    !/\b(?:for|of)\s+(?:the\s+)?(?:next|future|upcoming|20\d{2})\s+(?:round|cycle|competition)\b/i.test(part);
+  const removeOtherRounds = (lines: string[]) => {
+    const current = lines.filter(part => nextDeadline(part) || !(otherRound.test(part) && (statusOrDate.test(part) || moneyValues(part).length > 0 || /\b(?:upcoming|future|forthcoming)\s+funding\b/i.test(part))));
+    const actionable = current.filter(part => !UNOPENED.test(part) && !unrelatedFundingApplication(part));
+    return current.some(part => currentExplicit.test(part) && !unrelatedFundingApplication(part)) ||
+      (actionable.some(part => activeOffer.test(part)) && actionable.some(part => application.test(part))) ? current : lines;
+  };
   const global = pieces.filter(noticeWide);
   const groups: Array<{ year: number; parts: string[] }> = [];
   const shared: string[] = [];
@@ -424,12 +432,9 @@ export function currentRoundEvidence(text: string, today: Date): string {
     if (assessDeadlineScoped(chosen[1].join('\n'), today).status === 'forecast') {
       chosen = sorted.find(([, parts]) => ['open', 'rolling'].includes(assessDeadlineScoped(parts.join('\n'), today).status)) ?? chosen;
     }
-    return [...shared, ...chosen[1], ...global].join('\n');
+    return removeOtherRounds([...shared, ...chosen[1], ...global]).join('\n');
   }
-  const current = pieces.filter(part => !(otherRound.test(part) && (statusOrDate.test(part) || /\b(?:upcoming|future|forthcoming)\s+funding\b/i.test(part))));
-  const actionable = current.filter(part => !UNOPENED.test(part) && !unrelatedFundingApplication(part));
-  if (!current.some(part => currentExplicit.test(part) && !unrelatedFundingApplication(part)) && !(actionable.some(part => activeOffer.test(part)) && actionable.some(part => application.test(part)))) return pieces.join('\n');
-  return current.join('\n');
+  return removeOtherRounds(pieces).join('\n');
 }
 
 export function assessDeadline(evidence: string, today: Date): DeadlineResult {
@@ -438,9 +443,9 @@ export function assessDeadline(evidence: string, today: Date): DeadlineResult {
 
 function assessDeadlineScoped(evidence: string, today: Date): DeadlineResult {
   // "Application deadline" on one line and its date on the next is one statement.
-  const joined = evidence.replace(/^([^\n\d]{0,60}\b(?:deadline|due(?:\s+date)?|closes?|closing\s+date|close\s+date|response\s+date|submission\s+date)\b[^\n\d]{0,20}?):?[^\S\n]*\n+[^\S\n]*(?=[^\n]*\d)/gim, '$1: ');
+  const joined = evidence.replace(/^([^\n\d.!?;]{0,60}\b(?:deadline|due(?:\s+date)?|closes?|closing\s+date|close\s+date|response\s+date|submission\s+date)\b[^\n\d.!?;]{0,20}?):?[^\S\n]*\n+[^\S\n]*(?=(?:\d|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d))/gim, '$1: ');
   const all = sentences(joined);
-  const deadlineSentences = all.filter((sentence) => DEADLINE_WORD.test(sentence) && dateValues(sentence).length && (!OTHER_DATE.test(sentence) || APPLICATION_DATE.test(sentence)));
+  const deadlineSentences = all.filter((sentence) => DEADLINE_WORD.test(sentence) && !(UNOPENED.test(sentence) && /\buntil\b/i.test(sentence) && !/\b(?:deadline|due|closes?|closing|submitted|received)\b/i.test(sentence)) && dateValues(sentence).length && (!OTHER_DATE.test(sentence) || APPLICATION_DATE.test(sentence)));
   const dates = [...new Set(deadlineSentences.flatMap((sentence) => dateValues(sentence)))];
   const amendedSentences = deadlineSentences.filter((sentence) => AMENDED.test(sentence));
   const amended = amendedSentences.length > 0;
@@ -461,7 +466,11 @@ function assessDeadlineScoped(evidence: string, today: Date): DeadlineResult {
   const result = (status: OpportunityStatus): DeadlineResult => ({ status, ...(date ? { date } : {}), amended, dates });
   if (said(CANCELLED, evidence)) return result('cancelled');
   if (said(ENDED, evidence)) return result('closed');
-  if (said(UNOPENED, evidence)) return result(said(NOT_YET_OPEN, evidence) || FORECAST.test(evidence) ? 'forecast' : 'closed');
+  if (said(UNOPENED, evidence)) {
+    const futureOpening = all.some(sentence => UNOPENED.test(sentence) && /\buntil\b/i.test(sentence) &&
+      dateValues(sentence.slice(sentence.search(/\buntil\b/i))).some(opening => opening >= now));
+    return result(said(NOT_YET_OPEN, evidence) || futureOpening || FORECAST.test(evidence) ? 'forecast' : 'closed');
+  }
   if (FORECAST.test(evidence) && (!date || date >= now) && !CLOSED_TEXT.test(evidence)) return result('forecast');
   if (date && date >= now) return result(CLOSED_TEXT.test(evidence) && !amended ? (recurring ? 'recurring' : 'closed') : 'open');
   if (ROLLING.test(evidence) && !CLOSED_TEXT.test(evidence)) return result('rolling');
@@ -647,22 +656,22 @@ export function verifyOpportunity(candidate: OpportunityCandidate, context: Veri
 
   const claimedAmount = text(candidate.amount);
   const claimedMoney = moneyValues(claimedAmount);
-  const offer = [program, claimedAmount, ...offerSentences(evidence, claimedMoney)].join('\n');
+  const offer = [program, claimedAmount, ...offerSentences(statusEvidence, claimedMoney)].join('\n');
   if (said(CREDIT, offer) || (said(CREDIT, evidence) && !GRANT.test(evidence) && !PROCUREMENT.test(evidence))) return exclude('credit_facility');
   if (said(EQUITY, offer) || (said(EQUITY, evidence) && !GRANT.test(evidence) && !PROCUREMENT.test(evidence))) return exclude('equity_or_private_financing');
 
   if (category === 'procurement') {
     if (!PROCUREMENT.test(evidence)) return exclude('not_procurement');
   } else if (category === 'forgivable_loan') {
-    if (said(PARTIAL_FORGIVENESS, evidence)) return exclude('partial_forgiveness');
-    if (!fullyForgiven(evidence)) {
+    if (!fullyForgiven(statusEvidence)) {
+      if (said(PARTIAL_FORGIVENESS, statusEvidence)) return exclude('partial_forgiveness');
       if (said(INTEREST_FREE, evidence)) return exclude('interest_free_not_forgiven');
       return exclude(said(FORGIVENESS_ANY, evidence) ? 'unspecified_forgiveness' : 'ordinary_loan');
     }
     const conditions = text(candidate.forgiveness).trim();
     if (conditions.length < 12 || !/\b(?:if|after|upon|provided|when|once|condition\w*|remain\w*|maintain\w*|complet\w*|year|month|employ\w*|operat\w*|serve|service|retain\w*|use\w*|spent|creat\w*)\b/i.test(conditions)) return exclude('forgiveness_conditions_missing');
     // Every figure and most of the words must come from the page's own forgiveness terms.
-    const terms = sentences(evidence).filter((sentence) => FORGIVENESS_ANY.test(sentence) || /\b(?:condition|requirement|must|provided|if|after|upon)\b/i.test(sentence)).join(' ').toLowerCase();
+    const terms = sentences(statusEvidence).filter((sentence) => FORGIVENESS_ANY.test(sentence) || /\b(?:condition|requirement|must|provided|if|after|upon)\b/i.test(sentence)).join(' ').toLowerCase();
     // "100%" restates the forgiveness itself, which is checked above.
     const numbers = conditions.toLowerCase().replace(/\b100\s?%|\bone\s+hundred\s+percent/g, '').match(/\d+(?:\.\d+)?|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve)\b/g) ?? [];
     const words = conditions.toLowerCase().match(/[a-z]{5,}/g) ?? [];
@@ -672,14 +681,14 @@ export function verifyOpportunity(candidate: OpportunityCandidate, context: Veri
   } else {
     // A grant entry. Loans can appear on the same page; only the grant part counts.
     if (LOAN.test(program) && !GRANT.test(program)) {
-      if (said(PARTIAL_FORGIVENESS, evidence)) return exclude('partial_forgiveness');
+      if (!fullyForgiven(statusEvidence) && said(PARTIAL_FORGIVENESS, statusEvidence)) return exclude('partial_forgiveness');
       if (said(INTEREST_FREE, evidence) && !fullyForgiven(evidence)) return exclude('interest_free_not_forgiven');
       return exclude(fullyForgiven(evidence) ? 'loan_not_grant' : said(FORGIVENESS_ANY, evidence) ? 'unspecified_forgiveness' : 'ordinary_loan');
     }
     if (/\bloans?\b|\bcombined\b|\btotal\s+(?:financing|package|assistance)\b|\bplus\b[^.]*\bfinanc/i.test(claimedAmount)) return exclude('combined_amount');
     if (said(REQUIRES_BORROWING, evidence)) return exclude('requires_borrowing');
-    if (LOAN.test(evidence) && claimedMoney.length) {
-      const grantSentences = sentences(evidence).filter((sentence) => GRANT.test(sentence) && !(LOAN.test(sentence) && !/\bgrants?\b[^.]{0,40}\$|\$[\d,.]+\s?(?:million\s+)?(?:in\s+)?grants?\b/i.test(sentence)));
+    if (LOAN.test(statusEvidence) && claimedMoney.length) {
+      const grantSentences = sentences(statusEvidence).filter((sentence) => GRANT.test(sentence) && !(LOAN.test(sentence) && !/\bgrants?\b[^.]{0,40}\$|\$[\d,.]+\s?(?:million\s+)?(?:in\s+)?grants?\b/i.test(sentence)));
       const grantMoney = new Set(grantSentences.flatMap((sentence) => {
         if (!LOAN.test(sentence)) return moneyValues(sentence);
         // "grants up to $50,000 and loans up to $250,000": keep the figure tied to the grant.
@@ -691,12 +700,12 @@ export function verifyOpportunity(candidate: OpportunityCandidate, context: Veri
     if (!GRANT.test(evidence) && !/\b(?:funding|apply|applications?|award)\b/i.test(evidence)) return exclude('not_funding');
   }
 
-  const evidenceMoney = new Set(moneyValues(evidence));
+  const evidenceMoney = new Set(moneyValues(statusEvidence));
   if (claimedMoney.some((value) => !evidenceMoney.has(value))) return exclude('amount_not_in_source');
   // A figure in a currency the patterns do not know must still appear on the page.
   const figures = (value: string) => [...value.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((match) => match[0].replace(/,/g, '')).filter((figure) => figure.replace(/\..*$/, '').length >= 3);
   // A figure may also match a page amount written another way ("$1.2 million" for 1,200,000).
-  const evidenceFigures = new Set([...figures(evidence), ...[...evidenceMoney].map((value) => String(Number(value.split(':')[1])))]);
+  const evidenceFigures = new Set([...figures(statusEvidence), ...[...evidenceMoney].map((value) => String(Number(value.split(':')[1])))]);
   // Every figure, including a range end written without its currency ("$10,000–500,000").
   if (figures(claimedAmount).some((figure) => !evidenceFigures.has(figure))) return exclude('amount_not_in_source');
   // A per-applicant claim must not rest on a figure the page gives only as a total or another limit.
@@ -704,7 +713,7 @@ export function verifyOpportunity(candidate: OpportunityCandidate, context: Veri
   const PER_AWARD = /\bper\s+(?:award|applicant|grantee|project|organization|recipient|business)\b|\beach\s+(?:award|grant|applicant|recipient)\b|\bmaximum\s+(?:award|grant|request)\b|\bawards?\s+(?:of|up\s+to|range)\b|\bgrants?\s+(?:of|up\s+to)\b|\bup\s+to\b|\brequest\s+up\s+to\b/i;
   if (claimedMoney.length && PER_AWARD.test(claimedAmount)) {
     // Judge the clause that states the figure: "$5,000,000 total program funding; maximum grant $50,000".
-    const clauses = offerSentences(evidence, claimedMoney).flatMap((sentence) => sentence.split(/;|,(?!\d)|\s+\band\b\s+/))
+    const clauses = offerSentences(statusEvidence, claimedMoney).flatMap((sentence) => sentence.split(/;|,(?!\d)|\s+\band\b\s+/))
       .filter((clause) => moneyValues(clause).some((value) => claimedMoney.includes(value)));
     if (clauses.length && clauses.every((clause) => TOTAL_SCOPE.test(clause) && !PER_AWARD.test(clause))) return exclude('amount_scope');
   }

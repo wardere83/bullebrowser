@@ -184,6 +184,45 @@ describe('review findings on the verifier', () => {
     expect(noticeWideStatus('Printed application forms are no longer available.')).toBe(false);
   });
 
+  it('distinguishes future openings, rolling windows and actual next deadlines', () => {
+    const base = 'School grants are available. ';
+    for (const opening of ['Applications are not open yet.', 'Applications are not open until March 1, 2027.']) {
+      expect(assessDeadline(base + opening, today)).toMatchObject({ status: 'forecast', dates: [] });
+      expect(verify(base + opening, { category: 'grant' })).toMatchObject({ decision: 'include', status: 'forecast' });
+    }
+    expect(assessDeadline(base + 'Applications are not open until further notice.', today).status).toBe('closed');
+    const next = base + 'Applications are open. Next application deadline: March 1, 2027.';
+    expect(assessDeadline(next, today)).toMatchObject({ status: 'open', date: '2027-03-01' });
+    expect(verify(next, { category: 'grant', deadline: 'March 1, 2027' })).toMatchObject({ decision: 'include', deadline: '2027-03-01' });
+    expect(assessDeadline(next + ' Next application deadline for the 2028 round: March 1, 2028.', today).date).toBe('2027-03-01');
+    const rolling = base + 'Applications are accepted and the window closes on a rolling basis. Awards are announced March 5, 2027.';
+    expect(assessDeadline(rolling, today)).toMatchObject({ status: 'rolling', dates: [] });
+    expect(assessDeadline(rolling, today).date).toBeUndefined();
+    expect(assessDeadline(base + 'Application deadline:\nMarch 15, 2027', today)).toMatchObject({ status: 'open', date: '2027-03-15' });
+  });
+
+  it('rejects archived amounts while retaining current round evidence for the claimed award', () => {
+    const rounds = 'School grants are available.\n2027 round: Grants of $5,000. Applications due March 1, 2027.\n2026 round: Grants of $30,000. Applications due March 1, 2026.';
+    expect(verify(rounds, { category: 'grant', amount: '$30,000' }).reason).toBe('amount_not_in_source');
+    expect(verify(rounds, { category: 'grant', amount: '$5,000' }).decision).toBe('include');
+    const previous = 'School grants are available. Previous round awards were $30,000. Current applications are open. Grants of $5,000 are available.';
+    expect(currentRoundEvidence(previous, today)).not.toContain('$30,000');
+    expect(verify(previous, { category: 'grant', amount: '$30,000' }).reason).toBe('amount_not_in_source');
+    expect(verify(previous, { category: 'grant', amount: '$5,000' }).decision).toBe('include');
+    const mixed = 'School grants are available.\n2027 round: Grants of $5,000. Applications are open. Previous round awards were $30,000.\n2025 round: Grants of $60,000.';
+    expect(verify(mixed, { category: 'grant', amount: '$30,000' }).reason).toBe('amount_not_in_source');
+    expect(verify(mixed, { category: 'grant', amount: '$5,000' }).decision).toBe('include');
+  });
+
+  it('uses the same full forgiveness validation for discovery and saving', () => {
+    const positive = 'Main Street Forgivable Loan. The loan is fully forgiven after the business maintains employment for five years.';
+    const candidate = { category: 'forgivable_loan', program: 'Main Street Forgivable Loan', forgiveness: 'Forgiven after the business maintains employment for five years' };
+    expect(verify(positive + ' It cannot be forgiven in full.', candidate).decision).toBe('exclude');
+    expect(verify(positive + ' Principal must be repaid monthly.', candidate).decision).toBe('exclude');
+    expect(verify(positive + ' If inspection fails, the loan must be repaid.', candidate).decision).toBe('include');
+    expect(verify(positive, candidate).decision).toBe('include');
+  });
+
   it('refuses an expired solicitation even when it recurs', () => {
     const check = verify('Request for Proposals: Annual Janitorial Services. Solicitation Number: RFP-26-0042. This annual solicitation is issued annually. Proposals are due November 1, 2026.', { category: 'procurement', program: 'Annual Janitorial Services RFP' });
     expect(check.reason).toBe('closed_solicitation');

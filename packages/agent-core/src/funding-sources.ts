@@ -232,11 +232,22 @@ export function fundingOfferMatchesScope(text: string, scope: ReturnType<typeof 
 export function requestedFundingInstruments(request: string): FundingInstruments {
   const instrument = String.raw`(?:(?:ordinary|public|commercial|government|fully|100%|completely|forgivable)\s+)*(?:grants?|loans?|bids?|contracts?|procurement|rfps?)`;
   const exclusion = new RegExp(String.raw`\b(?:no|without|exclude|excluding|not)\s+(${instrument}(?:\s*(?:,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+)${instrument})*)\b`, 'gi');
-  const excluded = [...request.matchAll(exclusion)].map(match => match[1] ?? '').join(', ');
+  // A prior-recipient restriction is not an instruction to exclude that
+  // instrument from search. Keep the applicant's history in the query.
+  const isInstrumentExclusion = (match: RegExpMatchArray): boolean => {
+    const start = match.index ?? 0;
+    const before = request.slice(0, start);
+    const after = request.slice(start + match[0].length);
+    return !/\b(?:received|obtained|secured|awarded|held|had|got|accepted|earned)\s*$/i.test(before) &&
+      !/\b(?:for|to|among)\s+(?:eligible\s+)?(?:nonprofits?|schools?|organizations?|businesses?|applicants?|companies|individuals?)\s+(?:with\s+)?$/i.test(before) &&
+      !/^\s+(?:before|previously|yet|so far|in (?:the )?(?:past|last|previous)\b|to date)\b/i.test(after);
+  };
+  const exclusions = [...request.matchAll(exclusion)].filter(isInstrumentExclusion);
+  const excluded = exclusions.map(match => match[1] ?? '').join(', ');
   const excludedGrant = /\bgrants?\b/i.test(excluded);
   const excludedLoan = /(?<!ordinary )\bloans?\b/i.test(excluded);
   const excludedProcurement = /\b(?:bids?|contracts?|procurement|rfps?)\b/i.test(excluded);
-  const positive = request.replace(exclusion, '');
+  const positive = exclusions.slice().reverse().reduce((value, match) => { const start = match.index ?? 0; return value.slice(0, start) + ' ' + value.slice(start + match[0].length); }, request);
   const loanRequested = /\b(?:forgivable\s+loans?|loan\s+forgiveness)\b/i.test(positive);
   const independent = positive.replace(SERVICE_SOLICITATION_PREFIX, '').replace(GRANT_SERVICE, ' ').replace(GRANT_SOLICITATION, 'grant');
   const coordinatedGrant = /(?:\b(?:grants?|funding|nofos?|fellowships?)\b[^,;]{0,70}(?:,\s*)?\b(?:and|or|alongside|as well as)\s+(?:fully\s+|100%\s+)?forgivable\s+loans?)|(?:\b(?:and|or|alongside|as well as)|,)\s+(?:official\s+)?(?:grants?|funding|nofos?|fellowships?)\b/i.test(independent);
@@ -251,7 +262,7 @@ export function requestedFundingInstruments(request: string): FundingInstruments
 /** Attach evidence to its nearest explicit notice heading, not a different
  *  instrument on the same page. A neutral sentence inherits the section it is
  *  in; a new grant or procurement heading changes the kind. */
-export function matchingFundingEvidence(text: string, requested: FundingInstruments): string {
+export function matchingFundingEvidence(text: string, requested: FundingInstruments, preserveNoticeWide: (line: string) => boolean): string {
   const offered = fundingOfferKinds(text);
   const match = (kinds: FundingInstruments) => (kinds.grant && requested.grant) ||
     (kinds.procurement && requested.procurement) || (kinds.forgivableLoan && requested.forgivableLoan);
@@ -270,7 +281,7 @@ export function matchingFundingEvidence(text: string, requested: FundingInstrume
     }
     if (section && match(section)) selected.push(line);
     // A notice-wide cancellation is binding across every section.
-    else if (/\bthis\s+(?:opportunity|notice|program)\s+(?:is|was|has been)\s+(?:cancel(?:l)?ed|withdrawn|ended|closed)\b/i.test(line)) selected.push(line);
+    else if (preserveNoticeWide(line)) selected.push(line);
   }
   return selected.join('\n');
 }
@@ -321,7 +332,7 @@ export function ordinaryFinancing(text: string): boolean {
   return REPAYMENT_TERMS.test(value) || NOT_FULL.some((pattern) => pattern.test(value));
 }
 
-const FORGIVENESS_STATEMENT = /\b(?:fully|100 ?%|one hundred percent|completely|entirely) forgivable loans?\b|\bloans?\b[^.;]{0,60}\b(?:fully|100 ?%|completely|entirely) (?:forgivable|forgiven)\b|\bforgiven in (?:full|its entirety)\b|\b(?:full|100 ?%) (?:loan )?forgiveness\b/i;
+const FORGIVENESS_STATEMENT = /\b(?:fully|100 ?%|one hundred percent|completely|entirely) forgivable loans?\b|\bloans?\b[^.;]{0,60}\b(?:fully|100 ?%|completely|entirely) (?:forgivable|forgiven)\b|\bforgiven in (?:full|its entirety)\b|\b(?:full|100 ?%) (?:loan )?forgiveness\b|\b(?:100\s?%|one hundred percent)\s+(?:of\s+(?:the\s+)?(?:loan|principal|balance|amount)\s+)?(?:(?:is|will be|shall be)\s+)?forgiven\b|\b(?:entire|whole|full) (?:loan|balance|principal)\s+(?:is|will be|was|shall be)\s+forgiven\b|\b(?:loan|principal|balance)\b[^.;]{0,60}\bconverts?\s+(?:in full|entirely|completely)\s+(?:in)?to\s+a\s+grant\b/i;
 
 // Statements that make the forgiveness less than the whole principal of a
 // standalone loan. Only words about the forgiveness itself count; a deadline
@@ -359,9 +370,9 @@ export function fullyForgivable(text: string): boolean {
   // forgiven") is removed; everything else, punctuation included, stays as
   // written, so "…available after inspection, but not guaranteed" and
   // "…repaid in monthly installments, and penalties apply if…" still count.
-  const terms = text.split(/\n+/).map(plain).join('\n').split(/((?<=[.!?])\s+|;\s*|\n+)/)
+  const terms = plain(text.split(/\n+/).map(plain).join('\n').split(/((?<=[.!?])\s+|;\s*|\n+)/)
     .map((clause, index) => index % 2 ? clause : removeConditionalObligations(clause))
-    .join('');
+    .join(''));
   // The promise of full forgiveness must survive: a conditional denial alone
   // ("will not be forgiven in full if inspection fails") promises nothing.
   if (!FORGIVENESS_STATEMENT.test(terms)) return false;
@@ -378,7 +389,7 @@ export function fullyForgivable(text: string): boolean {
 // converts to a grant.
 function grantOffered(text: string, alreadyAffirmative = false): boolean {
   const rest = text
-    .replace(/\bconverts? (?:in)?to a grant\b|\b(?:is|are) not a grant\b|\bnot a grant\b/gi, ' ')
+    .replace(/\bconverts?\s+(?:in\s+full\s+|entirely\s+|completely\s+)?(?:in)?to\s+a\s+grant\b|\b(?:is|are) not a grant\b|\bnot a grant\b/gi, ' ')
     // The verb: a subject, "grants", then its object ("the city grants occupancy
     // approval"). "State grants" and "Grant approval letters" stay grants.
     .replace(/\b(?:the\s+\w+|it|which|that|who)\s+grants\s+(?:(?:an?|the|its|their)\s+)?(?:(?:final|zoning|building|occupancy|formal|written|prior|planning|land use|conditional|site|design)\s+){0,2}(?:approval|occupancy|permission|access|waivers?|extensions?|exemptions?|rights?|consent|variances?|permits?|certification|certificates?|licen[cs]es?|clearance|authori[sz]ation)\b/gi, ' ');

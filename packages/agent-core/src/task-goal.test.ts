@@ -438,6 +438,16 @@ describe('keyless discovery selection', () => {
     ['Find fully forgivable loans', 'Fully forgivable loan after inspection. The principal is due if inspection fails, otherwise it is due at maturity. Eligible employers may apply.', false],
     ['Find fully forgivable loans and city consulting bids', 'School grants are available. Eligible schools may apply by March 1, 2027.', false],
     ['Find fully forgivable loans and city consulting bids', 'Fully forgivable loan after inspection. Loan applications are due March 1, 2027.', true],
+    ['Find grants for nonprofits that have received no grants before', 'Community grants are available. Eligible nonprofits may apply by March 1, 2027.', true],
+    ['Find grants for nonprofits with no grants in the last three years', 'Community grants are available. Eligible nonprofits may apply by March 1, 2027.', true],
+    ['Find grants for nonprofits that have had no grants yet', 'Community grants are available. Eligible nonprofits may apply by March 1, 2027.', true],
+    ['Find fully forgivable loans and city bids, no grants', 'Community grants are available. Eligible nonprofits may apply by March 1, 2027.', false],
+    ['Find grants for schools', 'School grants are available. Eligible schools may apply by March 1, 2027. Request for Proposals: school transport. Eligible vendors must submit proposals by March 5, 2027. The entire notice has been cancelled.', false],
+    ['Find grants for schools', 'School grants are available. Eligible schools may apply by March 1, 2027. Request for Proposals: school transport. Eligible vendors must submit proposals by March 5, 2027. The program has ended.', false],
+    ['Find fully forgivable loans', 'Fully forgivable\nloan if five jobs are retained. Loan applications are due March 1, 2027.', true],
+    ['Find fully forgivable loans', 'Fully forgivable\nloan if five jobs are retained. Principal must be repaid at maturity. Loan applications are due March 1, 2027.', false],
+    ['Find upcoming grants for schools', 'School grants are available. Applications are not open yet.', true],
+    ['Find upcoming grants for schools', 'School grants are available. Applications are not open until March 1, 2027.', true],
   ] as const)('matches affirmative offers to the requested scope: %s / %s', async (request, page, expected) => {
     const { reply, read } = await discover(request, [['https://issuer.example.org/notice', page]]);
     expect(read).toHaveLength(1);
@@ -492,6 +502,15 @@ describe('keyless discovery selection', () => {
     const { queries } = await discover('Find workforce grants for Seattle clinics; my SSN is １２３４５６７８９; SSN 123\u200b45\u200b6789; www.issuer.test/form?token=secret123', [], 'find_grants');
     expect(queries[0]).toContain('workforce grants for Seattle clinics');
     expect(queries[0]).not.toMatch(/123|6789|１２３|６７８９|token|secret|issuer\.test|\bSSN\b/i);
+  });
+  it('explains a current notice without quoting a previous-round award amount', () => {
+    const today = new Date('2026-12-22');
+    const yearly = explainFundingPage({ text: 'School grants are available. 2026 round: Awards of $90,000 were available. 2027 round: Grants of $5,000 are available. Current applications are due March 1, 2027.' }, today)!;
+    expect(yearly).toContain('$5,000');
+    expect(yearly).not.toContain('$90,000');
+    const previous = explainFundingPage({ text: 'School grants are available. Previous round awards were $90,000. Current grants of $5,000 are available. Current applications are due March 1, 2027.' }, today)!;
+    expect(previous).toContain('$5,000');
+    expect(previous).not.toContain('$90,000');
   });
   it('defaults Find grants task to open grants, not procurement', async () => {
     const { reply } = await discover('California workforce', [

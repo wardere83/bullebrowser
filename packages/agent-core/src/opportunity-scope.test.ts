@@ -821,3 +821,13 @@ it.each(['Ｆｉｎｄ ｇｒａｎｔｓ', 'Find gra\u200bnts'])('detects fundi
   expect(outgoing).toContain('Seattle clinics');
   expect(outgoing).not.toMatch(/\p{Nd}|\bSSN\b/iu);
 });
+
+it.each([
+  ['Fully forgivable\nloan if five jobs are retained.', true],
+  ['Fully forgivable\nloan if five jobs are retained. Principal must be repaid at maturity.', false],
+  ['The loan is 100% forgiven after five years.', true],
+  ['The loan converts in full to a grant after five years and the entire balance is forgiven.', true],
+  ['The loan converts in full to a grant after five years but the principal must be repaid.', false],
+])('checks normalized retained loan terms and conversion: %s', (terms, expected) => {
+  expect(fullyForgivable(terms)).toBe(expected);
+});
