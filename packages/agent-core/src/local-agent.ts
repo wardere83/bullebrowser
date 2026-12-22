@@ -6,7 +6,7 @@ import { AGENT_IDENTITY, protectAssistantIdentity } from './product-identity.js'
 import { FUNDING_SCREENS, applyTerminology } from './terminology.js';
 import { isBlockedDestination } from './destinations.js';
 import { sourceDisplayUrl } from './source-display-url.js';
-import { fundingOfferMatchesScope, forgivableLoanOnly, fullyForgivable, fundingTopic, hasFinancing, opportunityScope, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant } from './funding-sources.js';
+import { fundingOfferMatchesScope, forgivableLoanOnly, fullyForgivable, fundingTopic, hasFinancing, opportunityScope, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant, unrelatedFundingApplication } from './funding-sources.js';
 import { asksAboutSuppliedText, requestIntent } from './intent.js';
 import { focusedSearchQuery, taskGoal } from './task-goal.js';
 import { assessDeadline, assessMatch, dateValues, preparationChecklist, trustedEvidence } from './funding-verify.js';
@@ -433,11 +433,13 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
             const offers = fundingOfferMatchesScope(trusted, scope);
             const fullForgiveness = fullyForgivable(trusted);
             if (loanOnly && !fullForgiveness) continue;
+            if (findingOptions && !funderResearch && ['closed', 'cancelled', 'recurring', 'forecast'].includes(assessDeadline(trusted, input.now ?? new Date()).status)) continue;
+            const independentGrant = separateGrant(trusted);
             const evidence = discovery && !funderResearch && offers ? trusted.split(/\n+|(?<=[.!?])\s+/)
               .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
                 /\b(?:apply|applications?|deadline|eligible|eligibility|closes?|matching funds|awards?|submit(?: by| proposals?| bids?)?|proposals?|bids? due|due by|(?:applications?|proposals?|submissions?) (?:are )?due|open to)\b/i.test(line) &&
-                !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) &&
-                (!hasFinancing(line) || (fullForgiveness && (fullyForgivable(line) || (/\b(?:this|the|that) loan\b/i.test(line) && !ordinaryFinancing(line))))) && (!hasFinancing(trusted) || fullForgiveness || /\bgrants?\b/i.test(line))).slice(0, 3) : [];
+                !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) && !unrelatedFundingApplication(line) &&
+                (!hasFinancing(line) || (fullForgiveness && (fullyForgivable(line) || (/\b(?:this|the|that) loan\b/i.test(line) && !ordinaryFinancing(line))))) && (!hasFinancing(trusted) || fullForgiveness || /\bgrants?\b/i.test(line) || (independentGrant && !/\b(?:interest|apr|repayment|borrowers?|collateral|credit (?:line|check|score)|monthly payments?|loan term)\b/i.test(line)))).slice(0, 3) : [];
             // Unqualified pages remain open and count as read, but cannot
             // fill the six-option cap or outrank a matching opportunity.
             if (findingOptions && !evidence.length) continue;

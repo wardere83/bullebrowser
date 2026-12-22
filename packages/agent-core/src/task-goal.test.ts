@@ -198,7 +198,7 @@ describe('keyless discovery selection', () => {
         : name === 'read_page' ? { url: current, title: 'Page', text } : { id: current, url: current };
       return { text: JSON.stringify(data), isError: false };
     };
-    const reply = await runLocalAgent({ userMessage, browserTask, history: [], systemPrompt: '', apiKey: '', model: 'local', researchMode: true,
+    const reply = await runLocalAgent({ userMessage, browserTask, history: [], systemPrompt: '', apiKey: '', model: 'local', now: new Date('2026-12-22T00:00:00Z'), researchMode: true,
       extraTools: [{ name: 'web_search' }], budget: 100,
       context: { activeTabId: 't1', signal: new AbortController().signal, runtime: {} as never }, onStep: () => {} } as never, call as never);
     return { reply, read };
@@ -307,6 +307,26 @@ describe('keyless discovery selection', () => {
     ['Find fully forgivable loans for employers', 'Fully forgivable loan if five jobs are retained. Eligible employers may apply for this loan by March 1, 2027.', true],
     ['Find fully forgivable loans for employers', 'Eligible employers may apply for a partially forgivable loan if five jobs are retained.', false],
     ['Find school transport RFPs', 'Grant RFPs and grant solicitations for schools. Applications are due March 1, 2027.', false],
+    ['Find grants for schools', 'We do not offer grants to individuals. Schools may apply online for a library card.', false],
+    ['Find grants for schools', 'We do not offer grants to individuals. Schools may apply online for this grant.', true],
+    ['Find grants for schools', 'Grants are available to schools that do not offer religious instruction. Eligible schools may apply.', true],
+    ['Find funding opportunities', 'Residents may apply for a library card. Our chicken tenders are served daily.', false],
+    ['Find school equipment bids', 'Request for bids: equipment supply. Vendors may submit proposals.', true],
+    ['Find grants for schools', 'The library received a grant in 2024. Residents may apply for a library card.', false],
+    ['Find grants for schools', 'Our grant writing service helps applicants. Residents may apply for a library card.', false],
+    ['Find grants for schools', 'School grants. Applications are closed.', false],
+    ['Find grants for schools', 'School grants. Applications were due November 1, 2026.', false],
+    ['Find grants for schools', 'School grants. Applications are due March 1, 2027. Amendment 2 extended the deadline to June 1, 2027.', true],
+    ['Find grants for schools', 'School grants. This opportunity has been cancelled. Applications are due March 1, 2027.', false],
+    ['Find grants for schools', 'Grants may be awarded separately. Loans are available at 5% interest. Schools may apply by March 1, 2027.', true],
+    ['Find fully forgivable loans and city consulting bids', 'Fully forgivable loan after inspection. Eligible employers may apply.', true],
+    ['Find fully forgivable loans and city consulting bids', 'Request for proposals: city consulting. Vendors may submit by March 1, 2027.', true],
+    ['Find grants for schools', 'We do not offer grants to individuals. Schools may apply quickly for a library card.', false],
+    ['Find grants for schools', 'We do not offer grants to individuals. Schools may apply through the portal for library membership.', false],
+    ['Find grants for schools', 'School grants. Library card applications are open.', false],
+    ['Find grants for schools', 'Guide to grants. Residents may apply for a library card.', false],
+    ['Find grants for schools', 'School grants are available. Schools may apply for $5,000 by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants. Applications open; schools may apply.', true],
   ] as const)('matches affirmative offers to the requested scope: %s / %s', async (request, page, expected) => {
     const { reply, read } = await discover(request, [['https://issuer.example.org/notice', page]]);
     expect(read).toHaveLength(1);
@@ -314,6 +334,14 @@ describe('keyless discovery selection', () => {
     if (expected) expect(reply).toContain('Eligibility is unverified');
   });
 
+  it('quotes separate-grant application evidence but never unrelated loan terms', async () => {
+    const { reply } = await discover('Find grants for schools', [
+      ['https://issuer.example.org/notice', 'Grants may be awarded separately. Loan applications are open at 5% interest. Schools may apply by March 1, 2027.'],
+    ]);
+    expect(reply).toContain('Potential opportunities');
+    expect(reply).toContain('Schools may apply by March 1, 2027.');
+    expect(reply).not.toContain('5% interest');
+  });
   it('quotes complete trusted eligibility sentences, including coordinated applicants and limitations', async () => {
     const page = 'School grants are available. Schools and nonprofits may apply by March 1, 2027, but only registered nonprofits qualify.';
     const { reply } = await discover('Find grants for schools', [['https://issuer.example.org/notice', page]]);
@@ -377,7 +405,7 @@ it('reports evidence for a standalone fully forgivable loan', async () => {
       : name === 'read_page' ? { url: current, title: 'Loan', text: page } : { id: current, url: current };
     return { text: JSON.stringify(data), isError: false };
   };
-  const reply = await runLocalAgent({ userMessage: 'Find 100% forgivable loans for employers', history: [], systemPrompt: '', apiKey: '', model: 'local', researchMode: true,
+  const reply = await runLocalAgent({ userMessage: 'Find 100% forgivable loans for employers', history: [], systemPrompt: '', apiKey: '', model: 'local', now: new Date('2026-12-22T00:00:00Z'), researchMode: true,
     extraTools: [{ name: 'web_search' }], budget: 100, context: { activeTabId: 't1', signal: new AbortController().signal, runtime: {} as never }, onStep: () => {} } as never, call as never);
   expect(reply).toContain('Eligible employers may apply by June 1, 2027.');
 });
@@ -391,7 +419,7 @@ it('reports a spelled-out Request for Proposals as an opportunity', async () => 
       : name === 'read_page' ? { url: current, title: 'Transport', text: page } : { id: current, url: current };
     return { text: JSON.stringify(data), isError: false };
   };
-  const reply = await runLocalAgent({ userMessage: 'Find school transport RFPs', history: [], systemPrompt: '', apiKey: '', model: 'local', researchMode: true,
+  const reply = await runLocalAgent({ userMessage: 'Find school transport RFPs', history: [], systemPrompt: '', apiKey: '', model: 'local', now: new Date('2026-12-22T00:00:00Z'), researchMode: true,
     extraTools: [{ name: 'web_search' }], budget: 100, context: { activeTabId: 't1', signal: new AbortController().signal, runtime: {} as never }, onStep: () => {} } as never, call as never);
   expect(reply).toContain('Eligible vendors must submit by March 1, 2027.');
 });
@@ -405,7 +433,7 @@ it('lists only pages that affirmatively offer funding, from sanitized text', asy
         : name === 'read_page' ? { url: current, title: 'Page', text: page } : { id: current, url: current };
       return { text: JSON.stringify(data), isError: false };
     };
-    return runLocalAgent({ userMessage: 'Find grants for California schools', history: [], systemPrompt: '', apiKey: '', model: 'local', researchMode: true,
+    return runLocalAgent({ userMessage: 'Find grants for California schools', history: [], systemPrompt: '', apiKey: '', model: 'local', now: new Date('2026-12-22T00:00:00Z'), researchMode: true,
       extraTools: [{ name: 'web_search' }], budget: 100, context: { activeTabId: 't1', signal: new AbortController().signal, runtime: {} as never }, onStep: () => {} } as never, call as never);
   };
   expect(await run('We do not offer grants. Residents can apply for a library card at this branch.')).not.toContain('Potential opportunities');

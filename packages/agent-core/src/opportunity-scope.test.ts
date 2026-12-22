@@ -405,7 +405,12 @@ it.each([
   const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
   const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
   expect(result.checks.geographicExclusion).toBe(excluded ? true : undefined);
-  expect(result.checks.disqualified).toBe(excluded ? true : undefined);
+  // A source criterion may exclude a class without proving that the actual
+  // applicant belongs to it. Preserve the criterion assertion and require an
+  // applicant-specific observation before treating it as disqualifying.
+  const applicantFinding = excluded && (/\b(?:this\s+)?applicant\s+is\s+outside\b/i.test(area) || /(?:^|;\s*)outside region\b/i.test(area));
+  expect(result.checks.disqualified).toBe(applicantFinding ? true : undefined);
+  expect(result.checks.geographicEligibility).toBe(excluded ? (applicantFinding ? false : null) : undefined);
 });
 
 it('returns the full-forgiveness instrument and condition through the funding review tool', async () => {
@@ -457,7 +462,12 @@ it.each([
   const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
   const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
   expect(result.checks.geographicExclusion).toBe(excluded ? true : undefined);
-  expect(result.checks.disqualified).toBe(excluded ? true : undefined);
+  // A source criterion may exclude a class without proving that the actual
+  // applicant belongs to it. Preserve the criterion assertion and require an
+  // applicant-specific observation before treating it as disqualifying.
+  const applicantFinding = excluded && (/\b(?:this\s+)?applicant\s+is\s+outside\b/i.test(area) || /(?:^|;\s*)outside region\b/i.test(area));
+  expect(result.checks.disqualified).toBe(applicantFinding ? true : undefined);
+  expect(result.checks.geographicEligibility).toBe(excluded ? (applicantFinding ? false : null) : undefined);
 });
 
 it.each([
@@ -501,7 +511,12 @@ it.each([
   const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
   const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
   expect(result.checks.geographicExclusion).toBe(excluded ? true : undefined);
-  expect(result.checks.disqualified).toBe(excluded ? true : undefined);
+  // A source criterion may exclude a class without proving that the actual
+  // applicant belongs to it. Preserve the criterion assertion and require an
+  // applicant-specific observation before treating it as disqualifying.
+  const applicantFinding = excluded && (/\b(?:this\s+)?applicant\s+is\s+outside\b/i.test(area) || /(?:^|;\s*)outside region\b/i.test(area));
+  expect(result.checks.disqualified).toBe(applicantFinding ? true : undefined);
+  expect(result.checks.geographicEligibility).toBe(excluded ? (applicantFinding ? false : null) : undefined);
 });
 
 it.each([
@@ -532,7 +547,12 @@ it.each([
   const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
   const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
   expect(result.checks.geographicExclusion).toBe(excluded ? true : undefined);
-  expect(result.checks.disqualified).toBe(excluded ? true : undefined);
+  // A source criterion may exclude a class without proving that the actual
+  // applicant belongs to it. Preserve the criterion assertion and require an
+  // applicant-specific observation before treating it as disqualifying.
+  const applicantFinding = excluded && (/\b(?:this\s+)?applicant\s+is\s+outside\b/i.test(area) || /(?:^|;\s*)outside region\b/i.test(area));
+  expect(result.checks.disqualified).toBe(applicantFinding ? true : undefined);
+  expect(result.checks.geographicEligibility).toBe(excluded ? (applicantFinding ? false : null) : undefined);
 });
 
 it('recognizes qualified grant solicitations and grant service procurement separately', () => {
@@ -594,7 +614,12 @@ it.each([
   const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
   const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
   expect(result.checks.geographicExclusion).toBe(excluded ? true : undefined);
-  expect(result.checks.disqualified).toBe(excluded ? true : undefined);
+  // A source criterion may exclude a class without proving that the actual
+  // applicant belongs to it. Preserve the criterion assertion and require an
+  // applicant-specific observation before treating it as disqualifying.
+  const applicantFinding = excluded && (/\b(?:this\s+)?applicant\s+is\s+outside\b/i.test(area) || /(?:^|;\s*)outside region\b/i.test(area));
+  expect(result.checks.disqualified).toBe(applicantFinding ? true : undefined);
+  expect(result.checks.geographicEligibility).toBe(excluded ? (applicantFinding ? false : null) : undefined);
 });
 
 it.each([
@@ -615,3 +640,49 @@ it.each(['Find city consulting bids', 'Find county translation service bids', 'F
     expect(opportunityScope(request)).toBe('bids');
   },
 );
+
+it.each(['Find school sports equipment bids', 'Find school card access system bids', 'Find city sports facility bids'])('preserves institutional equipment procurement: %s', request => {
+  expect(isFundingDiscoveryRequest(request)).toBe(true);
+  expect(opportunityScope(request)).toBe('bids');
+});
+it('includes explicitly requested forgivable loans in mixed procurement scope', () => {
+  expect(opportunityScope('Find fully forgivable loans and city consulting bids')).toBe('both');
+});
+it.each([
+  ['Grants are not available if the borrower declines a loan.', false],
+  ['Grants are not available if the applicant declines borrowing.', false],
+  ['It will not be forgiven if inspection fails, and the principal remains due at maturity.', false],
+  ['It will not be forgiven if inspection fails, and any outstanding principal remains due at maturity.', false],
+  ['If inspection fails the principal must be repaid.', true],
+  ['If inspection fails borrowers must repay the principal.', true],
+  ['If inspection passes the principal must be repaid.', false],
+])('checks conditional funding and independent obligations: %s', (statement, expected) => {
+  expect(fullyForgivable('Fully forgivable loan after inspection. ' + statement)).toBe(expected);
+});
+it.each([
+  ['Applicants outside California are also eligible.', false, false],
+  ['No regions excluded', false, false],
+  ['None of the regions are excluded', false, false],
+  ['California residents are eligible. Applicants outside California cannot apply', true, false],
+  ['California residents are eligible. Applicants outside California cannot apply. This applicant is inside California and eligible.', true, false],
+  ['California residents are eligible. Applicants outside California cannot apply. This applicant resides outside California.', true, true],
+  ['Applicants outside California cannot apply. This applicant is outside California.', true, true],
+  ['This applicant cannot apply because they are outside California', true, true],
+] as const)('distinguishes geographic criteria from applicant findings: %s', async (area, excluded, disqualified) => {
+  const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+  const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
+  expect(result.checks.geographicExclusion).toBe(excluded ? true : undefined);
+  expect(result.checks.disqualified).toBe(disqualified ? true : undefined);
+  expect(result.checks.geographicEligibility).toBe(excluded ? (disqualified ? false : null) : undefined);
+});
+it.each([
+  ['No invitation or prequalification required', false],
+  ['No invitation will be required', false],
+  ['No invitation or prequalification required; applicant is missing required certification', true],
+  ['No invitation will be required, but applicant is missing required certification', true],
+] as const)('retains coordinated prerequisite waivers: %s', async (qualification, missing) => {
+  const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+  const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', qualification }] }) as { checks: Record<string, unknown> };
+  expect(result.checks.prerequisiteMissing).toBe(missing ? true : undefined);
+  expect(result.checks.disqualified).toBe(missing ? true : undefined);
+});

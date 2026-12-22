@@ -248,12 +248,12 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
       return result;
     });
     const predicate = /\b(?:cannot|can't|may not|must not|will not|do not|does not|don't|doesn't|are not able to|is not able to|are unable to|is unable to|not allowed to|not permitted to)\s+(?:apply|qualif(?:y|ies|ied))\b|\b(?:not\s+(?:be\s+)?eligible|ineligible)\b|\bnot open to\b|\b(?:is|are|will be)\s+(?:excluded|not accepted|barred|disqualified)\b|\bexcluded\b|\bno applicants? (?:from|outside)\b/i;
-    const affirmative = /\b(?:is|are|remain|remains|will be)\s+(?:eligible|welcome|accepted|qualified|allowed|permitted)\b|\b(?:may|can|will)\s+apply\b|\b(?:qualify|qualifies)\b|\bopen to\b/i;
+    const affirmative = /\b(?:is|are|remain|remains|will be)\s+(?:(?:also|still|equally)\s+)?(?:eligible|welcome|accepted|qualified|allowed|permitted)\b|\b(?:may|can|will)\s+apply\b|\b(?:qualify|qualifies)\b|\bopen to\b/i;
     const waiver = (clause: string): string => clause
       .replace(/\b(?:no|not any)\s+(?:(?:geographic(?:al)?|regional|location|residency|area)\s+)?(?:restrictions?|limits?|ineligible\s+(?:areas?|regions?|locations?|states?)|excluded\s+(?:areas?|regions?|locations?|states?))\b/gi, 'are eligible')
       .replace(/\b(?:not|never)\s+(?:be\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'are eligible')
-      .replace(/\bno\s+(?:areas?|regions?|locations?|states?|applicants?|residents?)(?:\s+(?:from|in|outside)\s+(?:(?!(?:may|can|must|shall|will|are|is|was|were|apply|applies|eligible|excluded|qualify|qualifies|barred|disqualified)\b)[\p{L}\p{M}\p{N}'’·-]+(?:[,.]?\s+)){0,10}?(?!(?:may|can|must|shall|will|are|is|was|were|apply|applies|eligible|excluded|qualify|qualifies|barred|disqualified)\b)[\p{L}\p{M}\p{N}'’·-]+)?\s+(?:are|is|will be)\s+(?:ineligible|excluded|barred|disqualified)\b/giu, 'are eligible')
-      .replace(/\b(?:nobody|no one|none)\s+(?:(?:is|are)\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'are eligible');
+      .replace(/\bno\s+(?:areas?|regions?|locations?|states?|applicants?|residents?)(?:\s+(?:from|in|outside)\s+(?:(?!(?:may|can|must|shall|will|are|is|was|were|apply|applies|eligible|excluded|qualify|qualifies|barred|disqualified)\b)[\p{L}\p{M}\p{N}'’·-]+(?:[,.]?\s+)){0,10}?(?!(?:may|can|must|shall|will|are|is|was|were|apply|applies|eligible|excluded|qualify|qualifies|barred|disqualified)\b)[\p{L}\p{M}\p{N}'’·-]+)?\s+(?:(?:are|is|will be)\s+)?(?:ineligible|excluded|barred|disqualified)\b/giu, 'are eligible')
+      .replace(/\b(?:nobody|no one|none(?: of the (?:areas?|regions?|locations?|states?))?)\s+(?:(?:is|are)\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'are eligible');
     const excluded = clauses.some(clause => {
       const stated = waiver(clause);
       if (predicate.test(stated)) return true;
@@ -263,15 +263,26 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
       // outside-location exclusion; "outside the eligible area" does not.
       return /\boutside\b/i.test(stated) && !affirmative.test(stated);
     });
-    if (excluded) checks.geographicExclusion = true;
+    if (excluded) {
+      // A geographic criterion is not proof that this applicant fails it.
+      checks.geographicExclusion = true;
+      const applicantFinding = clauses.some(clause => {
+        const stated = waiver(clause);
+        const explicitApplicant = /\b(?:(?:this|the|our|your)\s+)?applicant\s+(?:is|was|resides?|lives?|operates?|cannot|can't|may not|does not|doesn't|will not|is not)\b/i.test(stated);
+        const shorthand = /^\s*outside\b/i.test(stated);
+        return (explicitApplicant || shorthand) && (predicate.test(stated) || /\boutside\b/i.test(stated) && !affirmative.test(stated));
+      });
+      checks.geographicEligibility = applicantFinding ? false : null;
+      if (applicantFinding) checks.disqualified = true;
+    }
   }
   // An unmet prerequisite, not a waived one: the waived prerequisite's own words
   // are removed and the rest is checked, so "No invitation required; missing
   // required certification" is still missing one.
   if (typeof qualification === 'string' && /missing required|no invitation|ineligible|disqualified/i.test(qualification
-      .replace(/\b(?:no|without (?:an?|any)?)\s*(?:invitation|prerequisite|pre-?qualification|certification)s?\s+(?:is\s+|are\s+)?(?:required|needed|necessary)\b|\bnot (?:required|needed|necessary)\b|\bnot ineligible\b/gi, ' ')))
+      .replace(/\b(?:no|without (?:an?|any)?)\s*(?:invitation|prerequisite|pre-?qualification|certification)s?(?:\s+(?:and|or)\s+(?:invitation|prerequisite|pre-?qualification|certification)s?)*\s+(?:(?:is|are|will be|shall be)\s+)?(?:required|needed|necessary)\b|\bnot (?:required|needed|necessary)\b|\bnot ineligible\b/gi, ' ')))
     checks.prerequisiteMissing = true;
-  if (checks.geographicExclusion || checks.prerequisiteMissing || checks.meetsThreshold === false ||
+  if (checks.prerequisiteMissing || checks.meetsThreshold === false ||
       checks.acceptingApplications === false) checks.disqualified = true;
   if (typeof terms === 'string') {
     checks.fullForgiveness = fullyForgivable(terms);
@@ -385,7 +396,7 @@ export function grantTools(host: GrantHost): ApiTool[] {
     },
     {
       name: 'review_funding_terms',
-      description: 'Check official source editions before quoting awards. Supply one current edition and optional archived records with url and edition. Include status, qualification, area, terms, rule (minimum or maximum), limit and value, or requested cost, allowed boolean and cap. Missing facts remain unknown. Confirm the original source before relying on the calculation.',
+      description: 'Check official source editions before quoting awards. Supply one current edition and optional archived records with url and edition. Include status, qualification, area, terms, rule (minimum or maximum), limit and value, or requested cost, allowed boolean and cap. geographicExclusion indicates a restriction, not applicant ineligibility. geographicEligibility is null until an applicant-specific finding is established; false means the applicant fails the geographic criterion. Supply an applicant-specific finding only when the applicant’s location has been confirmed separately and compared with the issuer’s criterion; never infer the applicant’s location from an issuer notice. Do not treat null or an absent check as eligible. Missing facts remain unknown. Confirm the original source before relying on the calculation.',
       inputSchema: {
         type: 'object', required: ['sources'], additionalProperties: false,
         properties: { sources: { type: 'array', items: { type: 'object', properties: {
