@@ -402,7 +402,7 @@ export const en = {
   'download.sub':
     'Installers for the current release of BulleBrowser, the strategic funding platform for businesses and CBOs. It is a desktop app for macOS, Windows and Linux.',
   'download.signed':
-    'macOS releases are signed with a Developer ID and notarized by Apple. On Windows, SmartScreen may ask you to confirm before the installer runs.',
+    'macOS releases are signed with a Developer ID and notarized by Apple. Current Windows installers are unsigned. Do not bypass SmartScreen; use the notarized macOS release or wait for a signed Windows release.',
   'download.checking': 'Checking for the latest release…',
   'download.unavailableNow':
     'The release list could not be loaded right now. Try again in a few minutes.',
@@ -437,7 +437,7 @@ export const en = {
   'install.s1.mac':
     'Open the .dmg, drag BulleBrowser into Applications, then open it. Releases are signed and notarized by Apple, so it opens normally.',
   'install.s1.win':
-    'Run the .exe installer. If SmartScreen appears, choose “More info”, then “Run anyway”.',
+    'Current Windows installers are unsigned. Do not bypass SmartScreen or other security warnings. Use the notarized macOS release if available, or wait for a signed Windows installer.',
   'install.s1.linux': 'Make the AppImage executable, then run it:',
   'install.s2.t': 'Start with the introduction',
   'install.s2.d':
@@ -456,10 +456,10 @@ export const en = {
     'These are the four browsing options in Your Assistant. Each starts with a short question after you select it.',
   'install.note.t': 'About the security prompts',
   'install.note.d':
-    'macOS releases are signed with a Developer ID and notarized by Apple. On Windows, SmartScreen can show a prompt before a newly published installer runs. Each release includes a SHA-256 checksum file, linked from the download page.',
+    'macOS releases are signed with a Developer ID and notarized by Apple. Windows installers are currently unsigned. Do not bypass SmartScreen. The SHA-256 checksum file on the download page can help verify file integrity, but it does not establish publisher identity.',
   'install.updates.t': 'Updates',
   'install.updates.d':
-    'Open Update to view progress without closing the app. Downloads and verification run in the background. When Update ready appears, keep browsing: the new version activates after your next full quit and launch. On Mac, closing a window alone does not quit the app. Restart now to install is a separate choice that saves your tabs and chat draft first.',
+    'On macOS, open Update to view progress without closing the app. When Update ready appears, the new version activates after your next full quit and launch; closing a window alone does not quit the app. Restart now to install is a separate choice that saves your tabs and chat draft first. Windows in-app updating is not currently verified to work with unsigned installers; wait for a signed Windows release.',
   'install.next': 'Explore the app',
 
   // About page

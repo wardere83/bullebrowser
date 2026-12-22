@@ -383,7 +383,7 @@ export const ptPT: Messages = {
   'download.sub':
     'Instaladores da versão atual do BulleBrowser, a plataforma estratégica de financiamento para empresas e CBOs. É uma aplicação para computador, disponível para macOS, Windows e Linux.',
   'download.signed':
-    'As versões para macOS são assinadas com um Developer ID e notarizadas pela Apple. No Windows, o SmartScreen pode pedir-lhe confirmação antes de executar o instalador.',
+    'As versões para macOS são assinadas com um Developer ID e notarizadas pela Apple. Os instaladores atuais do Windows não estão assinados. Não contorne o SmartScreen; utilize a versão notarizada para macOS ou aguarde uma versão assinada para Windows.',
   'download.checking': 'A procurar a versão mais recente…',
   'download.unavailableNow':
     'Não foi possível carregar a lista de versões neste momento. Tente novamente dentro de alguns minutos.',
@@ -417,7 +417,7 @@ export const ptPT: Messages = {
   'install.s1.mac':
     'Abra o ficheiro .dmg, arraste o BulleBrowser para Aplicações e abra-o. As versões são assinadas e notarizadas pela Apple, pelo que a aplicação abre normalmente.',
   'install.s1.win':
-    'Execute o instalador .exe. Se o SmartScreen aparecer, escolha «Mais informações» e, depois, «Executar mesmo assim».',
+    'Os instaladores atuais do Windows não estão assinados. Não contorne o SmartScreen nem outros avisos de segurança. Utilize a versão notarizada para macOS se estiver disponível, ou aguarde um instalador assinado para Windows.',
   'install.s1.linux': 'Torne o AppImage executável e, depois, execute-o:',
   'install.s2.t': 'Comece na introdução',
   'install.s2.d':
@@ -436,10 +436,10 @@ export const ptPT: Messages = {
     'Estas são as quatro opções de navegação em Your Assistant. Cada uma começa com uma pergunta breve após a seleção.',
   'install.note.t': 'Sobre os avisos de segurança',
   'install.note.d':
-    'As versões para macOS são assinadas com um Developer ID e notarizadas pela Apple. No Windows, o SmartScreen pode mostrar um aviso antes de executar um instalador publicado recentemente. Cada versão inclui um ficheiro de somas de verificação SHA-256, com ligação a partir da página de transferências.',
+    'As versões para macOS são assinadas com um Developer ID e notarizadas pela Apple. Os instaladores do Windows não estão atualmente assinados. Não contorne o SmartScreen. O ficheiro de somas SHA-256 da página de transferências ajuda a verificar a integridade do ficheiro, mas não comprova a identidade do editor.',
   'install.updates.t': 'Atualizações',
   'install.updates.d':
-    'Abra Update para ver o progresso sem fechar a aplicação. A transferência e a verificação decorrem em segundo plano. Quando aparecer Update ready, pode continuar a navegar: a nova versão fica ativa depois de sair completamente e voltar a abrir a aplicação. No Mac, fechar uma janela não encerra a aplicação. Restart now to install é uma opção separada que guarda primeiro os separadores e o rascunho da conversa.',
+    'No macOS, abra Update para acompanhar o progresso sem fechar a aplicação. Quando aparecer Update ready, a nova versão fica ativa depois de sair completamente e voltar a abrir a aplicação; fechar uma janela não basta. Restart now to install é uma opção separada que guarda primeiro os separadores e o rascunho da conversa. Atualmente, não foi verificado que a atualização dentro da aplicação funcione no Windows com instaladores não assinados; aguarde uma versão assinada para Windows.',
   'install.next': 'Explorar a aplicação',
 
   'about.h1': 'Sobre a Bulle Consulting',
