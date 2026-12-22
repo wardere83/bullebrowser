@@ -17,18 +17,20 @@ export function isGrantSearchService(value: string | URL): boolean {
 // tenders are qualified by who issues them or what they are for.
 const TENDER = String.raw`(?:(?:public|government|open|competitive|international|commercial|private[ -]sector|e)[ -]?tenders?|invitations?\s+to\s+tender|calls?\s+for\s+tenders?|tenders?\s+(?:from|by|issued|notices?|opportunit\w*|documents?|portals?|deadlines?|submissions?|for\s+(?:the\s+)?(?:supply|provision|construction|delivery|services?|works?|goods)))`;
 // A bid on its own is also an auction or a bid in a game; procurement bids are qualified.
-const BID = String.raw`(?:(?:commercial|supplier|vendor|contract|construction|public|government|federal|state|county|city|municipal|agency|school|b2g|b2b|sealed|competitive|open)\s+bids?|bids?\s+(?:opportunit\w*|for|solicitations?|notices?|deadlines?|due)|invitations?\s+(?:for|to)\s+bid)`;
+const BID = String.raw`(?:(?:commercial|supplier|vendor|contract|construction|public|government|federal|state|county|city|municipal|agency|school|b2g|b2b|sealed|competitive|open)\s+(?:[\w-]+\s+){0,3}bids?|bids?\s+(?:opportunit\w*|for|solicitations?|notices?|deadlines?|due)|invitations?\s+(?:for|to)\s+bid)`;
 const bids = new RegExp(String.raw`\b(?:procurement|${TENDER}|${BID}|rfps?|rfqs?|rfis?|ifbs?|solicitations?|subcontracts?|subcontracting|b2g|requests?\s+for\s+(?:proposals?|quotations?|qualifications?|information)|sources\s+sought)\b|\b(?:government|public|commercial|corporate|private|federal|state|city|county|school district|b2b)\b.{0,48}\bcontracts?\b`, 'i');
 const charity = /\b(?:philanthrop\w*|charitable|foundations?|corporate giving)\b/i;
 
 // Remove the procurement words that are themselves qualified by a grant.
 // The remaining request may still name an independently requested bid.
-const GRANT_SOLICITATION = /\b(?:grant|grants|funding)[ -]+(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\b|\b(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\s+for\s+(?:the\s+)?grants?\b/gi;
+const GRANT_WORK = String.raw`(?:management|writing|administration|advisory|consulting|tracking|research|monitoring|reporting|processing|evaluation|accounting|software|systems?|services?|support)`;
+const GRANT_SERVICE = new RegExp(String.raw`\bgrants?[ -]+(?=${GRANT_WORK}\b)`, 'gi');
+const GRANT_SOLICITATION = new RegExp(String.raw`\b(?:grants?|funding)[ -]+(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\b|\b(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\s+for\s+(?:the\s+)?grants?\b(?![ -]+${GRANT_WORK}\b)`, 'gi');
 
 export function opportunityScope(request: string): 'bids' | 'grants' | 'both' {
   const topic = request.replace(/\b(?:no|without|exclude|excluding)\s+(?:public |commercial )?(?:bids?|contracts?|loans?|grants?|procurement)\b/gi, '');
   const procurement = bids.test(topic.replace(GRANT_SOLICITATION, 'grant'));
-  const grants = /\b(?:grants?|nofos?)\b/i.test(topic) || charity.test(topic);
+  const grants = /\b(?:grants?|nofos?)\b/i.test(procurement ? topic.replace(GRANT_SERVICE, ' ') : topic) || charity.test(topic);
   if (procurement && !grants) return 'bids';
   if (grants && !procurement) return 'grants';
   return 'both';
@@ -41,7 +43,10 @@ const OFFER_NOUN = String.raw`(?:grants?|funding|awards?|solicitations?|bids?|lo
 const OFFER_LIST = String.raw`(?:${OFFER_NOUN})(?:\s*(?:,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+)${OFFER_NOUN})*`;
 const DENY_ISSUER = /\b(?:(?:do|does|will|did|is|are|was|were)\s+not|don['’]t|doesn['’]t|isn['’]t|aren['’]t|can['’]t|cannot|never|no longer)\s+(?:yet\s+|currently\s+|now\s+|any longer\s+)?(?:offer|provid|award|fund|accept)\w*\b/i;
 const DENY_PASSIVE = new RegExp(String.raw`(?:\bno\s+${OFFER_LIST}\b|\b${OFFER_LIST}\s+(?:(?:is|are|was|were|will be)\s+)?(?:unavailable|not\s+(?:available|offered|provided|included|awarded)|no longer\s+(?:available|offered|provided)))`, 'i');
-const CONDITIONAL_OFFER = /\b(?:without|unless|except|other than|apart from|only if|until)\b/i;
+// A requirement the applicant can satisfy (e.g. submit documents) is
+// not the same as a program suspended until a future date or further notice.
+const SUSPENDED_OFFER = /\b(?:until\s+(?:further notice|(?:a )?(?:new |future )?(?:announcement|notice|funding round)|(?:next|later)\b)|pending\s+(?:further notice|(?:a )?(?:new |future )?(?:announcement|notice)))\b/i;
+const CONDITIONAL_OFFER = /\b(?:without|unless|except|other than|apart from|only if)\b|\buntil\b[^.;\n]{0,100}\b(?:submit(?:ted|s)?|complet(?:e|ed|es)|receiv(?:e|ed|es)|approved|met|satisfied|verified|register(?:ed|s)?)\b/i;
 const APPLICANT_ELIGIBILITY = /\b(?:who|that|which)\b[^.;\n]*\b(?:may|can|must|will|are eligible to)\s+apply\b/i;
 
 /** Remove unconditional issuer denials, not applicant eligibility or conditional
@@ -50,7 +55,10 @@ const APPLICANT_ELIGIBILITY = /\b(?:who|that|which)\b[^.;\n]*\b(?:may|can|must|w
 export function affirmativeFundingText(text: string): string {
   return text.split(OFFER_CLAUSE)
     .filter(clause => {
-      if (CONDITIONAL_OFFER.test(clause) || APPLICANT_ELIGIBILITY.test(clause)) return true;
+      if (APPLICANT_ELIGIBILITY.test(clause)) return true;
+      if (SUSPENDED_OFFER.test(clause) && (DENY_ISSUER.test(clause) || DENY_PASSIVE.test(clause) ||
+        /\b(?:suspended|paused|closed|not accepting)\b/i.test(clause))) return false;
+      if (CONDITIONAL_OFFER.test(clause)) return true;
       return !(DENY_ISSUER.test(clause) || DENY_PASSIVE.test(clause));
     })
     .map(clause => clause.trim()).filter(Boolean).join('\n');
@@ -58,17 +66,25 @@ export function affirmativeFundingText(text: string): string {
 
 // A funding source is not necessarily the instrument on offer. Remove
 // descriptions of an existing grant financing a purchase before classifying it.
-const EXISTING_FUNDING_SOURCE = /\b(?:funded|financed|supported|paid for)\s+(?:in part\s+)?(?:by|through|with)\b[^,.;\n]*(?:\bgrants?\b|\bfunding\b)|\b(?:funding|grants?)\s+(?:for|of)\s+[^,.;\n]{1,80}\s+(?:is|are|was|were)\s+(?:provided|supplied|awarded)\s+by\b[^,.;\n]*/gi;
+const EXISTING_FUNDING_SOURCE = /\b(?:funded|financed|supported|paid for)\s+(?:in part\s+)?(?:by|through|with)\b[^,.;\n]*(?:\bgrants?\b|\bfunding\b)/gi;
+const FUNDING_PROVIDER = /\b(?:funding|grants?)\s+(?:for|of)\s+[^,.;\n]{1,80}\s+(?:is|are)\s+(?:provided|supplied|awarded)\s+by\b[^,.;\n]*/gi;
+// A deadline or explicit applicant eligibility supports an offered award. Do
+// not infer that an unrelated application ("apply for a library card") is
+// for the funding merely because it appears somewhere on the same page.
+const FUNDING_APPLICATION = /\b(?:eligible\s+[\w-]+(?:\s+[\w-]+){0,4}\s+(?:may|can)\s+apply\b(?!\s+(?:for|to)\b)|(?:applications?|proposals?)\s+(?:are\s+)?(?:due|open|invited|accepted)\b|\b(?:apply|applications?)\s+(?:for|to receive)\s+(?:[\w-]+\s+){0,4}(?:grants?|funding|awards?)\b)/i;
 const GENERIC_OFFER = /\b(?:nonprofits?|schools?|organizations?|businesses?|applicants?)\b[^.;\n]{0,120}\b(?:do not receive|without)\b[^.;\n]{0,50}\bfunding\b[^.;\n]{0,50}\b(?:may|can)\s+apply\b|\b(?:apply|applying|applications? (?:are |is )?(?:invited|accepted|open))\s+(?:for|to receive)\s+(?:[\w-]+\s+){0,4}(?:funding|awards?|fellowships?)\b|\b(?:funding|awards?|fellowships?)\s+(?:are|is|will be|remain)\s+(?:available|offered|open|awarded)\b|\b(?:offers?|provides?|announces?|awards?)\s+(?:[\w-]+\s+){0,4}(?:funding|awards?|fellowships?)\b|\b(?:notice|call|opportunities?)\s+(?:for|of)\s+funding\b|\bfunding opportunit(?:y|ies)\b|\bfunding\s+(?:program|round)\b|\b(?:grant|funding|award)\s+applications?\s+(?:are|is)\s+(?:open|accepted|invited)\b/i;
 
 /** Classify an issuer's offer, not the requester's search or incidental funding. */
 export function fundingOfferMatchesScope(text: string, scope: ReturnType<typeof opportunityScope>): boolean {
   const offer = text.replace(EXISTING_FUNDING_SOURCE, ' ').replace(/\b(?:grants?|funding)[ -]+funded\b/gi, ' ');
+  const provider = offer.replace(FUNDING_PROVIDER, ' ');
+  const identifiesAward = provider !== offer && FUNDING_APPLICATION.test(offer);
   const unqualified = offer.replace(GRANT_SOLICITATION, 'grant');
   const procurement = bids.test(unqualified) || /\b(?:bids?|tenders?|requests? for bids?)\b/i.test(unqualified);
-  const grant = grantOffered(plain(offer)) ||
+  const grantContext = procurement ? provider.replace(GRANT_SERVICE, ' ') : provider;
+  const grant = grantOffered(plain(grantContext)) ||
     /\b(?:nofos?|notices? of funding|sbir|sttr)\b/i.test(offer) ||
-    (!procurement && (GENERIC_OFFER.test(offer) || fullyForgivable(offer)));
+    (!procurement && (identifiesAward || GENERIC_OFFER.test(grantContext) || fullyForgivable(grantContext)));
   return (scope !== 'grants' && procurement) || (scope !== 'bids' && grant);
 }
 
@@ -194,7 +210,7 @@ const OBLIGATION = String.raw`(?:(?:must|will|shall|is to|has to)\s+(?:also\s+)?
 // obligation. A conjunction introducing an independent clause does.
 const OBJECT_WORDS = String.raw`(?:\s+(?!(?:and|or|but|yet|however|if|unless|should|when|upon|on)\b)\w+|\s+(?:and|or)\s+(?:the\s+)?(?:principal|interest|fees?|balance|amount|loan))`;
 const INDEPENDENT_CONDITION = /(?:,\s*|\s+)(?:but|yet|however)\b|(?:,\s*|\s+)and\s+(?=(?:failure\b|penalt\w*|(?:the\s+)?(?:principal|loan|balance|borrowers?|recipients?)\s+(?:must|will|shall|is|are|have|has)|(?:the\s+)?(?:issuer|funder|lender)\s+(?:must|will|shall|is|are|has|may)))/i;
-const CONDITION_LEADING = new RegExp(String.raw`^\s*(${TRIGGER})\b([^,;.!?]*),\s*([^,.;]{0,60}?\b${OBLIGATION}\b[^,.;]*)`, 'i');
+const CONDITION_LEADING = new RegExp(String.raw`^\s*(${TRIGGER})\b([^;.!?]*?),\s*((?!(?:and|or|but|yet|however)\b)(?:(?!(?:apply|applies|incurs?|fails?|succeeds?|passes?|are|is|was|were|can|may|should|will|shall|must)\b)[\w-]+\s+){1,8}\b${OBLIGATION}\b[^,.;]*)`, 'i');
 const CONDITION_TRAILING = new RegExp(String.raw`(?:\b(?:the\s+)?(?:principal|loan|balance|funds?|amount|it|this|award|borrowers?|recipients?|applicants?|owners?|they)\b[^.;,]{0,30}?)?\b${OBLIGATION}${OBJECT_WORDS}{0,12}?\s+(${TRIGGER})\b([^.;]*)`, 'gi');
 
 function failureOnly(marker: string, condition: string): boolean {
@@ -211,6 +227,11 @@ function failureOnly(marker: string, condition: string): boolean {
 function removeConditionalObligations(sentence: string): string {
   const leading = sentence.replace(CONDITION_LEADING, (whole, marker: string, condition: string, obligation: string) => {
     if (INDEPENDENT_CONDITION.test(condition) || !failureOnly(marker, condition)) return whole;
+    // Earlier list elements may name criteria, but cannot be a completed
+    // predicate separated by a comma (e.g. "if inspection fails, penalties
+    // apply" is not a condition on an independent repayment statement).
+    const earlier = condition.split(',').slice(0, -1);
+    if (earlier.some(part => /\b(?:is|are|was|were|may|can|will|shall|must|apply|applies|incurs?|fails|failed|defaults|defaulted|breaches|breached|passes?|succeeds?)\b/i.test(part)) || (earlier.length > 0 && /\bpenalt\w*\s+apply\b/i.test(condition))) return whole;
     const split = obligation.search(INDEPENDENT_CONDITION);
     return split < 0 ? ' ' : ' ' + obligation.slice(split);
   });

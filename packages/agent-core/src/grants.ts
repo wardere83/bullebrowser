@@ -217,7 +217,7 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
     const stated = area.replace(/[‘’ʼ]/g, "'")
       .replace(/\b(?:no|not any)\s+(?:(?:geographic(?:al)?|regional|location|residency|area)\s+)?(?:restrictions?|limits?|ineligible\s+(?:areas?|regions?|locations?|states?)|excluded\s+(?:areas?|regions?|locations?|states?))\b/gi, 'eligible')
       .replace(/\b(?:not|never)\s+(?:be\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible')
-      .replace(/\bno\s+(?:areas?|regions?|locations?|states?|applicants?|residents?)(?:\s+(?:from|in|outside)\s+[^,;.!?]{1,80}?)?\s+(?:are|is|will be)\s+(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible')
+      .replace(/\bno\s+(?:areas?|regions?|locations?|states?|applicants?|residents?)(?:\s+(?:from|in|outside)\s+(?:(?!(?:may|can|must|shall|will|are|is|was|were|apply|applies|eligible|excluded|qualify|qualifies|barred|disqualified)\b)[\w-]+(?:[,.]?\s+)){0,10}?(?!(?:may|can|must|shall|will|are|is|was|were|apply|applies|eligible|excluded|qualify|qualifies|barred|disqualified)\b)[\w-]+)?\s+(?:are|is|will be)\s+(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible')
       .replace(/\b(?:nobody|no one|none)\s+(?:(?:is|are)\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible');
     const predicate = /\b(?:cannot|can't|may not|must not|are not able to)\s+apply\b|\b(?:not\s+eligible|ineligible)\b|\bnot open to\b|\b(?:is|are)\s+(?:excluded|not accepted|barred|disqualified)\b|\bexcluded\b|\bno applicants? (?:from|outside)\b/i;
     // Explicit predicates are tested everywhere; check only independent

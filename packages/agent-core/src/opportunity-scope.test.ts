@@ -459,3 +459,47 @@ it.each([
   expect(result.checks.geographicExclusion).toBe(excluded ? true : undefined);
   expect(result.checks.disqualified).toBe(excluded ? true : undefined);
 });
+
+it.each([
+  'If residency, income, and employment requirements are not met, the principal must be repaid.',
+  'If residency, income, or employment requirements are not satisfied, borrowers must repay principal and interest.',
+  'When income and employment requirements are not met, the loan must be repaid.',
+  'Upon default, sale, or transfer, the principal must be repaid.',
+])('recognizes a leading failure condition containing a coordinated list: %s', repayment => {
+  const text = 'Fully forgivable loan after inspection. ' + repayment;
+  expect(fullyForgivable(text)).toBe(true);
+  expect(ordinaryFinancing(text)).toBe(false);
+});
+
+it.each([
+  'If inspection fails, penalties apply, the principal must be repaid.',
+  'If inspection fails, penalties apply, and the principal must be repaid.',
+  'If inspection succeeds, other benefits end, the principal must be repaid.',
+  'Upon default, penalties apply, the principal must be repaid.',
+])('does not borrow a leading failure from an independent statement: %s', repayment => {
+  const text = 'Fully forgivable loan after inspection. ' + repayment;
+  expect(fullyForgivable(text)).toBe(false);
+});
+
+it('classifies purchasing grant services separately from an awarded grant', () => {
+  expect(isFundingDiscoveryRequest('Find city consulting bids')).toBe(true);
+  expect(opportunityScope('Find city consulting bids')).toBe('bids');
+  expect(opportunityScope('Find RFPs for grant management services')).toBe('bids');
+  expect(opportunityScope('Find solicitations for grant-writing services')).toBe('bids');
+  expect(opportunityScope('Find grant RFPs and RFPs for grant management services')).toBe('both');
+  expect(opportunityScope('Find RFPs for grants for schools')).toBe('grants');
+});
+
+it.each([
+  ['No applicants from California may apply and residents of Nevada are excluded.', true],
+  ['No applicants from California and Nevada are excluded.', false],
+  ['No applicants from California, Nevada, or Oregon are excluded.', false],
+  ['No applicants from California are excluded, but residents of Nevada are excluded.', true],
+  ['No applicants outside California are excluded.', false],
+  ['No applicants from California may apply and residents of Nevada are eligible.', true],
+] as const)('keeps waiver and exclusion predicates separate: %s', async (area, excluded) => {
+  const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+  const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
+  expect(result.checks.geographicExclusion).toBe(excluded ? true : undefined);
+  expect(result.checks.disqualified).toBe(excluded ? true : undefined);
+});

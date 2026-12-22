@@ -420,11 +420,12 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
             const trusted = trustedEvidence(content).text;
             const affirmative = affirmativeFundingText(trusted);
             const offers = fundingOfferMatchesScope(affirmative, scope);
+            const fullForgiveness = fullyForgivable(content);
             const evidence = discovery && !funderResearch && offers ? trusted.split(/\n+|(?<=[.!?])\s+/)
               .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
                 /\b(?:apply|applications?|deadline|eligible|eligibility|closes?|matching funds|awards?|submit(?: by| proposals?| bids?)?|proposals?|bids? due|due by|(?:applications?|proposals?|submissions?) (?:are )?due|open to)\b/i.test(line) &&
                 !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) &&
-                !hasFinancing(line) && (!hasFinancing(content) || fullyForgivable(content) || /\bgrants?\b/i.test(line))).slice(0, 3) : [];
+                (!hasFinancing(line) || (fullForgiveness && (fullyForgivable(line) || (/\b(?:this|the|that) loan\b/i.test(line) && !ordinaryFinancing(line))))) && (!hasFinancing(content) || fullForgiveness || /\bgrants?\b/i.test(line))).slice(0, 3) : [];
             // Unqualified pages remain open and count as read, but cannot
             // fill the six-option cap or outrank a matching opportunity.
             if (findingOptions && !evidence.length) continue;
