@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { isGrantInstrument } from '../lib/grant-instruments.mjs';
 import {
+  build,
   audiencesFromCaTypes,
   audiencesFromGgTypes,
   isExpired,
@@ -195,4 +199,51 @@ test('federal structured eligible applicants are preserved separately from addit
   const state = normalizeCaRecord({ PortalID: 3, Title: 'Grant', Status: 'active', ApplicantType: 'Business; Nonprofit', ApplicantTypeNotes: 'Additional requirements', Type: 'Grant' }, 'x', TODAY);
   assert.deepEqual(state.eligibleApplicants, ['Business', 'Nonprofit']);
   assert.equal(state.eligibility, 'Additional requirements');
+});
+
+test('failed and partial feeds cannot carry previously misclassified instruments into totals', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'grant-feed-test-'));
+  const originalPrevious = process.env.GRANTS_PREVIOUS_URL;
+  process.env.GRANTS_PREVIOUS_URL = 'https://fixture.example/previous';
+  t.after(async () => {
+    if (originalPrevious === undefined) delete process.env.GRANTS_PREVIOUS_URL;
+    else process.env.GRANTS_PREVIOUS_URL = originalPrevious;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const previous = {
+    grants: [
+      ...['Grant', 'Loan', 'Grant; Loan', 'Cooperative Agreement', undefined].map((instrument, i) => ({
+        id: `ca-${i + 1}`, source: 'ca-grants-portal', instrument, title: `CA ${i}`, deadline: '2027-03-01',
+      })),
+      ...['Grant', 'Procurement Contract', 'Grant, Other', 'Cooperative Agreement', 'Other'].map((instrument, i) => ({
+        id: `gg-${i + 1}`, source: 'grants-gov', instrument, title: `Federal ${i}`, deadline: '2027-03-01',
+      })),
+    ],
+  };
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === process.env.GRANTS_PREVIOUS_URL) return Response.json(previous);
+    if (url.includes('search2')) return Response.json({ data: { oppHits: [1, 2, 3, 4, 5, 6, 7].map(id => ({ id, closeDate: '2027-03-01' })) } });
+    if (url.includes('fetchOpportunity')) {
+      const id = JSON.parse(options.body).opportunityId;
+      if (id <= 5) return new Response('', { status: 503 });
+      return Response.json({ data: { id, opportunityTitle: `Fresh ${id}`, synopsis: {
+        applicantTypes: [{ id: '99', description: 'Unrestricted, subject to clarification' }],
+        applicantEligibilityDesc: 'Additional requirements apply.',
+        fundingInstruments: [{ description: id === 6 ? 'Grant' : 'Procurement Contract' }],
+        responseDate: '2027-03-01',
+      } } });
+    }
+    if (url.includes('data.ca.gov')) return new Response('', { status: 503 });
+    throw new Error('Unexpected fetch: ' + url);
+  });
+  const output = await build({ now: new Date('2026-12-22T12:00:00Z'), outputFile: path.join(dir, 'grants.json') });
+  assert.deepEqual(output.grants.map(g => g.id).sort(), ['ca-1', 'ca-4', 'gg-1', 'gg-4', 'gg-6']);
+  assert.equal(output.count, 5);
+  const [federal, california] = output.sources;
+  assert.deepEqual([federal.status, federal.listed, federal.carriedDetails, federal.found], ['partial', 3, 2, 7]);
+  assert.deepEqual([california.status, california.listed], ['carried', 2]);
+  const fresh = output.grants.find(g => g.id === 'gg-6');
+  assert.deepEqual(fresh.audiences, ['business', 'nonprofit']);
+  assert.deepEqual(fresh.eligibleApplicants, ['Unrestricted, subject to clarification']);
+  assert.equal(fresh.eligibility, 'Additional requirements apply.');
 });

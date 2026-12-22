@@ -315,6 +315,14 @@ export function GrantDashboard({
         )}
 
         {tab !== 'access' && (
+          <p className="mb-4 text-sm text-[var(--bb-muted)]">
+            Listings and totals include grants and cooperative agreements, not loans, bonds,
+            procurement contracts or mixed instruments with unverified grant amounts. Applicant
+            categories may have additional qualifications on the official listing.
+          </p>
+        )}
+
+        {tab !== 'access' && (
           <FilterBar
             filters={filters}
             setFilter={setFilter}

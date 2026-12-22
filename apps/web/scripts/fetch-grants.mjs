@@ -366,7 +366,7 @@ export function pruneExpired(grants, today) {
   });
 }
 
-export async function build({ now = new Date() } = {}) {
+export async function build({ now = new Date(), outputFile = OUTPUT_FILE } = {}) {
   const started = Date.now();
   const deadlineAt = started + TIME_BUDGET_MS;
   const fetchedAt = now.toISOString();
@@ -448,10 +448,10 @@ export async function build({ now = new Date() } = {}) {
     sources,
     grants,
   };
-  await mkdir(path.dirname(OUTPUT_FILE), { recursive: true });
-  await writeFile(OUTPUT_FILE, `${JSON.stringify(output)}\n`);
+  await mkdir(path.dirname(outputFile), { recursive: true });
+  await writeFile(outputFile, `${JSON.stringify(output)}\n`);
   console.log(
-    `[grants] wrote ${grants.length} open listings to ${path.relative(process.cwd(), OUTPUT_FILE)}`,
+    `[grants] wrote ${grants.length} open listings to ${path.relative(process.cwd(), outputFile)}`,
   );
   return output;
 }
