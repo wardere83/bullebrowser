@@ -503,3 +503,96 @@ it.each([
   expect(result.checks.geographicExclusion).toBe(excluded ? true : undefined);
   expect(result.checks.disqualified).toBe(excluded ? true : undefined);
 });
+
+it.each([
+  'No grants are offered to applicants without a matching loan.',
+  'No grants are available until the loan closes.',
+])('conditional grant package cannot be reclassified as standalone forgiveness: %s', denial => {
+  const text = 'Fully forgivable loan after inspection. ' + denial;
+  expect(fullyForgivable(text)).toBe(false);
+});
+
+it('unconditional issuer grant denial does not make a standalone loan a package', () => {
+  expect(fullyForgivable('Fully forgivable loan after inspection. We do not offer grants.')).toBe(true);
+});
+
+it('each repayment alternative must depend on failure rather than ordinary maturity', () => {
+  expect(fullyForgivable('Fully forgivable loan after inspection. The principal is due if inspection fails or at maturity.')).toBe(false);
+});
+
+it.each([
+  ['No applicants from Nevada may apply and applicants from Oregon are excluded', true],
+  ['Applicants outside California do not qualify', true],
+  ['Applicants outside California will not be eligible', true],
+  ['Applicants outside California are unable to apply', true],
+  ['Applicant is outside the eligible area', true],
+  ['This applicant is outside California. California residents may apply', true],
+  ['Applicants outside the U.S. are eligible', false],
+] as const)('keeps eligibility negation and bare locations scoped independently: %s', async (area, excluded) => {
+  const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+  const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
+  expect(result.checks.geographicExclusion).toBe(excluded ? true : undefined);
+  expect(result.checks.disqualified).toBe(excluded ? true : undefined);
+});
+
+it('recognizes qualified grant solicitations and grant service procurement separately', () => {
+  expect(opportunityScope('Find RFPs for school grants')).toBe('grants');
+  expect(opportunityScope('RFP for grants management services')).toBe('bids');
+});
+
+it.each(['No applicants from Québec are excluded.', 'No applicants from Côte d’Ivoire are excluded.'])(
+  'recognizes a geographic waiver for a Unicode place name: %s', async area => {
+    const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+    const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
+    expect(result.checks.geographicExclusion).toBeUndefined();
+    expect(result.checks.disqualified).toBeUndefined();
+  },
+);
+
+it('preserves a percentage within a failure-dependent repayment subject', () => {
+  const text = 'Fully forgivable loan after inspection. If inspection fails, 100% of the principal must be repaid.';
+  expect(fullyForgivable(text)).toBe(true);
+  expect(ordinaryFinancing(text)).toBe(false);
+});
+
+it.each([
+  ['No grants are offered without a matching loan.', false],
+  ['Grants are not available until a matching loan closes.', false],
+  ['We do not award grants without accepting a companion loan.', false],
+  ['No grants are offered separately.', false],
+  ['No grants are available.', true],
+  ['Grants are unavailable.', true],
+  ['We cannot offer grants.', true],
+  ['We do not offer grants, funding, or awards.', true],
+] as const)('classifies grant-component denials consistently: %s', (statement, standalone) => {
+  expect(fullyForgivable('Fully forgivable loan after inspection. ' + statement)).toBe(standalone);
+});
+
+it.each([
+  ['The principal is due if inspection fails or borrower defaults.', true],
+  ['The principal must be repaid if residency or income requirements are not met.', true],
+  ['The principal is due if inspection fails or five years elapse.', false],
+  ['The principal is due if inspection fails or when the loan matures.', false],
+  ['The principal is due if inspection fails or if the borrower maintains employment.', false],
+  ['The principal is due if inspection fails and borrowers retain employment.', true],
+  ['If inspection fails, $10,000 of the principal must be repaid.', true],
+] as const)('checks repayment conditions across conjunctions and subject modifiers: %s', (statement, forgiven) => {
+  expect(fullyForgivable('Fully forgivable loan after inspection. ' + statement)).toBe(forgiven);
+});
+
+it.each([
+  ['No applicants from Québec and Côte d’Ivoire are excluded.', false],
+  ['Applicants outside St. Louis are eligible.', false],
+  ['Applicants outside California and residents of Nevada may apply.', false],
+  ['Applicant is outside California and residents of Nevada may apply.', true],
+  ['Applicants outside California are not eligible, and residents of Nevada may apply.', true],
+  ['Applicants outside the U.S. may apply.', false],
+  ['Applicant is outside the U.S. Residents in California may apply.', true],
+  ['No applicants from Québec may apply and residents of Nevada are excluded.', true],
+  ['No applicants from Québec are excluded. This applicant is outside California.', true],
+] as const)('keeps shared and independent geographic predicates correct: %s', async (area, excluded) => {
+  const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+  const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
+  expect(result.checks.geographicExclusion).toBe(excluded ? true : undefined);
+  expect(result.checks.disqualified).toBe(excluded ? true : undefined);
+});

@@ -6,7 +6,7 @@ import { AGENT_IDENTITY, protectAssistantIdentity } from './product-identity.js'
 import { FUNDING_SCREENS, applyTerminology } from './terminology.js';
 import { isBlockedDestination } from './destinations.js';
 import { sourceDisplayUrl } from './source-display-url.js';
-import { affirmativeFundingText, fundingOfferMatchesScope, fullyForgivable, fundingTopic, hasFinancing, opportunityScope, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant } from './funding-sources.js';
+import { affirmativeFundingText, fundingOfferMatchesScope, forgivableLoanOnly, fullyForgivable, fundingTopic, hasFinancing, opportunityScope, ordinaryFinancing, isFundingDiscoveryRequest, isGrantSearchService, separateGrant } from './funding-sources.js';
 import { asksAboutSuppliedText, requestIntent } from './intent.js';
 import { focusedSearchQuery, taskGoal } from './task-goal.js';
 import { assessDeadline, assessMatch, dateValues, preparationChecklist, trustedEvidence } from './funding-verify.js';
@@ -366,6 +366,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
     const funderResearch = input.browserTask === 'research_funder';
     const findingOptions = discovery && !funderResearch && (!!input.browserTask || taskGoal(message) === 'discover');
     const scope = opportunityScope(message);
+    const loanOnly = findingOptions && forgivableLoanOnly(message);
     const topic = discovery ? fundingTopic(message) || 'funding opportunities' : message;
     const query = input.browserTask === 'find_grants' ? `open grants funding ${topic}`
       : input.browserTask === 'research_funder' ? `${topic} official grants programs eligibility`
@@ -420,7 +421,8 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
             const trusted = trustedEvidence(content).text;
             const affirmative = affirmativeFundingText(trusted);
             const offers = fundingOfferMatchesScope(affirmative, scope);
-            const fullForgiveness = fullyForgivable(content);
+            const fullForgiveness = fullyForgivable(trusted);
+            if (loanOnly && !fullForgiveness) continue;
             const evidence = discovery && !funderResearch && offers ? trusted.split(/\n+|(?<=[.!?])\s+/)
               .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
                 /\b(?:apply|applications?|deadline|eligible|eligibility|closes?|matching funds|awards?|submit(?: by| proposals?| bids?)?|proposals?|bids? due|due by|(?:applications?|proposals?|submissions?) (?:are )?due|open to)\b/i.test(line) &&

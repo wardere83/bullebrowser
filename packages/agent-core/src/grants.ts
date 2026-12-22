@@ -214,21 +214,56 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
     // Keep a positive predicate for the waiver, rather than removing it and
     // turning "no geographic restrictions for applicants outside X" into a
     // bare outside-location exclusion. Do not swallow other predicates.
-    const stated = area.replace(/[‘’ʼ]/g, "'")
-      .replace(/\b(?:no|not any)\s+(?:(?:geographic(?:al)?|regional|location|residency|area)\s+)?(?:restrictions?|limits?|ineligible\s+(?:areas?|regions?|locations?|states?)|excluded\s+(?:areas?|regions?|locations?|states?))\b/gi, 'eligible')
-      .replace(/\b(?:not|never)\s+(?:be\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible')
-      .replace(/\bno\s+(?:areas?|regions?|locations?|states?|applicants?|residents?)(?:\s+(?:from|in|outside)\s+(?:(?!(?:may|can|must|shall|will|are|is|was|were|apply|applies|eligible|excluded|qualify|qualifies|barred|disqualified)\b)[\w-]+(?:[,.]?\s+)){0,10}?(?!(?:may|can|must|shall|will|are|is|was|were|apply|applies|eligible|excluded|qualify|qualifies|barred|disqualified)\b)[\w-]+)?\s+(?:are|is|will be)\s+(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible')
-      .replace(/\b(?:nobody|no one|none)\s+(?:(?:is|are)\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'eligible');
-    const predicate = /\b(?:cannot|can't|may not|must not|are not able to)\s+apply\b|\b(?:not\s+eligible|ineligible)\b|\bnot open to\b|\b(?:is|are)\s+(?:excluded|not accepted|barred|disqualified)\b|\bexcluded\b|\bno applicants? (?:from|outside)\b/i;
-    // Explicit predicates are tested everywhere; check only independent
-    // fragments for bare locations, keeping coordinated locations together.
-    const bare = stated.split(/;|\n+/).some(clause => /\boutside\b/i.test(clause) &&
-      !/\b(?:eligible|apply|applicants? may|welcome|accepted|open to|qualif\w*)\b/i.test(clause));
-    // A waiver with an exception still excludes the exception ("no regions
-    // are excluded except those outside California"). Keep that exception
-    // separate from the affirmative waiver marker.
-    const exception = /\beligible\s+(?:except(?: for)?|other than)\b[^.;\n]+/i.test(stated);
-    if (predicate.test(stated) || bare || exception) checks.geographicExclusion = true;
+    // Preserve dotted locations such as U.S. and St. Louis before splitting
+    // independent sentences. Commas and coordinated location lists are not
+    // sentence boundaries, nor do they make an eligibility predicate independent.
+    const sentences = area.replace(/[‘’ʼ]/g, "'")
+      .replace(/\b(?:[A-Za-z]\.){2,}|\b(?:St|Mt|Ft|Calif|Ariz|Mass|Nev|Wash|Ind|Ill|Fla|Minn|Mich|Conn|Penn|Tenn|Tex|Va)\.(?=\s)/gi, (value, offset: number, original: string) => {
+        // A dotted abbreviation can also end a sentence. Preserve that
+        // terminal boundary when a completed outside-state statement is
+        // followed by a new, capitalized applicant subject.
+        const before = original.slice(0, offset);
+        const after = original.slice(offset + value.length);
+        const newSubject = /^\s+(?:[A-Z][\w'-]*\s+){0,3}(?:Residents?|Applicants?|Organizations?|Nonprofits?|Businesses?|Schools?)\b/.test(after);
+        const completed = /\b(?:is|are|was|were)\s+outside\b[^;.!?]*$/i.test(before);
+        return value.replace(/\./g, '·') + (completed && newSubject ? '.' : '');
+      })
+      .split(/[.!?;]\s+|\n+/);
+    const coordinator = /((?:,\s*|\s+)(?:and|but|or|yet|however)\s+(?=(?:[\p{L}\p{M}\p{N}'’-]+\s+){0,5}(?:applicants?|residents?|organizations?|nonprofits?|businesses?|schools?|they)\b[^.;\n]{0,60}\b(?:are|is|were|will|may|can|cannot|must|do|does)\b))/giu;
+    const clauses = sentences.flatMap(sentence => {
+      const parts = sentence.split(coordinator);
+      const result: string[] = [];
+      let current = parts[0] ?? '';
+      for (let i = 1; i < parts.length; i += 2) {
+        const next = parts[i + 1] ?? '';
+        // "Applicants outside CA and residents of NV may apply" shares
+        // the final eligibility predicate. An explicit left predicate,
+        // by contrast, establishes a separate applicant statement.
+        if (/\b(?:is|are|was|were|will|may|can|cannot|must|do|does|qualify|qualifies)\b/i.test(current)) {
+          result.push(current);
+          current = next;
+        } else current += parts[i] + next;
+      }
+      result.push(current);
+      return result;
+    });
+    const predicate = /\b(?:cannot|can't|may not|must not|will not|do not|does not|don't|doesn't|are not able to|is not able to|are unable to|is unable to|not allowed to|not permitted to)\s+(?:apply|qualif(?:y|ies|ied))\b|\b(?:not\s+(?:be\s+)?eligible|ineligible)\b|\bnot open to\b|\b(?:is|are|will be)\s+(?:excluded|not accepted|barred|disqualified)\b|\bexcluded\b|\bno applicants? (?:from|outside)\b/i;
+    const affirmative = /\b(?:is|are|remain|remains|will be)\s+(?:eligible|welcome|accepted|qualified|allowed|permitted)\b|\b(?:may|can|will)\s+apply\b|\b(?:qualify|qualifies)\b|\bopen to\b/i;
+    const waiver = (clause: string): string => clause
+      .replace(/\b(?:no|not any)\s+(?:(?:geographic(?:al)?|regional|location|residency|area)\s+)?(?:restrictions?|limits?|ineligible\s+(?:areas?|regions?|locations?|states?)|excluded\s+(?:areas?|regions?|locations?|states?))\b/gi, 'are eligible')
+      .replace(/\b(?:not|never)\s+(?:be\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'are eligible')
+      .replace(/\bno\s+(?:areas?|regions?|locations?|states?|applicants?|residents?)(?:\s+(?:from|in|outside)\s+(?:(?!(?:may|can|must|shall|will|are|is|was|were|apply|applies|eligible|excluded|qualify|qualifies|barred|disqualified)\b)[\p{L}\p{M}\p{N}'’·-]+(?:[,.]?\s+)){0,10}?(?!(?:may|can|must|shall|will|are|is|was|were|apply|applies|eligible|excluded|qualify|qualifies|barred|disqualified)\b)[\p{L}\p{M}\p{N}'’·-]+)?\s+(?:are|is|will be)\s+(?:ineligible|excluded|barred|disqualified)\b/giu, 'are eligible')
+      .replace(/\b(?:nobody|no one|none)\s+(?:(?:is|are)\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'are eligible');
+    const excluded = clauses.some(clause => {
+      const stated = waiver(clause);
+      if (predicate.test(stated)) return true;
+      // A waiver with an exception still excludes its named exception.
+      if (/\beligible\s+(?:except(?: for)?|other than)\b[^.;\n]+/i.test(stated)) return true;
+      // Only a genuine affirmative predicate in this clause cancels a bare
+      // outside-location exclusion; "outside the eligible area" does not.
+      return /\boutside\b/i.test(stated) && !affirmative.test(stated);
+    });
+    if (excluded) checks.geographicExclusion = true;
   }
   // An unmet prerequisite, not a waived one: the waived prerequisite's own words
   // are removed and the rest is checked, so "No invitation required; missing
