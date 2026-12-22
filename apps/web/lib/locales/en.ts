@@ -57,6 +57,7 @@ export const en = {
   'nav.home': 'Home',
   'nav.app': 'About the app',
   'nav.guides': 'Guides',
+  'nav.grants': 'Grants',
   'nav.download': 'Download',
   'nav.about': 'About',
   'nav.privacy': 'Privacy',

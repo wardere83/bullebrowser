@@ -61,6 +61,7 @@ export const ar: Messages = {
   'nav.home': 'الرئيسية',
   'nav.app': 'عن التطبيق',
   'nav.guides': 'الأدلة',
+  'nav.grants': 'المنح',
   'nav.download': 'تنزيل',
   'nav.about': 'نبذة عنا',
   'nav.privacy': 'الخصوصية',
