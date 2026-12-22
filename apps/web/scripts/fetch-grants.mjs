@@ -207,7 +207,7 @@ export function normalizeGgRecord(data, fetchedAt) {
     archiveDate: archive,
     number: clip(data.opportunityNumber, 120),
     url: `https://www.grants.gov/search-results-detail/${data.id}`,
-    eligibility: clip(s.applicantEligibilityDesc, 420),
+    eligibility: clip(s.applicantEligibilityDesc, 4000),
     fetchedAt,
   };
 }
@@ -311,7 +311,7 @@ export function normalizeCaRecord(row, fetchedAt, today) {
     archiveDate: null,
     number: clip(row.GrantID || '', 120),
     url: safeUrl(row.GrantURL || row.AgencyURL, 'https://www.grants.ca.gov/'),
-    eligibility: clip(row.ApplicantTypeNotes || row.ApplicantType, 420),
+    eligibility: clip(row.ApplicantTypeNotes || row.ApplicantType, 4000),
     fetchedAt,
   };
 }
