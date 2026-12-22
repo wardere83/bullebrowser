@@ -468,7 +468,15 @@ export function assessDeadline(evidence: string, today: Date): DeadlineResult {
 // in an opening-only statement is not evidence of an application deadline.
 function applicationWindow(sentence: string): { opening: string; closing: string; announced: boolean } | undefined {
   if (unrelatedFundingApplication(sentence)) return undefined;
-  const statement = sentence.match(/\b(?:applications?|submissions?|proposals?|bids?|(?:this|current)\s+(?:round|cycle|opportunity|solicitation))\s+(?:(?:will|are\s+scheduled\s+to|is\s+scheduled\s+to)\s+(?:open|begin|start)(?:\s+(?:on|in|from))?|(?:are|is)\s+(?:(?:currently|now)\s+)?open\s+(?:from|on|as\s+of|beginning|starting))(?:\s+([^.!?;]*))?/i);
+  const full = sentence.match(/\b(?:applications?|submissions?|proposals?|bids?|(?:this|current)\s+(?:round|cycle|opportunity|solicitation))\s+(?:(?:will|are\s+scheduled\s+to|is\s+scheduled\s+to)\s+(?:open|begin|start)(?:\s+(?:on|in|from))?|(?:are|is)\s+(?:(?:currently|now)\s+)?open\s+(?:from|on|as\s+of|beginning|starting))(?:\s+([^.!?;]*))?/i);
+  // A terse dated start ("Applications open March 1, 2027") can be
+  // the entire amendment. Only recognize this form when the object starts
+  // with a date, not "open to schools" or unrelated dates later in a clause.
+  const short = sentence.match(/\b(?:(?:applications?|submissions?|proposals?|bids?|application\s+(?:window|period|cycle)|(?:this|current)\s+(?:round|cycle|opportunity|solicitation))\s+(?:opens?|begins?|starts?)(?:\s+(?:on|in|from))?\s+|application\s+opening\s+date\s*:\s*)([^.!?;]+)/i);
+  const shortDate = short?.[1]?.trim() ?? '';
+  const datedStart = new RegExp(String.raw`^(?:\d|${MONTH}\s+\d)`, 'i').test(shortDate) &&
+    (dateValues(shortDate).length > 0 || new RegExp(String.raw`^${MONTH}\s+20\d{2}\b`, 'i').test(shortDate));
+  const statement = full ?? (datedStart ? short : undefined);
   if (!statement) return undefined;
   const parts = (statement[1] ?? '').split(/\s+(?:through|until|to|and\s+(?:close|closes|closing|end|ends)|(?:and\s+)?(?:applications?|submissions?|proposals?|bids?)\s+(?:are\s+)?(?:due|close|closes)|(?:with\s+)?(?:an?\s+)?(?:application\s+)?deadline(?:\s+(?:of|is))?)\s+/i, 2);
   return { opening: parts[0]!, closing: parts[1] ?? '', announced: /\b(?:will|scheduled\s+to)\b/i.test(statement[0]) };

@@ -319,6 +319,28 @@ describe('review findings on the verifier', () => {
     expect(assessDeadline(base + future + reopened + ' This opportunity is cancelled.', today).status).toBe('cancelled');
   });
 
+
+  it('recognizes standalone dated opening amendments without treating their dates as closes', () => {
+    const base = 'School grants are available. Eligible schools may apply. ';
+    const past = 'Applications are open from December 1, 2026 through April 1, 2027.';
+    const future = 'Applications are open from March 1, 2027 through April 1, 2027.';
+    for (const starts of ['Applications open March 1, 2027.', 'Applications open on March 1, 2027.', 'Application window opens 2027-03-01.', 'Application opening date: March 1, 2027.']) {
+      const page = base + past + ' Amendment 2: ' + starts;
+      expect(assessDeadline(page, today)).toMatchObject({ status: 'forecast', date: '2027-04-01', dates: ['2027-04-01'] });
+      expect(verify(page, { category: 'grant', deadline: 'April 1, 2027' })).toMatchObject({ decision: 'include', status: 'forecast', deadline: '2027-04-01' });
+      expect(verify(page, { category: 'grant', deadline: 'March 1, 2027' }).reason).toBe('deadline_not_in_source');
+      expect(assessDeadline(base + starts, today)).toMatchObject({ status: 'forecast', dates: [] });
+    }
+    expect(assessDeadline(base + future + ' Amendment 2: Applications open December 1, 2026.', today)).toMatchObject({ status: 'open', date: '2027-04-01' });
+    expect(assessDeadline(base + past + ' Amendment 3: Applications open March 1, 2027. Amendment 2: Applications open December 1, 2026.', today)).toMatchObject({ status: 'forecast', date: '2027-04-01' });
+    expect(assessDeadline(base + future + ' Amendment 2: Applications open December 1, 2026. Amendment 3: Deadline extended to May 1, 2027.', today)).toMatchObject({ status: 'open', date: '2027-05-01' });
+    expect(assessDeadline(base + 'Applications open March 1, 2027 through April 1, 2027.', today)).toMatchObject({ status: 'forecast', date: '2027-04-01', dates: ['2027-04-01'] });
+    expect(assessDeadline(base + 'Applications open January 2028.', today).status).toBe('forecast');
+    expect(assessDeadline(base + 'Applications open to schools.', today).status).toBe('unverified');
+    expect(assessDeadline(base + 'Applications open for school equipment.', today).status).toBe('unverified');
+    expect(assessDeadline(base + 'Applications open to schools. Award announcements March 1, 2027.', today).status).toBe('unverified');
+  });
+
   it('distinguishes future openings, rolling windows and actual next deadlines', () => {
     const base = 'School grants are available. ';
     for (const opening of ['Applications are not open yet.', 'Applications are not open until March 1, 2027.']) {

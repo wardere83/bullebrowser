@@ -568,6 +568,16 @@ describe('keyless discovery selection', () => {
     expect(explanation).toContain('**Deadline:** Amendment 2: Applications are open from December 1, 2026 through March 1, 2027.');
     expect(explanation).not.toContain('**Deadline:** Applications are open from March 1, 2027 through April 1, 2027.');
   });
+
+  it('honors standalone dated opening amendments in guided discovery', async () => {
+    const base = 'School grants are available. Eligible schools may apply. ';
+    const { reply } = await discover('Find only currently open grants for schools', [
+      ['https://issuer.example.org/earlier', base + 'Applications are open from March 1, 2027 through April 1, 2027. Amendment 2: Applications open December 1, 2026.'],
+      ['https://issuer.example.org/postponed', base + 'Applications are open from December 1, 2026 through April 1, 2027. Amendment 2: Applications open March 1, 2027.'],
+    ], 'find_grants');
+    expect(reply).toContain('issuer.example.org/earlier');
+    expect(reply).not.toContain('issuer.example.org/postponed');
+  });
   it('does not qualify unverified notices as currently open', async () => {
     const { reply } = await discover('Find only currently open grants for schools', [
       ['https://issuer.example.org/unknown', 'School grants are available. Eligible schools may apply.'],
