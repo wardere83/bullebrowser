@@ -214,6 +214,17 @@ for (const [locale, dictionary] of Object.entries(dictionaries)) {
       fail(where, `ends with ${ending(value)}, the English with ${ending(source)}`);
   }
 }
+// Marketing disclosures must distinguish the included mobile AI relay from the
+// direct, user-key flow in every site language. Keep the platform and relay
+// name in all three privacy messages; the policy itself has the full details.
+for (const [locale, dictionary] of Object.entries(dictionaries)) {
+  for (const key of ['privacy.body', 'privacy.4', 'about.key.p']) {
+    for (const term of ['iPhone', 'iPad', 'BulleBrowser']) {
+      if (!dictionary[key]?.includes(term)) fail(`[${locale}] ${key}`, `missing mobile disclosure term “${term}”`);
+    }
+  }
+}
+
 for (const [key, wording] of Object.entries(FIXED)) {
   if (english[key] !== wording) fail(`[en] ${key}`, 'the fixed wording has changed');
 }
@@ -354,6 +365,12 @@ if (pages.length) {
   ]) {
     if (!overview.includes(wording)) fail('/features/', `missing “${wording}”`);
   }
+  const home = strip(readFileSync(path.join(OUT, 'index.html'), 'utf8'));
+  for (const wording of [english['privacy.h2'], english['privacy.body']]) {
+    if (!home.includes(wording)) fail('/', `missing privacy disclosure “${wording}”`);
+  }
+  const about = strip(readFileSync(path.join(OUT, 'about/index.html'), 'utf8'));
+  if (!about.includes(english['about.key.p'])) fail('/about/', 'missing platform data-sharing disclosure');
   const guide = strip(readFileSync(path.join(OUT, 'install/index.html'), 'utf8'));
   if (!guide.includes(english['install.updates.d']))
     fail('/install/', 'missing the current update behavior');

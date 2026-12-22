@@ -353,18 +353,18 @@ const text: Messages = {
     'L’analyse rédigée nécessite votre propre clé de fournisseur d’IA. Sans clé, la recherche de financements, la recherche dans vos documents et les correspondances de texte dans les documents de financement fonctionnent toujours.',
 
   'privacy.eyebrow': 'Confidentialité',
-  'privacy.h2': 'Stocké sur votre appareil. Envoyé uniquement là où vous le décidez.',
+  'privacy.h2': 'Stockage local. Des choix clairs de partage des données.',
   'privacy.body':
-    'Vos données de navigation et conversations sont conservées sur votre appareil. La navigation contacte les sites et moteurs de recherche ; les fournisseurs d’IA connectés reçoivent les informations nécessaires à vos demandes. Bulle Consulting ne sert pas de relais à ces requêtes.',
+    'L’application de bureau conserve les données de navigation et les conversations sur votre appareil. Les sites et services de recherche reçoivent les requêtes. Lorsque vous utilisez votre propre clé de fournisseur d’IA, les données pertinentes de la tâche sont envoyées directement à ce fournisseur. L’accès à l’IA inclus sur iPhone et iPad utilise le relais BulleBrowser avec votre autorisation. Les avis envoyés depuis l’application de bureau peuvent être partagés avec Bulle Consulting.',
   'privacy.1':
-    'Les documents, le texte extrait, votre profil et vos analyses sont stockés sur votre appareil.',
+    'Sur ordinateur, les documents, le texte extrait, les profils d’organisation et les analyses sont stockés sur votre appareil.',
   'privacy.2':
     'Lorsque vous connectez votre propre fournisseur d’IA et demandez une analyse, les extraits de documents pertinents sont envoyés directement à ce fournisseur, avec votre propre clé.',
   'privacy.3':
-    'Les recherches de financement envoient des termes de recherche et des filtres, jamais de documents, directement aux sources officielles.',
-  'privacy.4': 'Rien ne transite par Bulle Consulting.',
+    'Les termes de recherche sont envoyés aux services de recherche concernés ou aux sources officielles.',
+  'privacy.4': 'L’accès à l’IA inclus sur iPhone et iPad transmet le contenu de la tâche via le relais BulleBrowser avec votre autorisation.',
   'privacy.5': 'Les clés sont chiffrées et stockées sur cet appareil.',
-  'privacy.6': 'Aucune mesure d’audience. Aucune télémétrie.',
+  'privacy.6': 'Aucun traceur de publicité comportementale géré par l’application ni SDK de mesure de son utilisation.',
   'privacy.more': 'Lire la politique de confidentialité',
   'privacy.english': 'La politique de confidentialité est publiée en anglais.',
 
@@ -455,7 +455,7 @@ const text: Messages = {
     'Nous rendons le travail visible : pages, curseur et onglets, avec Stop pendant la tâche. Les utilisateurs examinent les preuves et approuvent les actions importantes. L’accès aux sites, les sources disponibles et le modèle connecté influencent le résultat ; aucun financement n’est garanti.',
   'about.key.h2': 'Pourquoi votre propre clé ?',
   'about.key.p':
-    'Les organisations manipulent des éléments sensibles : plans, budgets et brouillons. Nous ne voulons pas qu’ils se trouvent sur nos serveurs. BulleBrowser stocke vos documents sur votre appareil et, lorsque vous demandez une analyse rédigée, envoie les extraits pertinents directement au fournisseur d’IA que vous connectez, avec votre propre clé. Rien ne transite par Bulle Consulting.',
+    'Les organisations manipulent des éléments sensibles : plans, budgets et brouillons. L’application de bureau conserve les documents sur votre appareil. Lorsque vous utilisez votre propre clé de fournisseur d’IA, les données pertinentes de la tâche sont envoyées directement à ce fournisseur, sans passer par Bulle Consulting. L’accès à l’IA inclus sur iPhone et iPad transmet le contenu de la tâche via le relais BulleBrowser avec votre autorisation.',
   'about.contact.h2': 'Construisez avec nous',
   'about.contact.p':
     'Pour les questions produit, partenariats, presse et échanges avec les investisseurs :',

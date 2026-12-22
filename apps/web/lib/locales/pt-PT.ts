@@ -350,18 +350,18 @@ export const ptPT: Messages = {
     'A análise redigida requer a sua própria chave de fornecedor de IA. Sem ela, o localizador de financiamento, a pesquisa nos seus documentos e as correspondências de texto em documentos de financiamento continuam a funcionar.',
 
   'privacy.eyebrow': 'Privacidade',
-  'privacy.h2': 'Guardado no seu dispositivo. Enviado apenas para onde indicar.',
+  'privacy.h2': 'Armazenamento local. Escolhas claras de partilha de dados.',
   'privacy.body':
-    'Os dados de navegação e as conversas ficam no seu dispositivo. A navegação contacta sites e serviços de pesquisa; os fornecedores de IA ligados recebem a informação necessária aos pedidos. A Bulle Consulting não serve de intermediária a esses pedidos.',
+    'A aplicação de computador guarda os dados de navegação e as conversas no seu dispositivo. Os sites e serviços de pesquisa recebem pedidos. Quando utiliza a chave do seu próprio fornecedor de IA, os dados relevantes da tarefa são enviados diretamente para esse fornecedor. O acesso à IA incluído no iPhone e iPad utiliza o serviço intermediário da BulleBrowser com a sua autorização. O feedback enviado a partir da aplicação de computador pode ser partilhado com a Bulle Consulting.',
   'privacy.1':
-    'Os documentos, o texto extraído, o seu perfil e as suas análises ficam guardados no seu dispositivo.',
+    'Os documentos, o texto extraído, os perfis das organizações e as análises da aplicação de computador ficam guardados no seu dispositivo.',
   'privacy.2':
     'Quando liga o seu próprio fornecedor de IA e pede uma análise, os excertos relevantes dos documentos seguem diretamente para esse fornecedor, com a sua própria chave.',
   'privacy.3':
-    'As pesquisas de financiamento enviam termos de pesquisa e filtros, nunca documentos, diretamente para as fontes oficiais.',
-  'privacy.4': 'Nada passa pela Bulle Consulting.',
+    'Os termos de pesquisa são enviados para os serviços de pesquisa aplicáveis ou para as fontes oficiais.',
+  'privacy.4': 'O acesso à IA incluído no iPhone e iPad transmite o conteúdo da tarefa através do serviço intermediário da BulleBrowser com a sua autorização.',
   'privacy.5': 'As chaves são cifradas e guardadas neste dispositivo.',
-  'privacy.6': 'Sem análise de utilização. Sem telemetria.',
+  'privacy.6': 'Sem rastreadores de publicidade comportamental operados pela aplicação nem SDK de análise da sua utilização.',
   'privacy.more': 'Ler a política de privacidade',
   'privacy.english': 'A política de privacidade é publicada em inglês.',
 
@@ -452,7 +452,7 @@ export const ptPT: Messages = {
     'Tornamos o trabalho visível: páginas, cursor e separadores, com Stop durante a tarefa. As pessoas reveem as provas e aprovam ações importantes. O acesso aos sites, as fontes e o modelo ligado afetam o resultado; o financiamento nunca é garantido.',
   'about.key.h2': 'Porquê a sua própria chave?',
   'about.key.p':
-    'As organizações trabalham com material sensível: planos, orçamentos e rascunhos. Não queremos que esteja nos nossos servidores. O BulleBrowser guarda os seus documentos no seu dispositivo e, quando pede uma análise redigida, envia os excertos relevantes diretamente para o fornecedor de IA que ligar, com a sua própria chave. Nada passa pela Bulle Consulting.',
+    'As organizações trabalham com material sensível: planos, orçamentos e rascunhos. A aplicação de computador guarda os documentos no seu dispositivo. Quando utiliza a chave do seu próprio fornecedor de IA, os dados relevantes da tarefa são enviados diretamente para esse fornecedor, sem passar pela Bulle Consulting. O acesso à IA incluído no iPhone e iPad transmite o conteúdo da tarefa através do serviço intermediário da BulleBrowser com a sua autorização.',
   'about.contact.h2': 'Construa connosco',
   'about.contact.p':
     'Para questões sobre o produto, parcerias, imprensa e conversas com investidores:',
