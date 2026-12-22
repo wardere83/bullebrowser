@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error the scenario runner is plain JS shared by both apps
 import { runScenarios } from '../../../benchmarks/scenarios/runner.mjs';
 import {
-  SourceLedger, assessDeadline, currentRoundEvidence, noticeWideStatus, entireNoticeStatus, assessEligibility, canonicalSourceUrl, preparationChecklist, dateValues, inferFunderType, moneyValues, normalizeSourceText,
+  SourceLedger, assessDeadline, currentRoundEvidence, fundingRoundOptions, noticeWideStatus, entireNoticeStatus, assessEligibility, canonicalSourceUrl, preparationChecklist, dateValues, inferFunderType, moneyValues, normalizeSourceText,
   opportunityNumbers, rankOpportunities, sameOpportunity, trustedEvidence, verifyOpportunity,
 } from './funding-verify.js';
 import { grantTools, groupGrants, grantFromInput, mergeGrants, type GrantOpportunity } from './grants.js';
@@ -191,6 +191,69 @@ describe('review findings on the verifier', () => {
     expect(assessDeadline(earlier + ' Applications are not open.', today).status).toBe('closed');
     expect(assessDeadline(original + ' Amendment 1: Application deadline extended to April 15, 2027.', today)).toMatchObject({status: 'forecast', date: '2027-04-15'});
     expect(assessDeadline(earlier + ' Amendment 2: Applications open February 1, 2027.', today)).toMatchObject({status: 'forecast', date: '2027-04-01'});
+  });
+
+  it('exposes independent forecast rounds without changing default current-round verification', () => {
+    const notice = 'School grants are available.\n2027 round: Grants of $5,000 are available. Applications are due March 1, 2027.\n2028 round: Grants of $8,000. Applications will open January 2028. Applications are due March 1, 2028.';
+    const options = fundingRoundOptions(notice, today);
+    expect(options).toHaveLength(2);
+    expect(options[0]).toBe(currentRoundEvidence(notice, today));
+    expect(assessDeadline(options[0]!, today)).toMatchObject({status: 'open', date: '2027-03-01'});
+    expect(assessDeadline(options[1]!, today)).toMatchObject({status: 'forecast', date: '2028-03-01'});
+    expect(options[0]).toContain('$5,000');
+    expect(options[0]).not.toContain('$8,000');
+    expect(options[1]).toContain('$8,000');
+    expect(options[1]).not.toContain('$5,000');
+    const more = fundingRoundOptions(notice + '\n2030 round: Applications will open January 2030. Applications due March 1, 2030.\n2029 round: Applications will open January 2029. Applications due March 1, 2029.', today);
+    expect(more.map(option => assessDeadline(option, today).date)).toEqual(['2027-03-01', '2028-03-01', '2029-03-01', '2030-03-01']);
+    const contextual = notice.replace('2027 round:', 'Eligible schools may apply. 50% matching funds are required. No application fee. Applicants must submit an audited statement. Grants of $99,000 are available. For all rounds, a project description is required.\n2027 round:');
+    const future = fundingRoundOptions(contextual, today)[1]!;
+    expect(future).toContain('School grants are available');
+    expect(future).toContain('For all rounds, a project description is required');
+    for (const oldFact of ['Eligible schools', '50% matching', 'No application fee', 'audited statement', '$99,000']) expect(future).not.toContain(oldFact);
+    expect(verify(notice, {category: 'grant', amount: '$5,000'})).toMatchObject({decision: 'include', deadline: '2027-03-01'});
+    expect(verify(notice, {category: 'grant', amount: '$8,000'}).reason).toBe('amount_not_in_source');
+    const cancelled = fundingRoundOptions(notice + '\nThis notice is cancelled.', today);
+    expect(cancelled).toHaveLength(1);
+    expect(assessDeadline(cancelled[0]!, today).status).toBe('cancelled');
+    const archives = fundingRoundOptions(notice + '\n2026 round: Awards of $90,000. Applications were due January 15, 2026. Sign up for alerts about upcoming funding opportunities.', today);
+    expect(archives).toHaveLength(2);
+    expect(archives.join('\n')).not.toContain('$90,000');
+    expect(archives.join('\n')).not.toContain('Sign up for alerts');
+  });
+
+  it('retains explicit relative next-round forecasts but not historical or unverified sections', () => {
+    const notice = 'School grants are available.\nPrevious round: Grants of $90,000 were available.\nCurrent round: Grants of $5,000. Applications are due March 1, 2027.\nNext round: Applications will open January 2028. Grants of $8,000. Applications due March 1, 2028.';
+    const options = fundingRoundOptions(notice, today);
+    expect(options).toHaveLength(2);
+    expect(assessDeadline(options[0]!, today)).toMatchObject({status: 'open', date: '2027-03-01'});
+    expect(assessDeadline(options[1]!, today)).toMatchObject({status: 'forecast', date: '2028-03-01'});
+    expect(options.join('\n')).not.toContain('$90,000');
+    expect(options[1]).not.toContain('$5,000');
+    const unverified = notice.replace('Applications will open January 2028. Grants of $8,000. Applications due March 1, 2028.', 'Details coming soon.');
+    expect(fundingRoundOptions(unverified, today)).toHaveLength(1);
+    const terminated = fundingRoundOptions(notice + '\nThe program has ended.', today);
+    expect(terminated).toHaveLength(1);
+    expect(assessDeadline(terminated[0]!, today).status).toBe('closed');
+  });
+
+  it('does not borrow upcoming deadlines when the current offer is unheaded', () => {
+    const current = 'School grants are available. Grants of $5,000 are available. Applications are due March 1, 2027.';
+    for (const next of ['Next round:', '2028 round:']) {
+      const page = current + '\n' + next + ' Applications will open January 2028. Grants of $8,000. Applications due March 1, 2028.';
+      const options = fundingRoundOptions(page, today);
+      expect(options).toHaveLength(2);
+      expect(assessDeadline(options[0]!, today)).toMatchObject({status: 'open', date: '2027-03-01'});
+      expect(assessDeadline(options[1]!, today)).toMatchObject({status: 'forecast', date: '2028-03-01'});
+      expect(options[0]).not.toContain('$8,000');
+      expect(options[1]).not.toContain('$5,000');
+    }
+    const sole = 'School grants are available.\nNext round: Applications will open January 2028. Applications are due March 1, 2028.';
+    expect(assessDeadline(currentRoundEvidence(sole, today), today)).toMatchObject({status: 'forecast', date: '2028-03-01'});
+    expect(fundingRoundOptions(sole, today)).toHaveLength(1);
+    expect(fundingRoundOptions(sole.replace('Next round:', '2028 round:'), today)).toHaveLength(1);
+    const actual = current + '\n2027 round: Grants of $6,000. Applications due April 1, 2027.';
+    expect(assessDeadline(actual, today)).toMatchObject({status: 'open', date: '2027-04-01'});
   });
 
   it('does not treat sign-up alerts as actual notice forecasts', () => {

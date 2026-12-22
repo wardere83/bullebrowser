@@ -413,7 +413,17 @@ export function entireNoticeStatus(part: string): boolean {
     /\b(?:notice|opportunity|opportunities|instruments|programs|solicitations)\s+(?:(?:is|are|was|were|has\s+been|have\s+been)\s+)?(?:closed|cancel(?:l)?ed|withdrawn|rescinded)\b(?!\s+(?:to|for)\b)/i.test(part));
 }
 
+// Discovery may present separately labeled future rounds from the same issuer
+// page. Verification and explanations still use the default current round.
 export function currentRoundEvidence(text: string, today: Date): string {
+  return selectFundingRounds(text, today, false)[0] ?? '';
+}
+
+export function fundingRoundOptions(text: string, today: Date): string[] {
+  return selectFundingRounds(text, today, true);
+}
+
+function selectFundingRounds(text: string, today: Date, includeAlternatives: boolean): string[] {
   const otherRound = /^(?:the\s+)?(?:previous|prior|past|last|next|future|upcoming|forthcoming)\s+(?:(?:[\w-]+\s+){0,2})?(?:round|cycle|application(?:s| period| window)?|funding|opportunity|solicitation|competition|program|fund|initiative|grant)\b/i;
   const currentExplicit = /\b(?:current|this)\s+(?:(?:[\w-]+\s+){0,2})?(?:applications?|submissions?|proposals?|bids?|round|cycle|opportunity|solicitation)\b[^.;\n]{0,100}\b(?:open|due|accepted|accepting|closes?|deadline|closed|cancel(?:l)?ed|withdrawn|ended)\b/i;
   const activeOffer = /\b(?:grants?|funding|awards?|applications?|submissions?|bids?|solicitations?)\s+(?:are|is)\s+(?:currently\s+|now\s+)?(?:available|open|being accepted)\b|\b(?:invites?|accepts?|offers?)\s+(?:[\w-]+\s+){0,4}(?:applications?|proposals?|bids?|grants?)\b/i;
@@ -431,7 +441,7 @@ export function currentRoundEvidence(text: string, today: Date): string {
   const nextDeadline = (part: string) => /^(?:the\s+)?next\s+(?:application\s+|submission\s+|response\s+)?deadline\b/i.test(part) &&
     !/\b(?:for|of)\s+(?:the\s+)?(?:next|future|upcoming|20\d{2})\s+(?:round|cycle|competition)\b/i.test(part);
   const qualifiedRoundYear = (part: string) => part.match(/\b(?:for|of)\s+(?:the\s+)?(20\d{2})\s+(?:round|cycle|competition)\b/i)?.[1];
-  const removeOtherRounds = (lines: string[], selectedYear?: number) => {
+  const removeOtherRounds = (lines: string[], selectedYear?: number, ownHeadings: string[] = []) => {
     // A distinct year attached to the deadline identifies a round, even when
     // the qualifier follows the application label. Prefer an explicit round
     // heading; otherwise use the unique, unqualified next deadline as the
@@ -441,7 +451,7 @@ export function currentRoundEvidence(text: string, today: Date): string {
     const currentYear = selectedYear === undefined
       ? (headings.size === 1 ? [...headings][0] : headings.size === 0 && nextYears.size === 1 ? [...nextYears][0] : undefined)
       : String(selectedYear);
-    const current = lines.filter(part => !(currentYear && qualifiedRoundYear(part) && qualifiedRoundYear(part) !== currentYear && statusOrDate.test(part))).filter(part => nextDeadline(part) || !(otherRound.test(part) && (statusOrDate.test(part) || moneyValues(part).length > 0 || /\b(?:upcoming|future|forthcoming)\s+funding\b/i.test(part))));
+    const current = lines.filter(part => !(currentYear && qualifiedRoundYear(part) && qualifiedRoundYear(part) !== currentYear && statusOrDate.test(part))).filter(part => ownHeadings.includes(part) || nextDeadline(part) || !(otherRound.test(part) && (statusOrDate.test(part) || moneyValues(part).length > 0 || /\b(?:upcoming|future|forthcoming)\s+funding\b/i.test(part))));
     const actionable = current.filter(part => !UNOPENED.test(part) && !unrelatedFundingApplication(part));
     return current.some(part => currentExplicit.test(part) && !unrelatedFundingApplication(part)) ||
       (actionable.some(part => activeOffer.test(part)) && actionable.some(part => application.test(part))) ? current : lines;
@@ -463,20 +473,67 @@ export function currentRoundEvidence(text: string, today: Date): string {
     else shared.push(part);
   }
   const currentBlocks = groups.filter(group => group.relative === 'current');
-  if (currentBlocks.length) return removeOtherRounds([...shared, ...currentBlocks.flatMap(group => group.parts), ...global]).join('\n');
   const numbered = groups.filter((group): group is { year: number; parts: string[] } => group.year !== undefined);
-  if (new Set(numbered.map(group => group.year)).size > 1) {
-    const byYear = new Map<number, string[]>();
-    for (const group of numbered) byYear.set(group.year, [...(byYear.get(group.year) ?? []), ...group.parts]);
-    const sorted = [...byYear].sort((a, b) => b[0] - a[0]);
+  const byYear = new Map<number, string[]>();
+  for (const group of numbered) byYear.set(group.year, [...(byYear.get(group.year) ?? []), ...group.parts]);
+  const sorted = [...byYear].sort((a, b) => b[0] - a[0]);
+  let selectedYear: number | undefined;
+  let primary: string;
+  const sharedScope = removeOtherRounds([...shared, ...global]).join('\n');
+  const loneFutureAfterCurrent = groups.length === 1 && (groups[0]!.relative === 'future' || groups[0]!.year !== undefined) &&
+    shared.some(part => (currentExplicit.test(part) || application.test(part)) && !unrelatedFundingApplication(part)) &&
+    ['open', 'rolling'].includes(assessDeadlineScoped(sharedScope, today).status) &&
+    ['forecast', 'recurring'].includes(assessDeadlineScoped(groups[0]!.parts.join('\n'), today).status);
+  if (loneFutureAfterCurrent) {
+    // The unheaded opening belongs to the current offer, not the future
+    // block whose explicit heading follows it.
+    primary = sharedScope;
+  } else if (currentBlocks.length) {
+    primary = removeOtherRounds([...shared, ...currentBlocks.flatMap(group => group.parts), ...global]).join('\n');
+  } else if (sorted.length > 1) {
     let chosen = sorted[0]!;
     // An announced future round must not displace the actually open round.
     if (['forecast', 'unverified'].includes(assessDeadlineScoped(chosen[1].join('\n'), today).status)) {
       chosen = sorted.find(([, parts]) => ['open', 'rolling'].includes(assessDeadlineScoped(parts.join('\n'), today).status)) ?? chosen;
     }
-    return removeOtherRounds([...shared, ...chosen[1], ...global], chosen[0]).join('\n');
+    selectedYear = chosen[0];
+    primary = removeOtherRounds([...shared, ...chosen[1], ...global], selectedYear).join('\n');
+  } else if (groups.length === 1 && groups[0]!.relative === 'future' &&
+    !shared.some(part => currentExplicit.test(part) || application.test(part))) {
+    // A projected future-only section can be assessed again without its
+    // original current sibling. Preserve its own explicit heading.
+    primary = removeOtherRounds([...shared, ...groups[0]!.parts, ...global], undefined, groups[0]!.parts.slice(0, 1)).join('\n');
+  } else {
+    primary = removeOtherRounds(pieces).join('\n');
   }
-  return removeOtherRounds(pieces).join('\n');
+  if (!includeAlternatives || !groups.length || (groups.length === 1 && !loneFutureAfterCurrent)) return [primary];
+
+  // Carry program identity and broad context into a separately presented
+  // future round, but not an unheaded current application's award, dates or
+  // application instructions. Explicit program-wide rules are in global.
+  const identity = /\b(?:grant|grants|fund|funds|funding|award|awards|fellowship|fellowships|scholarship|scholarships|stipend|stipends|loan|loans|program|initiative|opportunity|solicitation|procurement|RFP|RFQ|IFB|tender)\b/i;
+  const roundTerms = /\b(?:eligib\w*|qualif\w*|applicant\w*|apply|application\w*|submissions?|submit|proposals?|matching|match|cost[- ]shar\w*|fees?|conditions?|requirements?|restrictions?|must|required|only|documents?|deadline|close[sd]?|accepted|accepting)\b/i;
+  const alternativeShared = shared.filter(part => identity.test(part) && !roundTerms.test(part) &&
+    !currentExplicit.test(part) && !application.test(part) && !DEADLINE_WORD.test(part) &&
+    !moneyValues(part).length && !UNOPENED.test(part) && !FORECAST.test(part));
+  const alternatives: string[] = [];
+  const add = (parts: string[], year?: number) => {
+    const status = assessDeadlineScoped(parts.join('\n'), today).status;
+    if (status !== 'forecast' && status !== 'recurring') return;
+    if (year !== undefined && (year < today.getUTCFullYear() || (selectedYear !== undefined && year < selectedYear))) return;
+    // An archived closure is not a recurring opportunity merely because a
+    // different shared section mentions annual cycles.
+    if (status === 'recurring' && !RECURRING.test(parts.join('\n'))) return;
+    const projected = removeOtherRounds([...alternativeShared, ...parts, ...global], year, parts.slice(0, 1)).join('\n');
+    const projectedStatus = assessDeadlineScoped(projected, today).status;
+    if (projectedStatus === 'forecast' || projectedStatus === 'recurring') alternatives.push(projected);
+  };
+  for (const [year, parts] of [...sorted].reverse()) {
+    if (year !== selectedYear) add(parts, year);
+  }
+  for (const group of groups) if (group.relative === 'future') add(group.parts);
+  return [...new Set([primary, ...alternatives])];
+
 }
 
 export function assessDeadline(evidence: string, today: Date): DeadlineResult {

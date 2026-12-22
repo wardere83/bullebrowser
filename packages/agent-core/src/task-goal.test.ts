@@ -615,6 +615,47 @@ describe('keyless discovery selection', () => {
     expect(annual.reply).toContain('issuer.example.org/open0');
     expect(annual.reply).toContain('issuer.example.org/future');
   });
+
+  it('selects an upcoming round on the same page without quoting its open or archived rounds', async () => {
+    const samePage = 'School grants are available.\n2026 round: Grants of $90,000 were available. Applications closed November 1, 2026.\n2027 round: Grants of $5,000 are available. Eligible schools may apply by March 1, 2027.\n2028 round: This opportunity is forecasted. Grants of $9,000 are available. Applications will open January 2028. Eligible schools may apply by April 1, 2028.';
+    const url = 'https://issuer.example.org/rounds';
+    const pages: Array<[string,string]> = [[url, samePage], ['https://issuer.example.org/unknown', 'School grants are available. Eligible schools may apply.']];
+    const future = await discover('Find only upcoming grants for schools', pages, 'find_grants');
+    expect(future.reply).toContain(url);
+    expect(future.reply).toContain('Forecast: not open yet');
+    expect(future.reply).toContain('April 1, 2028');
+    expect(future.reply).not.toContain('March 1, 2027');
+    expect(future.reply).not.toContain('$90,000');
+    const open = await discover('Find only currently open grants for schools', pages, 'find_grants');
+    expect(open.reply).toContain('March 1, 2027');
+    expect(open.reply).not.toContain('April 1, 2028');
+    const mixed = await discover('Find open and upcoming grants for schools', pages, 'find_grants');
+    expect(mixed.reply).toContain('March 1, 2027');
+    expect(mixed.reply).toContain('April 1, 2028');
+    expect(mixed.reply).not.toContain('$90,000');
+    expect(mixed.reply).toContain('Upcoming or recurring notices (not currently open)');
+    const split = mixed.reply.split('Upcoming or recurring notices (not currently open)');
+    expect(split[0]).toContain('March 1, 2027');
+    expect(split[0]).not.toContain('April 1, 2028');
+    expect(split[1]).toContain('April 1, 2028');
+    expect(split[1]).not.toContain('March 1, 2027');
+    expect(mixed.read.filter(value => value === url)).toHaveLength(1);
+    expect(mixed.reply).not.toContain('issuer.example.org/unknown');
+    const cancelled = await discover('Find only upcoming grants for schools', [[url, samePage + ' The entire notice is cancelled.']], 'find_grants');
+    expect(cancelled.reply).not.toContain(url);
+  });
+
+  it('counts multiple same-page forecast rounds separately without skipping current offers', async () => {
+    const rounds = ['School grants are available.', '2027 round: Eligible schools may apply by March 1, 2027.'];
+    for (let year = 2028; year <= 2034; year++) rounds.push(year + ' round: This opportunity is forecasted. Applications will open January ' + year + '. Eligible schools may apply by April 1, ' + year + '.');
+    const url = 'https://issuer.example.org/multiple-rounds';
+    const { reply, read } = await discover('Find open and upcoming grants for schools', [[url, rounds.join('\n')]], 'find_grants');
+    expect(read).toEqual([url]);
+    expect(reply).toContain('March 1, 2027');
+    expect(reply).toContain('April 1, 2028');
+    expect(reply).not.toContain('April 1, 2034');
+    expect((reply.match(/Forecast: not open yet/g) ?? [])).toHaveLength(6);
+  });
   it('prioritizes governing closing evidence and omits superseded closing dates in discovery', async () => {
     const page = 'School grants are available. Applications are due March 1, 2027. Eligible schools may apply. Awards of $5,000 are available. Applicants must submit a budget. Amendment 2: Deadline extended to April 1, 2027.';
     const { reply } = await discover('Find grants for schools', [['https://issuer.example.org/notice', page]]);

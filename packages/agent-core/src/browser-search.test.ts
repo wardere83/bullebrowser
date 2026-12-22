@@ -341,3 +341,21 @@ it('does not fall back to another page when Stop is pressed while typing', async
   await expect(f.search('school grants', 3)).rejects.toThrow('cancelled');
   expect(f.navigate).toHaveBeenCalledOnce();
 });
+
+it.each(['janitorial bids Ohio', 'translation bids Oregon', 'landscaping bids Nevada'])('redacts private identifiers from actual visible terse procurement searches: %s', async topic => {
+  const f = fixture();
+  const tool = webSearchTool({ browserSearch: f.search });
+  await tool.execute({ query: `${topic}; my SSN is 123-45-6789` });
+  const outgoing = new URL(f.navigate.mock.calls[0]![1]).searchParams.get('q') ?? '';
+  expect(outgoing).toContain(topic);
+  expect(outgoing).toContain('official solicitation bid');
+  expect(outgoing).not.toMatch(/123|45-6789|\bSSN\b/i);
+});
+
+it.each(['Track my auction bids', 'Check my eBay bids', 'Track my game bids', 'place a bid on vintage vase', 'find chicken tenders near me'])('keeps the actual visible ordinary or auction query unmodified: %s', async query => {
+  const f = fixture();
+  const tool = webSearchTool({ browserSearch: f.search });
+  await tool.execute({ query });
+  const outgoing = new URL(f.navigate.mock.calls[0]![1]).searchParams.get('q') ?? '';
+  expect(outgoing).toBe(query);
+});

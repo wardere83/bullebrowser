@@ -999,3 +999,29 @@ it.each(['issuer.みんな/apply?token=private123', 'école.fr/apply?token=priva
   expect(outgoing).not.toContain('privatefragment');
   expect(outgoing).not.toContain(link.split('/')[0]);
 });
+
+it.each(['janitorial bids Ohio', 'translation bids Oregon', 'landscaping bids Nevada'])('classifies terse procurement consistently and redacts the actual API query: %s', async topic => {
+  const query = `${topic}; my SSN is 123-45-6789`;
+  expect(opportunityScope(query)).toBe('bids');
+  expect(isFundingDiscoveryRequest(query)).toBe(true);
+  let outgoing = '';
+  const tool = webSearchTool({ apiKey: 'fixture', fetch: async url => {
+    outgoing = new URL(String(url)).searchParams.get('q') ?? '';
+    return Response.json({ web: { results: [] } });
+  } });
+  await tool.execute({ query });
+  expect(outgoing).toContain(topic);
+  expect(outgoing).toContain('official solicitation bid');
+  expect(outgoing).not.toMatch(/123|45-6789|\bSSN\b/i);
+});
+
+it.each(['Track my auction bids', 'Check my eBay bids', 'Track my game bids', 'place a bid on vintage vase', 'how to bid', 'find chicken tenders near me'])('keeps ordinary and auction searches unmodified: %s', async query => {
+  expect(isFundingDiscoveryRequest(query)).toBe(false);
+  let outgoing = '';
+  const tool = webSearchTool({ apiKey: 'fixture', fetch: async url => {
+    outgoing = new URL(String(url)).searchParams.get('q') ?? '';
+    return Response.json({ web: { results: [] } });
+  } });
+  await tool.execute({ query });
+  expect(outgoing).toBe(query);
+});

@@ -41,7 +41,11 @@ function requestedScopeKinds(request: string): { procurement: boolean; grants: b
   const grants = /\b(?:grants?|nofos?|fellowships?|forgivable\s+loans?|loan\s+forgiveness)\b/i.test(procurement ? qualified.replace(GRANT_SERVICE, ' ') : qualified) || charity.test(topic) || /\bfunding\s+(?:and|or|alongside|as well as)\b|\b(?:and|or|alongside|as well as)\s+funding\b/i.test(qualified);
   // A generic "janitorial bids Ohio" request is still procurement; do
   // not treat auction bids or an explicit mixed grant request as such.
-  const fallback = !grants && !procurement && /\bbids?\b/i.test(withoutAuctionBids(qualified)) && fundingQueryKind(qualified) === 'procurement';
+  // Generic auction/game actions are not the terse supplier searches this
+  // fallback is meant to recover. Explicit buying-organization evidence is
+  // handled above and remains eligible even alongside an auction phrase.
+  const ordinaryBid = /\b(?:auction\w*|ebay|poker|gaming|fantasy)\b|\b(?:place|make|raise|increase|lower|win|winning|highest|outbid|my|your|our|their)\s+(?:(?:a|an|the|new|current|last|next|own)\s+)?bids?\b|\bbids?\s+on\b|\bhow\s+to\s+bid\b/i.test(unqualified);
+  const fallback = !grants && !procurement && !ordinaryBid && /\bbids?\b/i.test(unqualified) && fundingQueryKind(qualified) === 'procurement';
   return { procurement: procurement || fallback, grants };
 }
 
@@ -567,7 +571,9 @@ export function isFundingDiscoveryRequest(request: string): boolean {
   // Comparing software is ordinary research, not finding an actual award.
   if (/\b(?:compare|review|what is|alternatives to)\b/i.test(request)
     && /\b(?:grant[- ](?:search|writing|management)\s+(?:software|platforms?|tools?)|instrumentl|grantable)\b/i.test(request)) return false;
-  return bids.test(withoutAuctionBids(request)) || /\b(?:grants?|funding|funders?|nofos?|philanthrop\w*|corporate giving|contract\s+opportunit\w*|forgivable\s+loans?|loan forgiveness|fellowships?|sbir|sttr)\b/i.test(request);
+  // The same scope classifier drives discovery and outgoing-query privacy;
+  // a terse procurement query must never bypass redaction.
+  return requestedScopeKinds(request).procurement || bids.test(withoutAuctionBids(request)) || /\b(?:grants?|funding|funders?|nofos?|philanthrop\w*|corporate giving|contract\s+opportunit\w*|forgivable\s+loans?|loan forgiveness|fellowships?|sbir|sttr)\b/i.test(request);
 }
 
 export type FundingQueryKind = 'grant' | 'procurement' | 'forgivable_loan';
