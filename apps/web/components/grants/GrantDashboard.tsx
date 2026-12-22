@@ -315,6 +315,14 @@ export function GrantDashboard({
         )}
 
         {tab !== 'access' && (
+          <p className="mb-4 text-sm text-[var(--bb-muted)]">
+            Listings and totals include grants and cooperative agreements, not loans, bonds,
+            procurement contracts or mixed instruments with unverified grant amounts. Applicant
+            categories may have additional qualifications on the official listing.
+          </p>
+        )}
+
+        {tab !== 'access' && (
           <FilterBar
             filters={filters}
             setFilter={setFilter}
@@ -541,7 +549,7 @@ export function GrantDashboard({
                   so.
                 </li>
                 <li>
-                  Who can apply opens inside each listing, so the full eligibility text is always
+                  Who can apply opens inside each listing, so source applicant categories and notes are
                   available.
                 </li>
               </ul>
@@ -852,9 +860,26 @@ function GrantCard({ grant, today }: { grant: Grant; today: string }) {
       )}
       <details className="mt-4 rounded-lg bg-[#EFF7F8] p-3 text-sm">
         <summary className="cursor-pointer font-semibold">Who can apply</summary>
-        <p className="mt-2 leading-relaxed">
-          {grant.eligibility || 'Not stated on the listing. Check the official page.'}
-        </p>
+        {grant.eligibleApplicants?.length ? (
+          <div className="mt-2">
+            <p className="font-semibold">Eligible applicant categories on the source</p>
+            <ul className="mt-1 list-disc space-y-1 pl-5 leading-relaxed">
+              {grant.eligibleApplicants.map((type) => <li key={type}>{type}</li>)}
+            </ul>
+          </div>
+        ) : (
+          <p className="mt-2 leading-relaxed">
+            The source applicant list is not stored in this copy. Check the official listing for
+            the full list.
+          </p>
+        )}
+        {grant.eligibility && (
+          <div className="mt-3 leading-relaxed">
+            <p className="font-semibold">Additional eligibility information from the source</p>
+            <p>{grant.eligibility}</p>
+          </div>
+        )}
+        <p className="mt-3 leading-relaxed">Confirm all eligibility requirements on the official listing.</p>
       </details>
       <div className="mt-auto flex flex-col gap-2 pt-5 sm:flex-row sm:items-center sm:justify-between">
         <span className="text-xs text-[var(--bb-muted)]">

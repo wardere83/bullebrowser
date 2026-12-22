@@ -17,6 +17,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isGrantInstrument } from '../lib/grant-instruments.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const OUTPUT_FILE = path.resolve(HERE, '../public/data/grants.json');
@@ -161,6 +162,9 @@ export function normalizeGgRecord(data, fetchedAt) {
   // Posted listings keep details under `synopsis`; forecasts under `forecast`.
   const s = data?.synopsis ?? data?.forecast ?? {};
   const ids = (s.applicantTypes ?? []).map((t) => String(t.id));
+  const instrument = (s.fundingInstruments ?? []).map((i) => i.description).filter(Boolean).join(', ');
+  if (!isGrantInstrument(instrument)) return null;
+  const eligibleApplicants = [...new Set((s.applicantTypes ?? []).map((type) => clip(type.description, 200)).filter(Boolean))];
   const audiences = audiencesFromGgTypes(ids);
   if (!audiences.length) return null;
   const deadline = parseGgDate(
@@ -192,10 +196,7 @@ export function normalizeGgRecord(data, fetchedAt) {
     state: null,
     location: 'United States (federal)',
     audiences,
-    instrument: clip(
-      (s.fundingInstruments ?? []).map((i) => i.description).join(', ') || 'Grant',
-      80,
-    ),
+    instrument: clip(instrument, 80),
     categories: (s.fundingActivityCategories ?? []).map((c) => c.description).filter(Boolean),
     amountMin: amount.min,
     amountMax: amount.max,
@@ -207,6 +208,7 @@ export function normalizeGgRecord(data, fetchedAt) {
     archiveDate: archive,
     number: clip(data.opportunityNumber, 120),
     url: `https://www.grants.gov/search-results-detail/${data.id}`,
+    eligibleApplicants,
     eligibility: clip(s.applicantEligibilityDesc, 4000),
     fetchedAt,
   };
@@ -278,7 +280,7 @@ async function fetchGrantsGov(today, fetchedAt, deadlineAt, previousById) {
 // --- California Grants Portal -------------------------------------------
 
 export function normalizeCaRecord(row, fetchedAt, today) {
-  if (row.Status === 'closed') return null;
+  if (row.Status === 'closed' || !isGrantInstrument(row.Type)) return null;
   const audiences = audiencesFromCaTypes(row.ApplicantType);
   if (!audiences.length) return null;
   const raw = String(row.ApplicationDeadline ?? '').trim();
@@ -299,7 +301,7 @@ export function normalizeCaRecord(row, fetchedAt, today) {
     state: 'California',
     location: `California (${clip(row.Geography || 'Statewide', 60)})`,
     audiences,
-    instrument: row.Type || 'Grant',
+    instrument: row.Type,
     categories,
     amountMin: amounts.min,
     amountMax: amounts.max,
@@ -311,7 +313,8 @@ export function normalizeCaRecord(row, fetchedAt, today) {
     archiveDate: null,
     number: clip(row.GrantID || '', 120),
     url: safeUrl(row.GrantURL || row.AgencyURL, 'https://www.grants.ca.gov/'),
-    eligibility: clip(row.ApplicantTypeNotes || row.ApplicantType, 4000),
+    eligibleApplicants: [...new Set(String(row.ApplicantType ?? '').split(';').map(type => clip(type, 200)).filter(Boolean))],
+    eligibility: clip(row.ApplicantTypeNotes, 4000),
     fetchedAt,
   };
 }
@@ -363,13 +366,14 @@ export function pruneExpired(grants, today) {
   });
 }
 
-export async function build({ now = new Date() } = {}) {
+export async function build({ now = new Date(), outputFile = OUTPUT_FILE } = {}) {
   const started = Date.now();
   const deadlineAt = started + TIME_BUDGET_MS;
   const fetchedAt = now.toISOString();
   const today = todayIn('America/New_York', now);
   const previous = await readPrevious();
-  const prevGrants = previous?.grants ?? [];
+  // A retained snapshot must not revive financing previously misclassified as grants.
+  const prevGrants = (previous?.grants ?? []).filter(g => isGrantInstrument(g.instrument));
   const sources = [];
   let grants = [];
 
@@ -427,12 +431,15 @@ export async function build({ now = new Date() } = {}) {
 
   const todayCA = todayIn('America/Los_Angeles', now);
   grants = pruneExpired(grants, (g) => (g.source === 'ca-grants-portal' ? todayCA : today));
+  grants = grants.filter(g => isGrantInstrument(g.instrument));
   const seen = new Set();
   grants = grants.filter((g) => (seen.has(g.id) ? false : seen.add(g.id)));
   grants.sort(
     (a, b) =>
       (a.deadline || '9999').localeCompare(b.deadline || '9999') || a.title.localeCompare(b.title),
   );
+
+  for (const source of sources) source.listed = grants.filter(g => g.source === source.id).length;
 
   const output = {
     generatedAt: fetchedAt,
@@ -441,10 +448,10 @@ export async function build({ now = new Date() } = {}) {
     sources,
     grants,
   };
-  await mkdir(path.dirname(OUTPUT_FILE), { recursive: true });
-  await writeFile(OUTPUT_FILE, `${JSON.stringify(output)}\n`);
+  await mkdir(path.dirname(outputFile), { recursive: true });
+  await writeFile(outputFile, `${JSON.stringify(output)}\n`);
   console.log(
-    `[grants] wrote ${grants.length} open listings to ${path.relative(process.cwd(), OUTPUT_FILE)}`,
+    `[grants] wrote ${grants.length} open listings to ${path.relative(process.cwd(), outputFile)}`,
   );
   return output;
 }

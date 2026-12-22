@@ -368,18 +368,18 @@ export const en = {
 
   // Privacy, in brief. The policy itself is app/privacy/page.tsx.
   'privacy.eyebrow': 'Privacy',
-  'privacy.h2': 'Stored on your device. Sent only where you direct it.',
+  'privacy.h2': 'Local storage. Clear data-sharing choices.',
   'privacy.body':
-    'Your browsing data and conversations are stored on your device. Browsing connects to websites and search services; connected AI providers receive the information needed for your requests. Bulle Consulting does not operate a proxy for your browsing or AI requests.',
+    'The desktop app stores browsing data and conversations on your device. Websites and search services receive requests. When you use your own AI provider key, relevant task data goes directly to that provider. Included AI access on iPhone and iPad uses the BulleBrowser relay with your permission. Desktop feedback may be shared with Bulle Consulting.',
   'privacy.1':
-    'Documents, extracted text, your profile and your analyses are stored on your device.',
+    'Desktop documents, extracted text, organization profiles and analyses are stored on your device.',
   'privacy.2':
     'When you connect your own AI provider and ask for analysis, relevant document excerpts go directly to that provider under your own key.',
   'privacy.3':
-    'Funding searches send search terms and filters, never documents, directly to the official sources.',
-  'privacy.4': 'Nothing is routed through Bulle Consulting.',
+    'Search terms go to the applicable search services or official sources.',
+  'privacy.4': 'Included AI access on iPhone and iPad routes task content through the BulleBrowser relay with your permission.',
   'privacy.5': 'Keys are encrypted and stored on this device.',
-  'privacy.6': 'No analytics. No telemetry.',
+  'privacy.6': 'No app-operated behavioral advertising trackers or app-usage analytics SDK.',
   'privacy.more': 'Read the privacy policy',
   'privacy.english': 'The privacy policy is published in English.',
 
@@ -474,7 +474,7 @@ export const en = {
     'We make the work visible: pages, cursor activity and source tabs, with Stop available during a task. People review evidence and approve consequential actions. Website access, source availability and the connected model affect what the assistant can complete; funding is never guaranteed.',
   'about.key.h2': 'Why your own key?',
   'about.key.p':
-    'Organizations work with sensitive material: plans, budgets and drafts. We do not want it on our servers. BulleBrowser stores your documents on your device and, when you ask for written analysis, sends the relevant excerpts directly to the AI provider you connect, under your own key. Nothing is routed through Bulle Consulting.',
+    'Organizations work with sensitive material: plans, budgets and drafts. The desktop app stores documents on your device. When you use your own AI provider key, relevant task data goes directly to that provider, not through Bulle Consulting. Included AI access on iPhone and iPad routes task content through the BulleBrowser relay with your permission.',
   'about.contact.h2': 'Build with us',
   'about.contact.p': 'For product questions, partnerships, press and investor conversations:',
 } as const;
