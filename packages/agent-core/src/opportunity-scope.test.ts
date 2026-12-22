@@ -541,7 +541,8 @@ it.each([
   ['Applicants outside California will not be eligible', true],
   ['Applicants outside California are unable to apply', true],
   ['Applicant is outside the eligible area', true],
-  ['This applicant is outside California. California residents may apply', true],
+  // Being outside a named state is an observation; the stated criterion is not exclusive.
+  ['This applicant is outside California. California residents may apply', false],
   ['Applicants outside the U.S. are eligible', false],
 ] as const)('keeps eligibility negation and bare locations scoped independently: %s', async (area, excluded) => {
   const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
@@ -604,12 +605,12 @@ it.each([
   ['No applicants from Québec and Côte d’Ivoire are excluded.', false],
   ['Applicants outside St. Louis are eligible.', false],
   ['Applicants outside California and residents of Nevada may apply.', false],
-  ['Applicant is outside California and residents of Nevada may apply.', true],
+  ['Applicant is outside California and residents of Nevada may apply.', false],
   ['Applicants outside California are not eligible, and residents of Nevada may apply.', true],
   ['Applicants outside the U.S. may apply.', false],
-  ['Applicant is outside the U.S. Residents in California may apply.', true],
+  ['Applicant is outside the U.S. Residents in California may apply.', false],
   ['No applicants from Québec may apply and residents of Nevada are excluded.', true],
-  ['No applicants from Québec are excluded. This applicant is outside California.', true],
+  ['No applicants from Québec are excluded. This applicant is outside California.', false],
 ] as const)('keeps shared and independent geographic predicates correct: %s', async (area, excluded) => {
   const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
   const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
@@ -685,4 +686,26 @@ it.each([
   const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', qualification }] }) as { checks: Record<string, unknown> };
   expect(result.checks.prerequisiteMissing).toBe(missing ? true : undefined);
   expect(result.checks.disqualified).toBe(missing ? true : undefined);
+});
+
+it.each([
+  ['Applicants outside California are eligible. This applicant resides outside California.', undefined, undefined],
+  ['Applicants outside California cannot apply. This applicant resides outside California.', true, false],
+  ['Applicants outside California cannot apply. This applicant lives in California.', true, null],
+  ['Applicants outside California cannot apply. This applicant resides outside Nevada.', true, null],
+  ['California residents may apply. This applicant is outside California.', undefined, undefined],
+  ['Only California residents may apply. This applicant is outside California.', true, false],
+  ['Applicants in California are excluded. This applicant lives in California.', true, false],
+  ['Applicants in California are excluded. This applicant resides outside California.', true, null],
+  ['No applicants from Nevada may apply. This applicant lives in Nevada.', true, null],
+  ['No applicants from Nevada may apply. This applicant is from Nevada.', true, false],
+  ['Applicants outside California and Nevada cannot apply. This applicant is outside California.', true, null],
+  ['Applicants in California are excluded. This applicant lives in Los Angeles.', true, null],
+  ['This applicant is outside the eligible area.', true, false],
+] as const)('compares applicant location against an explicit geographic criterion: %s', async (area, excluded, eligibility) => {
+  const tool = grantTools({ save() {} }).find(t => t.name === 'review_funding_terms')!;
+  const result = await tool.execute({ sources: [{ url: 'https://example.org/notice', edition: 'current', status: 'open', area }] }) as { checks: Record<string, unknown> };
+  expect(result.checks.geographicExclusion).toBe(excluded);
+  expect(result.checks.geographicEligibility).toBe(eligibility);
+  expect(result.checks.disqualified).toBe(eligibility === false ? true : undefined);
 });

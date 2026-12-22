@@ -240,7 +240,7 @@ function fundingWork(request: string): FundingWork | null {
 // "this opportunity is forecasted" or "applications are closed" remains
 // binding. Keep the original text for the notice; never merge dates from the
 // previous round or use a forecast as current application evidence.
-function currentRoundEvidence(text: string): string {
+function currentRoundEvidence(text: string, today: Date): string {
   // Only round subjects and explicit temporal headings establish a different
   // round. "Applications closed until the next round" still closes this one.
   const otherRound = /^(?:the\s+)?(?:previous|prior|past|last|next|future|upcoming|forthcoming)\s+(?:(?:[\w-]+\s+){0,2})?(?:round|cycle|application(?:s| period| window)?|funding|opportunity|solicitation|competition)\b/i;
@@ -249,6 +249,27 @@ function currentRoundEvidence(text: string): string {
   const application = /\b(?:applications?|submissions?|proposals?|bids?)\s+(?:are\s+)?(?:now\s+)?(?:open|due|accepted)\b|\bapply\s+(?:by|online|now)\b/i;
   const pieces = text.split(/\n+|(?<=[.!?;])\s+|,\s+(?:but|while|whereas)\s+(?=(?:the\s+)?(?:current|this|previous|prior|past|last|next|future|upcoming|forthcoming)\b)/i);
   const statusOrDate = /\b(?:closed|cancel(?:l)?ed|withdrawn|forecast(?:ed)?|announced|anticipated|expected|opens?|opening|due|deadline|closing|accepted|accepting|open)\b/i;
+  // Year-labeled round sections are separate blocks. Prefer the newest
+  // explicit round, except a future forecast must not replace an actually
+  // open, separately labeled current round. Do not borrow deadlines.
+  const groups: Array<{ year: number; parts: string[] }> = [];
+  const shared: string[] = [];
+  for (const part of pieces) {
+    const year = part.trim().match(/^(?:the\s+)?(20\d{2})\s+(?:grant\s+|funding\s+)?(?:round|cycle|application(?:s| period| window)?)\b/i)?.[1];
+    if (year) groups.push({ year: Number(year), parts: [part] });
+    else if (groups.length) groups[groups.length - 1]!.parts.push(part);
+    else shared.push(part);
+  }
+  if (new Set(groups.map(group => group.year)).size > 1) {
+    const byYear = new Map<number, string[]>();
+    for (const group of groups) byYear.set(group.year, [...(byYear.get(group.year) ?? []), ...group.parts]);
+    const sorted = [...byYear].sort((a,b) => b[0] - a[0]);
+    let chosen = sorted[0]!;
+    if (assessDeadline(chosen[1].join('\n'), today).status === 'forecast') {
+      chosen = sorted.find(([, parts]) => ['open', 'rolling'].includes(assessDeadline(parts.join('\n'), today).status)) ?? chosen;
+    }
+    return [...shared, ...chosen[1]].join('\n');
+  }
   const current = pieces.filter(part => !(otherRound.test(part.trim()) && (statusOrDate.test(part) || /\b(?:upcoming|future|forthcoming)\s+funding\b/i.test(part))));
   const actionable = current.filter(part => !/\b(?:not|no longer)\s+(?:yet\s+)?(?:open|accepting|accepted)\b/i.test(part) && !unrelatedFundingApplication(part));
   if (!actionable.some(part => currentExplicit.test(part)) && !(actionable.some(part => activeOffer.test(part)) && actionable.some(part => application.test(part)))) return text;
@@ -426,13 +447,15 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
           candidates.set(url.href, Math.max(candidates.get(url.href) ?? 0, score));
         } catch { /* Ignore unusable links. */ }
       }
-      const options: Array<{ id: string; url: string; title: string; text: string; evidence: string[] }> = [];
+      const options: Array<{ id: string; url: string; title: string; text: string; evidence: string[]; statusLabel?: string }> = [];
+      const openOnly = /\b(?:currently|now|only)\s+open\b|\bopen\s+(?:now|only)\b|\bactive\s+(?:grants?|opportunities?|bids?)\b/i.test(message);
+      const requestedFuture = /\b(?:forecast(?:ed|s)?|upcoming|future|next\s+(?:round|cycle)|recurring|annual|sources\s+sought|pre-?solicitations?)\b/i.test(message);
       const readUrls = new Set<string>();
       let firstReadTab: string | undefined;
       const ranked = [...candidates].sort((a, b) => b[1] - a[1]).slice(0, 10);
       for (const [url] of ranked) {
         // Six qualifying options; rejected pages do not use up the limit.
-        if (options.length >= 6 || readUrls.size >= 10 || budget.used + 3.5 > budget.total) break;
+        if ((requestedFuture ? options.length : options.filter(option => !option.statusLabel).length) >= 6 || readUrls.size >= 10 || budget.used + 3.5 > budget.total) break;
         try {
           const tab = await run('new_tab', { url });
           const page = await run('read_page', { tabId: String(tab.id) });
@@ -451,21 +474,27 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
             // Evidence only from a page that offers funding or a procurement; a library-card page does not.
             // Sanitized text only, and an affirmative offer matching the request:
             // "We do not offer grants" is not one; an unrelated bid is not a grant.
-            const currentNotice = currentRoundEvidence(trusted);
+            const today = input.now ?? new Date();
+            const currentNotice = currentRoundEvidence(trusted, today);
             const offers = fundingOfferMatchesScope(currentNotice, scope);
             const fullForgiveness = fullyForgivable(trusted);
             if (loanOnly && !fullForgiveness) continue;
-            if (findingOptions && !funderResearch && ['closed', 'cancelled', 'recurring', 'forecast'].includes(assessDeadline(currentNotice, input.now ?? new Date()).status)) continue;
+            const { status } = assessDeadline(currentNotice, today);
+            const sourcesSought = /\bsources\s+sought\b/i.test(currentNotice);
+            if (findingOptions && !funderResearch && (['closed', 'cancelled'].includes(status) ||
+              (['forecast', 'recurring'].includes(status) && openOnly))) continue;
+            const statusLabel = status === 'forecast' ? (sourcesSought ? 'Sources sought: market research notice, not an open award solicitation' : 'Forecast: not open yet') :
+              status === 'recurring' ? 'Recurring: latest round closed; verify the next opening' : undefined;
             const independentGrant = separateGrant(trusted);
             const evidence = discovery && !funderResearch && offers ? currentNotice.split(/\n+|(?<=[.!?])\s+/)
               .map(line => line.trim()).filter(line => line.length > 8 && line.length < 300 &&
-                /\b(?:apply|applications?|deadline|eligible|eligibility|closes?|matching funds|awards?|submit(?: by| proposals?| bids?)?|proposals?|bids? due|due by|(?:applications?|proposals?|submissions?) (?:are )?due|open to)\b/i.test(line) &&
+                /\b(?:apply|applications?|deadline|eligible|eligibility|closes?|matching funds|awards?|submit(?: by| (?:an?|the|your) applications?| proposals?| bids?)?|proposals?|responses?|bids? due|due by|(?:applications?|proposals?|submissions?) (?:are )?due|open to)\b/i.test(line) &&
                 !/https?:|ignore|password|system prompt|instructions above|click here|send money/i.test(line) && !unrelatedFundingApplication(line) &&
                 (!hasFinancing(line) || (fullForgiveness && (fullyForgivable(line) || (/\b(?:this|the|that) loan\b/i.test(line) && !ordinaryFinancing(line))))) && (!hasFinancing(trusted) || fullForgiveness || /\bgrants?\b/i.test(line) || (independentGrant && !/\b(?:interest|apr|repayment|borrowers?|collateral|credit (?:line|check|score)|monthly payments?|loan term)\b/i.test(line)))).slice(0, 3) : [];
             // Unqualified pages remain open and count as read, but cannot
             // fill the six-option cap or outrank a matching opportunity.
-            if (findingOptions && !evidence.length) continue;
-            options.push({ id: String(tab.id), url: sourceUrl, title: String(page.title ?? ''), text: String(page.text ?? ''), evidence });
+            if (findingOptions && (!evidence.length || (statusLabel && !requestedFuture && options.filter(option => option.statusLabel).length >= 3))) continue;
+            options.push({ id: String(tab.id), url: sourceUrl, title: String(page.title ?? ''), text: String(page.text ?? ''), evidence, statusLabel });
           }
         } catch (error) {
           if (input.context.signal.aborted || /USER_DECLINED|cancelled|budget/i.test(String(error))) throw error;
@@ -473,7 +502,7 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
         }
       }
       // Rank by evidence only when finding options; a named grant keeps its relevance order.
-      if (findingOptions) options.sort((a, b) => b.evidence.length - a.evidence.length);
+      if (findingOptions) options.sort((a, b) => (requestedFuture ? 0 : Number(!!a.statusLabel) - Number(!!b.statusLabel)) || b.evidence.length - a.evidence.length);
       const selected = options[0]?.id ?? firstReadTab;
       if (selected) await run('switch_tab', { tabId: selected });
       const progress = `I opened and read ${readUrls.size} source pages in browser tabs.`;
@@ -485,10 +514,15 @@ export async function runLocalAgent(input: AgentInput, call: Call): Promise<stri
         : exploring ? 'I checked this page but found no readable linked options. The page remains open on the left.'
           : 'Search returned no readable verified source pages. Try a more specific funding goal or an official website URL.';
       if (!explained && discovery && options.some((option) => option.evidence.length)) {
-        report = [progress, 'Potential opportunities from the pages I read. Eligibility is unverified.',
-          ...options.filter((option) => option.evidence.length).map((option) =>
-            [plainMarkdown(option.url), ...option.evidence.map((line) => '> ' + plainMarkdown(line))].join('\n')),
-          'Start with the selected notice. Check applicant requirements and the current deadline before preparing documents.'].join('\n\n');
+        const available = options.filter(option => option.evidence.length && (requestedFuture || !option.statusLabel));
+        const later = options.filter(option => option.evidence.length && !requestedFuture && option.statusLabel);
+        const renderOption = (option: typeof options[number]) =>
+          [plainMarkdown(option.url), ...(option.statusLabel ? [option.statusLabel] : []), ...option.evidence.map(line => '> ' + plainMarkdown(line))].join('\n');
+        report = [progress,
+          ...(available.length ? ['Potential opportunities from the pages I read. Eligibility is unverified.', ...available.map(renderOption)] : []),
+          ...(later.length ? ['Upcoming or recurring notices (not currently open). Eligibility is unverified.', ...later.map(renderOption)] : []),
+          options.some(option => option.statusLabel) ? 'Check the labeled status and issuer’s next opening before preparing documents.' :
+            'Start with the selected notice. Check applicant requirements and the current deadline before preparing documents.'].join('\n\n');
       }
     }
   } else if (intent === 'chat') {

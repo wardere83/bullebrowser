@@ -254,26 +254,54 @@ export function reviewFundingTerms(input: Record<string, unknown>) {
       .replace(/\b(?:not|never)\s+(?:be\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'are eligible')
       .replace(/\bno\s+(?:areas?|regions?|locations?|states?|applicants?|residents?)(?:\s+(?:from|in|outside)\s+(?:(?!(?:may|can|must|shall|will|are|is|was|were|apply|applies|eligible|excluded|qualify|qualifies|barred|disqualified)\b)[\p{L}\p{M}\p{N}'’·-]+(?:[,.]?\s+)){0,10}?(?!(?:may|can|must|shall|will|are|is|was|were|apply|applies|eligible|excluded|qualify|qualifies|barred|disqualified)\b)[\p{L}\p{M}\p{N}'’·-]+)?\s+(?:(?:are|is|will be)\s+)?(?:ineligible|excluded|barred|disqualified)\b/giu, 'are eligible')
       .replace(/\b(?:nobody|no one|none(?: of the (?:areas?|regions?|locations?|states?))?)\s+(?:(?:is|are)\s+)?(?:ineligible|excluded|barred|disqualified)\b/gi, 'are eligible');
-    const excluded = clauses.some(clause => {
-      const stated = waiver(clause);
-      if (predicate.test(stated)) return true;
-      // A waiver with an exception still excludes its named exception.
-      if (/\beligible\s+(?:except(?: for)?|other than)\b[^.;\n]+/i.test(stated)) return true;
-      // Only a genuine affirmative predicate in this clause cancels a bare
-      // outside-location exclusion; "outside the eligible area" does not.
-      return /\boutside\b/i.test(stated) && !affirmative.test(stated);
+    const applicant = /\b(?:(?:this|the|our|your)\s+)?applicant\s+(?:is|was|resides?|lives?|operates?|cannot|can't|may not|does not|doesn't|will not|is not)\b/i;
+    // Compare only the same explicitly named place and direction. Do not
+    // infer geography from names, proximity, or an affirmative rule alone.
+    const direction = (value: string) => /^outside$/i.test(value) ? 'outside' : /^from$/i.test(value) ? 'from' : 'inside';
+    const placeKey = (value: string) => value.trim().replace(/^the\s+/i, '').replace(/[.·]/g, '').toLowerCase();
+    const location = (clause: string) => {
+      const match = clause.match(/\b(outside|inside|in|from)\s+([\p{L}\p{M}\p{N}'’· -]+?)(?=\s+(?:are|is|were|was|will|may|can|cannot|must|do|does|qualif\w*|residents?|applicants?|and|but|or|because|who|that)\b|[,.!?;]|$)/iu);
+      if (!match) return undefined;
+      // A shared location list may require multiple facts. Do not decide a
+      // conjunctive exclusion using only its first named place.
+      const rest = clause.slice((match.index ?? 0) + match[0].length);
+      if (/^\s*(?:,|and\b|or\b)/i.test(rest)) return undefined;
+      return { direction: direction(match[1]!), place: placeKey(match[2]!) };
+    };
+    const criteria = clauses.map(waiver).filter(clause => !applicant.test(clause) && !/^\s*outside\b/i.test(clause));
+    const exclusions = criteria.filter(clause => predicate.test(clause) || /\beligible\s+(?:except(?: for)?|other than)\b[^.;\n]+/i.test(clause) || /\boutside\b/i.test(clause) && !affirmative.test(clause));
+    const exclusive = criteria.flatMap(clause => {
+      const match = clause.match(/^\s*only\s+([\p{L}\p{M}\p{N}'’· -]+?)\s+residents?\s+(?:are|may|can|will)\b/iu);
+      const place = match ? placeKey(match[1]!) : undefined;
+      if (place && affirmative.test(clause)) return [{ direction: 'outside', place }];
+      const located = location(clause);
+      return /^\s*only\b/i.test(clause) && located && located.direction !== 'from' && affirmative.test(clause) ? [{ direction: located.direction === 'outside' ? 'inside' : 'outside', place: located.place }] : [];
     });
-    if (excluded) {
-      // A geographic criterion is not proof that this applicant fails it.
+    const restricted = [...exclusions.flatMap(clause => {
+      const located = location(clause);
+      if (located) return [located];
+      const match = clause.match(/^\s*([\p{L}\p{M}\p{N}'’· -]+?)\s+residents?\s+(?:are|may|can|cannot|will)\b/iu);
+      return match ? [{ direction: 'inside', place: placeKey(match[1]!) }] : [];
+    }), ...exclusive];
+    const permitted = criteria.filter(clause => !predicate.test(clause) && affirmative.test(clause)).flatMap(clause => {
+      const located = location(clause);
+      return located ? [located] : [];
+    });
+    const findings = clauses.map(waiver).filter(clause => applicant.test(clause) || /^\s*outside\b/i.test(clause));
+    const directFailure = findings.some(clause => predicate.test(clause) ||
+      /\boutside\s+(?:the\s+)?(?:eligible|approved|required|allowed|covered|qualifying)\s+(?:area|region|jurisdiction|location|boundary)\b/i.test(clause) ||
+      /^\s*outside\s+(?:the\s+)?(?:region|area|eligible area|eligible region)\s*[.!?]*$/i.test(clause));
+    const applicantFailure = directFailure || findings.some(clause => {
+      const actual = location(clause);
+      if (!actual) return false;
+      const equal = (criterion: { direction: string; place: string }) => criterion.direction === actual.direction && criterion.place === actual.place;
+      // Conflicting clauses must remain unverified, not disqualified.
+      return restricted.some(equal) && !permitted.some(equal);
+    });
+    if (exclusions.length || exclusive.length || directFailure) {
       checks.geographicExclusion = true;
-      const applicantFinding = clauses.some(clause => {
-        const stated = waiver(clause);
-        const explicitApplicant = /\b(?:(?:this|the|our|your)\s+)?applicant\s+(?:is|was|resides?|lives?|operates?|cannot|can't|may not|does not|doesn't|will not|is not)\b/i.test(stated);
-        const shorthand = /^\s*outside\b/i.test(stated);
-        return (explicitApplicant || shorthand) && (predicate.test(stated) || /\boutside\b/i.test(stated) && !affirmative.test(stated));
-      });
-      checks.geographicEligibility = applicantFinding ? false : null;
-      if (applicantFinding) checks.disqualified = true;
+      checks.geographicEligibility = applicantFailure ? false : null;
+      if (applicantFailure) checks.disqualified = true;
     }
   }
   // An unmet prerequisite, not a waived one: the waived prerequisite's own words

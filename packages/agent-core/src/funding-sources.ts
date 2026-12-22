@@ -30,12 +30,13 @@ const charity = /\b(?:philanthrop\w*|charitable|foundations?|corporate giving)\b
 // The remaining request may still name an independently requested bid.
 const GRANT_WORK = String.raw`(?:management|writing|administration|advisory|consulting|tracking|research|monitoring|reporting|processing|evaluation|accounting|software|systems?|services?|support)`;
 const GRANT_SERVICE = new RegExp(String.raw`\bgrants?[ -]+(?=${GRANT_WORK}\b)`, 'gi');
-const GRANT_SOLICITATION = new RegExp(String.raw`\b(?:grants?|funding)[ -]+(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\b|\b(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\s+for\s+(?:the\s+)?(?:(?!(?:and|or|but|yet|however|services?|management|procurement|support)\b)[\w-]+\s+){0,4}?grants?\b(?![ -]+${GRANT_WORK}\b)`, 'gi');
+const GRANT_SOLICITATION = new RegExp(String.raw`\b(?:grants?|funding)[ -]+(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\b(?!\s+for\s+(?:the\s+)?(?:grants?|funding)[ -]+${GRANT_WORK}\b)|\b(?:rfps?|rfqs?|rfis?|solicitations?|requests?\s+for\s+proposals?)\s+for\s+(?:the\s+)?(?:(?!(?:and|or|but|yet|however|services?|management|procurement|support)\b)[\w-]+\s+){0,4}?grants?\b(?![ -]+${GRANT_WORK}\b)`, 'gi');
 
 export function opportunityScope(request: string): 'bids' | 'grants' | 'both' {
   const topic = request.replace(/\b(?:no|without|exclude|excluding)\s+(?:public |commercial )?(?:bids?|contracts?|loans?|grants?|procurement)\b/gi, '');
-  const procurement = bids.test(withoutAuctionBids(topic).replace(GRANT_SOLICITATION, 'grant'));
-  const grants = /\b(?:grants?|nofos?|forgivable\s+loans?|loan\s+forgiveness)\b/i.test(procurement ? topic.replace(GRANT_SERVICE, ' ') : topic) || charity.test(topic);
+  const qualified = topic.replace(GRANT_SOLICITATION, 'grant');
+  const procurement = bids.test(withoutAuctionBids(qualified));
+  const grants = /\b(?:grants?|nofos?|forgivable\s+loans?|loan\s+forgiveness)\b/i.test(procurement ? qualified.replace(GRANT_SERVICE, ' ') : qualified) || charity.test(topic) || /\bfunding\s+(?:and|or|alongside|as well as)\b|\b(?:and|or|alongside|as well as)\s+funding\b/i.test(qualified);
   if (procurement && !grants) return 'bids';
   if (grants && !procurement) return 'grants';
   return 'both';
@@ -85,7 +86,7 @@ const ELIGIBLE_RECIPIENT = new RegExp(String.raw`\b(${RECIPIENT_CLASS})\s+(?:are
 // A bare or ambiguous purpose cannot itself turn a denied offer into funding.
 const APPLICATION_OBJECT = /\b(?:apply|applying|applications?|eligible)(?:\s+(?:online|[\w-]+ly|in person|now|today|here|again|also|only|through (?:the|our|this) (?:online )?portal|using (?:the|our|this) (?:online )?form)){0,5}\s+(?:for|to receive)\s+([^.;,\n]+)|\bapply(?:\s+(?:online|[\w-]+ly|in person|now|today|here|again|also|only)){0,5}\s+to\s+(?!receive\b)([^.;,\n]+)/i;
 const NON_FUNDING_APPLICATION = /^(?:(?:the|a|an|your|their|new|temporary|free|annual|student|local|remote|summer)\s+)*(?:library cards?|memberships?|jobs?|employment|parking permits?|driver'?s? licen[cs]es?|passports?|visas?|credit cards?|library membership|building permits?|admission)\b/i;
-const FUNDING_OBJECT = /\$\s*\d|\b(?:grants?|funding|awards?|fellowships?|loans?|scholarships?|program(?:me)?s?|opportunit(?:y|ies)|solicitations?|bids?|tenders?|proposals?|rfps?|rfqs?|ifbs?|contracts?)\b/i;
+const FUNDING_OBJECT = /[$£€]\s*\d|\b(?:USD|CAD|AUD|EUR|GBP|KES|CHF|JPY|ZAR)\s*\d|\b(?:grants?|funds?|funding|awards?|fellowships?|loans?|scholarships?|program(?:me)?s?|opportunit(?:y|ies)|solicitations?|bids?|tenders?|proposals?|rfps?|rfqs?|ifbs?|contracts?)\b/i;
 // Inspect each independent instruction, then both application-target
 // captures. A "to" phrase can name an agency or an unrelated object; a
 // destination may also carry an explicit purpose ("to the district for ...").
@@ -165,7 +166,7 @@ const FUNDING_PROVIDER = /\b(?:funding|grants?)\s+(?:for|of)\s+[^,.;\n]{1,80}\s+
 // A deadline or explicit applicant eligibility supports an offered award. Do
 // not infer that an unrelated application ("apply for a library card") is
 // for the funding merely because it appears somewhere on the same page.
-const FUNDING_APPLICATION = /(?:^|\n|[.!?;]\s+)(?:the\s+)?(?:applications?|proposals?)\s+(?:are\s+)?(?:due|open|invited|accepted)\b|\beligible\s+[\w-]+(?:\s+[\w-]+){0,4}\s+(?:may|can)\s+apply\b(?!\s+(?:for|to)\b)|\b(?:apply|applications?)\s+(?:for|to receive)\s+(?:[\w-]+\s+){0,4}(?:grants?|funding|awards?)\b|\b(?:grant|funding|award)\s+applications?\s+(?:are\s+)?(?:due|open|invited|accepted)\b/i;
+const FUNDING_APPLICATION = /\bsubmit\s+(?:an?|the|your|our)?\s*(?:completed\s+)?(?:applications?|proposals?|responses?)\b|(?:^|\n|[.!?;]\s+)(?:the\s+)?(?:applications?|proposals?)\s+(?:are\s+)?(?:due|open|invited|accepted)\b|\beligible\s+[\w-]+(?:\s+[\w-]+){0,4}\s+(?:may|can)\s+apply\b(?!\s+(?:for|to)\b)|\b(?:apply|applications?)\s+(?:for|to receive)\s+(?:[\w-]+\s+){0,4}(?:grants?|funding|awards?)\b|\b(?:grant|funding|award)\s+applications?\s+(?:are\s+)?(?:due|open|invited|accepted)\b/i;
 function providerApplicationLinked(offer: string): boolean {
   // The provider and immediately neighboring application evidence must be in
   // the same notice context; unrelated application nouns do not qualify.
@@ -173,24 +174,30 @@ function providerApplicationLinked(offer: string): boolean {
     const index = match.index ?? 0;
     const before = offer.slice(0, index).split('\n').slice(-2).join('\n');
     const after = offer.slice(index + match[0].length).replace(/^[.!?;\s]+/, '').split('\n')[0] ?? '';
-    if (FUNDING_APPLICATION.test(before) || FUNDING_APPLICATION.test(after)) return true;
+    if ([before, after].some(line => FUNDING_APPLICATION.test(line) && !unrelatedFundingApplication(line))) return true;
   }
   return false;
 }
 const GENERIC_OFFER = /\b(?:nonprofits?|schools?|organizations?|businesses?|applicants?)\b[^.;\n]{0,120}\b(?:do not receive|without)\b[^.;\n]{0,50}\bfunding\b[^.;\n]{0,50}\b(?:may|can)\s+apply\b|\b(?:apply|applying|applications? (?:are |is )?(?:invited|accepted|open))\s+(?:for|to receive)\s+(?:[\w-]+\s+){0,4}(?:funding|awards?|fellowships?)\b|\b(?:funding|awards?|fellowships?)\s+(?:are|is|will be|remain)\s+(?:available|offered|open|awarded)\b|\b(?:offers?|provides?|announces?|awards?)\s+(?:[\w-]+\s+){0,4}(?:funding|awards?|fellowships?)\b|\b(?:notice|call|opportunities?)\s+(?:for|of)\s+funding\b|\bfunding opportunit(?:y|ies)\b|\bfunding\s+(?:program|round)\b|\b(?:grant|funding|award)\s+applications?\s+(?:are|is)\s+(?:open|accepted|invited)\b/i;
 
+// A generic guide is not a program announcement. Preserve concrete offer
+// clauses elsewhere in the same notice instead of discarding whole pages.
+const GUIDANCE_HEADING = /^\s*(?:how to (?:apply|submit|find|search|qualify)|(?:a |the )?(?:guide|guides|tips|advice|instructions|help)\s+(?:to|for|on)|grant application (?:guide|instructions|tips))\b/i;
 // Mixed-instrument checks conservatively count grant components. Discovery
 // instead needs a current offer or a grant heading with application evidence.
 function grantProgramOffered(text: string): boolean {
   const lines = splitOfferClauses(text);
   const application = (line: string) => !unrelatedFundingApplication(line) &&
-    /\b(?:applications?|proposals?)\s+(?:are\s+)?(?:due|open|invited|accepted)|\b(?:may|can|must)\s+apply\b|\b(?:apply|eligible|open to|deadline)\b/i.test(line);
+    /\bsubmit\s+(?:an?|the|your|our)?\s*(?:completed\s+)?(?:applications?|proposals?|responses?)\b|\b(?:applications?|proposals?)\s+(?:are\s+)?(?:due|open|invited|accepted)|\b(?:may|can|must)\s+apply\b|\b(?:apply|eligible|open to|deadline)\b/i.test(line);
   return lines.some((line, i) => {
-    if (!grantOffered(plain(line), true) || /\b(?:(?:guide|guides|advice|tips)\s+(?:to|for|on)\s+(?:[\w-]+\s+){0,3}grants?|grant[- ](?:writing|management|administration|consulting|tracking|services?|software|guides?))\b/i.test(line)) return false;
+    if (GUIDANCE_HEADING.test(line) || !grantOffered(plain(line), true) || /\b(?:(?:guide|guides|advice|tips)\s+(?:to|for|on)\s+(?:[\w-]+\s+){0,3}grants?|grant[- ](?:writing|management|administration|consulting|tracking|services?|software|guides?))\b/i.test(line)) return false;
     const issuer = line.split(/\b(?:who|that|which)\b/i)[0] ?? line;
     const priorAward = /\b(?:received|was awarded|were awarded|previously awarded|past grants?)\b/i.test(issuer);
     if (priorAward) return false;
     if (/\b(?:grants?\s+(?:are|is|will be|may be|can be)\s+(?:available|open|offered|awarded|provided|issued)|(?:offers?|provides?|announces?|awards?)\s+(?:[\w-]+\s+){0,4}grants?|grants?\s+(?:support|fund|help|cover|provide)\b|grants?\s+for\s+[^.;\n]{1,80}\s+(?:are|is)\s+awarded\b|grant\s+(?:rfps?|solicitations?)\b)/i.test(line)) return true;
+    // Instructions can support a neighboring program heading but do not
+    // themselves establish that a particular grant is being offered.
+    if (/^\s*(?:(?:grant|funding)\s+)?applicants?\s+(?:must|should|need|are required|can)\b|^\s*submit\s+(?:an?|the|your)\s+(?:grant\s+|funding\s+)?application\b/i.test(line)) return false;
     return [line, lines[i-1] ?? '', lines[i+1] ?? ''].some(application);
   });
 }
@@ -202,7 +209,9 @@ export function fundingOfferMatchesScope(text: string, scope: ReturnType<typeof 
   const identifiesAward = provider !== offer && providerApplicationLinked(offer);
   const unqualified = withoutAuctionBids(offer).replace(GRANT_SOLICITATION, 'grant');
   const procurement = bids.test(unqualified);
-  const grantContext = procurement ? provider.replace(GRANT_SERVICE, ' ') : provider;
+  const grantProvider = provider.replace(GRANT_SOLICITATION, 'grant');
+  const grantContext = (procurement ? grantProvider.replace(GRANT_SERVICE, ' ') : grantProvider)
+    .split('\n').filter(line => !GUIDANCE_HEADING.test(line)).join('\n');
   const grant = grantProgramOffered(grantContext) ||
     /\b(?:nofos?|notices? of funding|sbir|sttr)\b/i.test(offer) ||
     (!procurement && (identifiesAward || GENERIC_OFFER.test(grantContext) || fullyForgivable(grantContext)));

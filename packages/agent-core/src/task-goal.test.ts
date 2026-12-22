@@ -374,6 +374,28 @@ describe('keyless discovery selection', () => {
     ['Find grants for schools', 'School grants are available. Apply for equipment to retain jobs by March 1, 2027.', true],
     ['Find grants for schools', 'School grants are available. Apply to the department, then apply to jobs at the district.', false],
     ['Find grants for schools', 'School grants are available. Apply to the department; apply for classroom equipment by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants are available. Apply to the Example Foundation by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants are available. Apply for the Community Impact Fund by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants are available. Eligible schools may apply for up to £5,000 by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants are available. Eligible schools may apply for up to €5,000 by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants are available. Eligible schools may apply for USD 5,000 by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants. Submit an application by March 1, 2027.', true],
+    ['Find grants for schools', 'Funding for classroom equipment is provided by the Example Foundation. Submit an application by March 1, 2027.', true],
+    ['Find grants for schools', 'How to apply for grants. Applicants must prepare a project budget and submit an application.', false],
+    ['Find grants for schools', 'How to apply for funding. Applicants must submit an application and a project budget.', false],
+    ['Find grants for schools', 'School grants. How to apply for grants. Submit an application by March 1, 2027.', true],
+    ['Find grants for schools', 'School grants. 2026 round: applications are closed. 2027 round: applications are due March 1, 2027.', true],
+    ['Find grants for schools', 'School grants. 2026 round: applications are due March 1, 2027. 2027 round: applications are closed.', false],
+    ['Find grants for schools', 'Funding RFP for schools. Applications are due March 1, 2027.', true],
+    ['Find school transport RFPs', 'Funding RFP for schools. Applications are due March 1, 2027.', false],
+    ['Find funding and school transport RFPs', 'Funding RFP for schools. Applications are due March 1, 2027.', true],
+    ['Find grants for schools', 'Funding RFP for grant management services. Vendors must submit proposals.', false],
+    ['Find grants for schools', 'How to apply for grants. Applicants must submit a grant application.', false],
+    ['Find grants for schools', 'Grant application guide. Grant applicants must prepare a project budget and submit an application.', false],
+    ['Find grants for schools', 'School grants. Grant applicants must prepare a project budget and submit an application by March 1, 2027.', true],
+    ['Find grants for schools', 'We do not offer grants to individuals. Schools may apply for the Community Impact Fund by March 1, 2027.', true],
+    ['Find school consulting RFPs', 'Funding RFP for grant management services. Vendors must submit proposals.', true],
+    ['Find school consulting RFPs', 'Grant RFP for grant management services. Vendors must submit proposals.', true],
   ] as const)('matches affirmative offers to the requested scope: %s / %s', async (request, page, expected) => {
     const { reply, read } = await discover(request, [['https://issuer.example.org/notice', page]]);
     expect(read).toHaveLength(1);
@@ -381,6 +403,31 @@ describe('keyless discovery selection', () => {
     if (expected) expect(reply).toContain('Eligibility is unverified');
   });
 
+  it.each([
+    ['Find forecast grants for schools', 'School grant opportunity is forecasted. Applications are due March 1, 2027.', 'Forecast: not open yet'],
+    ['Find recurring grants for schools', 'School grants are awarded annually. Applications were due November 1, 2026.', 'Recurring: latest round closed'],
+    ['Find sources sought notices', 'Sources sought: school transport. Responses are due March 1, 2027.', 'Sources sought: market research notice'],
+  ])('labels non-open opportunities without implying an application is open: %s', async (request, page, label) => {
+    const { reply } = await discover(request, [['https://issuer.example.org/notice', page]]);
+    expect(reply).toContain('Potential opportunities');
+    expect(reply).toContain(label);
+  });
+  it('retains non-open sources separately from currently actionable opportunities in an ordinary discovery', async () => {
+    const { reply } = await discover('Find grants for schools', [
+      ['https://issuer.example.org/forecast', 'School grant opportunity is forecasted. Applications are due March 1, 2027.'],
+      ['https://issuer.example.org/open', 'School grants are available. Eligible schools may apply by March 1, 2027.'],
+    ]);
+    expect(reply).toContain('Potential opportunities');
+    expect(reply).toContain('Upcoming or recurring notices (not currently open)');
+    expect(reply).toContain('Forecast: not open yet');
+    expect(reply.indexOf('issuer.example.org/open')).toBeLessThan(reply.indexOf('issuer.example.org/forecast'));
+  });
+  it('does not include forecasts when the user requests only currently open opportunities', async () => {
+    const { reply } = await discover('Find currently open forecast grants for schools', [
+      ['https://issuer.example.org/notice', 'School grant opportunity is forecasted. Applications are due March 1, 2027.'],
+    ]);
+    expect(reply).not.toContain('Potential opportunities');
+  });
   it('keeps a separate legitimate grant instruction without quoting a mixed recruitment instruction', async () => {
     const { reply } = await discover('Find grants for schools', [
       ['https://issuer.example.org/notice', 'School grants are available. Apply for a grant and apply to jobs at the district. Eligible schools may apply to the department by March 1, 2027.'],
