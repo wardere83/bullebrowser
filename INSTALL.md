@@ -43,9 +43,10 @@ open normally — no security workaround needed.
 > ```
 
 ### Windows
-1. Run `BulleBrowser-Setup-…exe`.
-2. If **Windows SmartScreen** appears, click **More info → Run anyway**.
-3. Follow the installer; BulleBrowser opens when it finishes.
+Current Windows installers are **unsigned**. Do not bypass SmartScreen or
+other security warnings. Use the notarized macOS release if available, or
+wait for a signed Windows installer. Windows in-app updating has not been
+verified to work with the current unsigned installers.
 
 ### Linux
 ```bash
@@ -59,7 +60,9 @@ and launch `squashfs-root/AppRun`.
 
 ## 3. (Optional) Verify your download
 
-Each release includes `checksums.txt`. To confirm your file is intact:
+Each release includes `checksums.txt`. Matching its SHA-256 values can help
+verify file integrity, but does not establish publisher identity or replace a
+valid code signature. To confirm your file is intact:
 
 ```bash
 # macOS / Linux
@@ -108,9 +111,9 @@ Preset **Skills**:
 | Problem | Fix |
 |---------|-----|
 | Mac: "can't be opened" / "is damaged" | Official releases are notarized and open normally. If you're on a source/dev build, right-click → Open → Open, or run the `xattr -dr` command above. |
-| Windows: SmartScreen blocks it | More info → Run anyway. |
+| Windows: SmartScreen blocks it | Do not bypass the warning. Current Windows installers are unsigned; wait for a signed release or use the notarized macOS release. |
 | AI panel asks for a key | Add your Anthropic API key in Settings — the agent needs it to browse and answer. |
 | Agent can't read a page | Some PDFs/non-HTML pages aren't readable; paste the text or use an HTML version. |
-| Updates | Verified updates download in the background. Click **Update** to install and automatically reopen your tabs and chat. Native updates require a brief restart. |
+| Updates | On macOS, open **Update** to view progress; the new version activates after a full quit and launch. **Restart now to install** is a separate choice. Windows in-app updating has not been verified to work with the current unsigned installers; wait for a signed Windows release. |
 
 Questions? <hello@bulleconsulting.com>

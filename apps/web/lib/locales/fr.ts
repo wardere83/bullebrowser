@@ -386,7 +386,7 @@ const text: Messages = {
   'download.sub':
     'Les programmes d’installation de la version actuelle de BulleBrowser, la plateforme stratégique de financement pour les entreprises et les CBOs. C’est une application de bureau pour macOS, Windows et Linux.',
   'download.signed':
-    'Les versions macOS sont signées avec un Developer ID et notariées par Apple. Sous Windows, SmartScreen peut vous demander une confirmation avant de lancer le programme d’installation.',
+    'Les versions macOS sont signées avec un Developer ID et notariées par Apple. Les programmes d’installation Windows actuels ne sont pas signés. Ne contournez pas SmartScreen ; utilisez la version macOS notariée ou attendez une version Windows signée.',
   'download.checking': 'Recherche de la dernière version…',
   'download.unavailableNow':
     'La liste des versions n’a pas pu être chargée pour le moment. Réessayez dans quelques minutes.',
@@ -420,7 +420,7 @@ const text: Messages = {
   'install.s1.mac':
     'Ouvrez le fichier .dmg, faites glisser BulleBrowser dans Applications, puis ouvrez-le. Les versions sont signées et notariées par Apple : l’application s’ouvre donc normalement.',
   'install.s1.win':
-    'Lancez le programme d’installation .exe. Si SmartScreen apparaît, choisissez « Informations complémentaires », puis « Exécuter quand même ».',
+    'Les programmes d’installation Windows actuels ne sont pas signés. Ne contournez pas SmartScreen ni les autres avertissements de sécurité. Utilisez la version macOS notariée si disponible, ou attendez un programme d’installation Windows signé.',
   'install.s1.linux': 'Rendez l’AppImage exécutable, puis lancez-la :',
   'install.s2.t': 'Commencez par l’introduction',
   'install.s2.d':
@@ -439,10 +439,10 @@ const text: Messages = {
     'Voici les quatre options de navigation dans Your Assistant. Chacune commence par une courte question après votre choix.',
   'install.note.t': 'À propos des avertissements de sécurité',
   'install.note.d':
-    'Les versions macOS sont signées avec un Developer ID et notariées par Apple. Sous Windows, SmartScreen peut afficher un avertissement avant le lancement d’un programme d’installation récemment publié. Chaque version comprend un fichier de sommes de contrôle SHA-256, accessible depuis la page de téléchargement.',
+    'Les versions macOS sont signées avec un Developer ID et notariées par Apple. Les programmes d’installation Windows sont actuellement non signés. Ne contournez pas SmartScreen. Le fichier de sommes SHA-256 de la page de téléchargement permet de vérifier l’intégrité du fichier, mais pas l’identité de son éditeur.',
   'install.updates.t': 'Mises à jour',
   'install.updates.d':
-    'Ouvrez Update pour voir la progression sans fermer l’application. Le téléchargement et la vérification se font en arrière-plan. Lorsque Update ready apparaît, continuez à naviguer : la nouvelle version s’active après avoir complètement quitté puis relancé l’application. Sur Mac, fermer une fenêtre ne quitte pas l’application. Restart now to install est un choix distinct qui enregistre d’abord vos onglets et votre brouillon.',
+    'Sur macOS, ouvrez Update pour suivre la progression sans fermer l’application. Lorsque Update ready apparaît, la nouvelle version s’active après avoir complètement quitté puis relancé l’application ; fermer une fenêtre ne suffit pas. Restart now to install est une option distincte qui enregistre d’abord vos onglets et votre brouillon. Le fonctionnement de la mise à jour intégrée sous Windows avec des programmes d’installation non signés n’est pas actuellement vérifié ; attendez une version Windows signée.',
   'install.next': 'Découvrir l’application',
 
   'about.h1': 'À propos de Bulle Consulting',
