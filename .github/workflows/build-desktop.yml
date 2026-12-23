@@ -420,6 +420,7 @@ jobs:
           }
 
       - name: Verify Windows release signatures before artifact upload
+        id: windows_signature_check
         if: matrix.target == 'win' && env.IS_RELEASE == '1'
         shell: pwsh
         run: |
@@ -450,7 +451,9 @@ jobs:
           cat checksums-${{ matrix.target }}.txt || true
 
       - uses: actions/upload-artifact@v4
-        if: always()
+        # Failed Windows release signing must not expose unverified installers
+        # even as downloadable run artifacts. Preserve non-release diagnostics.
+        if: always() && (matrix.target != 'win' || env.IS_RELEASE != '1' || (success() && steps.windows_signature_check.outcome == 'success'))
         with:
           name: bullebrowser-${{ matrix.target }}
           path: |
