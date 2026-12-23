@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { browserSearch } from './browser-search.js';
+import { fundingSearchQuery } from './funding-sources.js';
 import { webSearchTool } from './search.js';
 import type { ToolRuntime } from './types.js';
 
@@ -42,7 +43,7 @@ it('searches visibly without a key and filters prohibited or duplicate result UR
   expect(await tool.execute({ query: 'school grants', count: 2 })).toMatchObject({ mode: 'browser', results: [{ url: 'https://agency.gov/program' }, { url: 'https://school.edu/funding' }] });
   const destination = new URL(f.navigate.mock.calls[0]![1]);
   expect(destination.origin).toBe('https://www.bing.com');
-  expect(destination.searchParams.get('q')).toBe('school grants official grant program eligibility');
+  expect(destination.searchParams.get('q')).toBe(fundingSearchQuery('school grants', true, { siteExclusions: false }));
   expect(fetch).not.toHaveBeenCalled();
 });
 it.each(['123456789', '123 45 6789', '123-45-6789'])('redacts unlabeled SSN-like values from visible funding searches: %s', async identifier => {
@@ -239,7 +240,7 @@ it('searches Startpage first, which returns its results as direct links', async 
   expect(f.navigate).toHaveBeenCalledOnce();
   const destination = new URL(f.navigate.mock.calls[0]![1]);
   expect(destination.origin + destination.pathname).toBe('https://www.startpage.com/do/search');
-  expect(destination.searchParams.get('q')).toBe('New Jersey small business grants official grant program eligibility');
+  expect(destination.searchParams.get('q')).toBe(fundingSearchQuery('New Jersey small business grants', true, { siteExclusions: false }));
 });
 
 it('falls back to Bing when Startpage shows a challenge instead of results', async () => {
@@ -324,7 +325,7 @@ it('opens the engine and types the query into its box, like a person', async () 
   const f = typing();
   expect(await f.search('New Jersey small business grants', 3)).toMatchObject({ engine: 'Startpage', results: [{ url: 'https://www.njeda.gov/activeprograms/' }] });
   expect(f.navigate.mock.calls.map(([, url]) => url)).toEqual(['https://www.startpage.com/']);
-  expect(f.type).toHaveBeenCalledWith('tab', '#q', 'New Jersey small business grants official grant program eligibility');
+  expect(f.type).toHaveBeenCalledWith('tab', '#q', fundingSearchQuery('New Jersey small business grants', true, { siteExclusions: false }));
   expect(f.pressKey).toHaveBeenCalledWith('tab', 'Enter');
 });
 
@@ -332,6 +333,7 @@ it('loads the results page directly when the search box cannot be used', async (
   const f = typing({ typeFails: true });
   expect(await f.search('school grants', 3)).toMatchObject({ engine: 'Startpage' });
   expect(f.navigate.mock.calls.map(([, url]) => new URL(url).pathname)).toEqual(['/', '/do/search']);
+  expect(new URL(f.navigate.mock.calls[1]![1]).searchParams.get('q')).toBe(fundingSearchQuery('school grants', true, { siteExclusions: false }));
   expect(f.pressKey).not.toHaveBeenCalled();
 });
 
