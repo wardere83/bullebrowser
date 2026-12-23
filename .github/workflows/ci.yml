@@ -102,6 +102,10 @@ jobs:
         run: pnpm --filter @bullebrowser/desktop exec node scripts/check-native-install.mjs
       - name: Check native updater restart behavior
         run: pnpm --filter @bullebrowser/desktop exec node --test scripts/updater-relaunch-check.cjs
+      - name: Windows installer signature gate regression tests
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        run: ./scripts/verify-windows-release.test.ps1
       - name: Intel Mac desktop build
         if: matrix.os == 'macos-15-intel'
         run: pnpm --filter @bullebrowser/desktop build
