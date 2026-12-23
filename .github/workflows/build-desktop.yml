@@ -401,13 +401,31 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          if ($env:WINDOWS_CERTIFICATE) {
-            $bytes = [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE)
-            [IO.File]::WriteAllBytes("$PWD/cert.pfx", $bytes)
-            $env:CSC_LINK = "$PWD/cert.pfx"
-            $env:CSC_KEY_PASSWORD = $env:WINDOWS_CERTIFICATE_PASSWORD
+          $ErrorActionPreference = 'Stop'
+          if ($env:IS_RELEASE -eq '1' -and (-not $env:WINDOWS_CERTIFICATE -or -not $env:WINDOWS_CERTIFICATE_PASSWORD)) {
+            throw 'Windows release requires a provisioned code-signing credential. Refusing to publish unsigned installers.'
           }
-          pnpm --filter @bullebrowser/desktop package:win --publish never
+          $certificatePath = Join-Path $env:RUNNER_TEMP ('bulle-windows-' + [guid]::NewGuid().ToString() + '.pfx')
+          try {
+            if ($env:WINDOWS_CERTIFICATE) {
+              $bytes = [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE)
+              [IO.File]::WriteAllBytes($certificatePath, $bytes)
+              $env:CSC_LINK = $certificatePath
+              $env:CSC_KEY_PASSWORD = $env:WINDOWS_CERTIFICATE_PASSWORD
+            }
+            pnpm --filter @bullebrowser/desktop package:win --publish never
+            if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed.' }
+          } finally {
+            if (Test-Path -LiteralPath $certificatePath) { Remove-Item -LiteralPath $certificatePath -Force }
+          }
+
+      - name: Verify Windows release signatures before artifact upload
+        if: matrix.target == 'win' && env.IS_RELEASE == '1'
+        shell: pwsh
+        run: |
+          $version = node -p "require('./apps/desktop/package.json').version"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not resolve release version.' }
+          ./scripts/verify-windows-release.ps1 -ReleaseDirectory apps/desktop/release -Version $version
 
       - name: Build Linux installers
         if: matrix.target == 'linux'
