@@ -27,15 +27,16 @@ function Test-BulleWindowsRelease {
     }
     $required = @(
         "BulleBrowser-Setup-$ReleaseVersion-x64.exe",
-        "BulleBrowser-Setup-$ReleaseVersion-arm64.exe",
-        "BulleBrowser-Setup-$ReleaseVersion.exe"
+        "BulleBrowser-Setup-$ReleaseVersion-arm64.exe"
     )
     foreach ($name in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $Directory $name) -PathType Leaf)) {
             throw "Required installer missing: $name"
         }
     }
-    # Verify every top-level .exe that the publisher will upload, not just one.
+    # Verify every top-level .exe that the publisher will upload, including
+    # the universal installer if electron-builder emits one. The configured
+    # architecture-specific NSIS targets are mandatory; universal is optional.
     foreach ($installer in Get-ChildItem -LiteralPath $Directory -Filter '*.exe' -File) {
         $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
         $publisher = if ($signature.SignerCertificate) {
