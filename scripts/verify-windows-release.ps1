@@ -20,7 +20,7 @@ function Assert-BulleInstallerSignature {
     }
 }
 
-function Test-BulleWindowsRelease {
+function Get-BulleWindowsReleaseInstallers {
     param([string] $Directory, [string] $ReleaseVersion)
     if ($ReleaseVersion -notmatch '^\d+\.\d+\.\d+$') {
         throw 'Expected a concrete semver release version.'
@@ -37,7 +37,12 @@ function Test-BulleWindowsRelease {
     # Verify every top-level .exe that the publisher will upload, including
     # the universal installer if electron-builder emits one. The configured
     # architecture-specific NSIS targets are mandatory; universal is optional.
-    foreach ($installer in Get-ChildItem -LiteralPath $Directory -Filter '*.exe' -File) {
+    Get-ChildItem -LiteralPath $Directory -Filter '*.exe' -File
+}
+
+function Test-BulleWindowsRelease {
+    param([string] $Directory, [string] $ReleaseVersion)
+    foreach ($installer in Get-BulleWindowsReleaseInstallers -Directory $Directory -ReleaseVersion $ReleaseVersion) {
         $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
         $publisher = if ($signature.SignerCertificate) {
             $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
