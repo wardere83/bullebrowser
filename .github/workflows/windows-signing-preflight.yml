@@ -1,0 +1,116 @@
+name: Windows signing preflight
+
+# Manually run only after the windows-signing environment is protected and the
+# Public Trust certificate profile is approved. This never publishes a release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Validate signing configuration
+        shell: pwsh
+        env:
+          CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in @('CLIENT_ID', 'TENANT_ID', 'SUBSCRIPTION_ID')) {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            $parsed = [guid]::Empty
+            if (-not [guid]::TryParse($value, [ref]$parsed) -or $parsed -eq [guid]::Empty) {
+              throw "Missing or invalid configured Azure $name."
+            }
+          }
+          if ($env:SIGNING_ENDPOINT -notmatch '^https://[a-z0-9]+\.codesigning\.azure\.net/?$') {
+            throw 'Configure the official regional Artifact Signing endpoint.'
+          }
+          if ($env:SIGNING_ACCOUNT -ne 'bullebrowser-signing' -or $env:SIGNING_PROFILE -ne 'bullebrowser-windows') {
+            throw 'Signing identity is not the expected dedicated BulleBrowser account/profile.'
+          }
+
+      - name: Build isolated unsigned test executable
+        id: fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('bulle-signing-smoke-' + [guid]::NewGuid())
+          dotnet new console --name BulleSigningSmoke --output "$root" --no-restore
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create the test executable project.' }
+          dotnet build "$root" --configuration Release --output "$root\out"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not compile the test executable.' }
+          $exe = Join-Path $root 'out\BulleSigningSmoke.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Missing test executable.' }
+          if ((Get-AuthenticodeSignature -LiteralPath $exe).Status -ne 'NotSigned') { throw 'Test executable must initially be unsigned.' }
+          "path=$exe" >> $env:GITHUB_OUTPUT
+          "directory=$root" >> $env:GITHUB_OUTPUT
+
+      - name: Authenticate to Azure with GitHub OIDC
+        uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Request one Public Trust signature
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files: ${{ steps.fixture.outputs.path }}
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+          cache-dependencies: false
+
+      - name: Verify exact legacy publisher and timestamp
+        shell: pwsh
+        env:
+          FILE: ${{ steps.fixture.outputs.path }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $signature = Get-AuthenticodeSignature -LiteralPath $env:FILE
+          if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode' -or -not $signature.SignerCertificate -or -not $signature.TimeStamperCertificate) {
+            throw 'Expected a valid embedded Authenticode signature with a timestamp.'
+          }
+          $commonNames = @()
+          foreach ($rdn in $signature.SignerCertificate.SubjectName.EnumerateRelativeDistinguishedNames($false)) {
+            if ($rdn.HasMultipleElements) { throw 'Ambiguous signer subject.' }
+            if ($rdn.GetSingleElementType().Value -eq '2.5.4.3') {
+              $commonNames += $rdn.GetSingleElementValue()
+            }
+          }
+          if ($commonNames.Count -ne 1 -or $commonNames[0] -cne 'Bulle Consulting') {
+            throw 'The validated publisher does not match the exact legacy updater pin. Do not publish.'
+          }
+          Write-Host 'Azure OIDC, Public Trust signing, timestamp, and exact Bulle Consulting publisher verified. No release published.'
+
+      - name: Remove isolated fixture
+        if: always() && steps.fixture.outputs.directory != ''
+        shell: pwsh
+        env:
+          FIXTURE_DIRECTORY: ${{ steps.fixture.outputs.directory }}
+        run: |
+          Remove-Item -LiteralPath $env:FIXTURE_DIRECTORY -Recurse -Force
