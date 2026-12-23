@@ -40,6 +40,66 @@ Plus **one** of the two macOS notarization credential sets:
 The landing page deploys to **GitHub Pages** — no third-party host and
 no secrets required.
 
+
+### Azure Artifact Signing: Windows signing preflight (one-time)
+
+The manually dispatched `Windows signing preflight` workflow validates the
+Azure signing connection without building, uploading, or publishing a
+BulleBrowser release. It is independent of the existing production signing
+configuration.
+
+1. In GitHub **Settings → Environments**, create `windows-signing`. Under
+   **Deployment branches and tags**, choose **Selected branches and tags**
+   and allow only the exact branch `main` (no tag rules, wildcards, or other
+   branches). Protect `main` with required reviews/checks and restrict
+   changes to workflows. Verify that the deployment rule is enforced before
+   setting up federation; the workflow's `if` condition alone is not an
+   authorization boundary. Do not run the preflight if these protections
+   cannot be enforced.
+2. In Microsoft Entra, register a dedicated single-tenant application for
+   signing. Under **Certificates & secrets → Federated credentials**, add a
+   GitHub Actions credential with issuer `https://token.actions.githubusercontent.com`,
+   audience `api://AzureADTokenExchange` and exact subject
+   `repo:wardere83/bullebrowser:environment:windows-signing`. Select
+   organization `wardere83`, repository `bullebrowser`, entity type
+   **Environment**, and environment `windows-signing`. Do not create a client
+   secret or grant subscription Owner/Contributor privileges to this identity.
+3. Complete Azure Artifact Signing public organization identity validation,
+   then create the Public Trust certificate profile `bullebrowser-windows`
+   in account `bullebrowser-signing`. Confirm the publisher common name is
+   exactly `Bulle Consulting`, as required by the existing Windows updater.
+   Assign the application's **service principal** the
+   **Artifact Signing Certificate Profile Signer** role at the specific
+   certificate profile's scope, not the subscription or resource group.
+4. Add these **environment secrets** to `windows-signing` (not global
+   repository secrets):
+
+   | Secret | Value |
+   |---|---|
+   | `AZURE_CLIENT_ID` | Entra application (client) ID |
+   | `AZURE_TENANT_ID` | Entra directory (tenant) ID |
+   | `AZURE_SUBSCRIPTION_ID` | Subscription containing the signing account |
+
+   Add these **environment variables** in the same environment:
+
+   | Variable | Value |
+   |---|---|
+   | `AZURE_SIGNING_ENDPOINT` | Official regional Artifact Signing endpoint from the account overview |
+   | `AZURE_SIGNING_ACCOUNT` | `bullebrowser-signing` |
+   | `AZURE_SIGNING_PROFILE` | `bullebrowser-windows` |
+
+   Do not commit credentials or substitute a guessed region. Verify the
+   environment's branch restriction and the exact federation before dispatch.
+5. Only after all preceding steps are verified, select **Actions → Windows
+   signing preflight → Run workflow**, from `main`. The workflow requests one
+   signature for an isolated test executable and checks that its embedded
+   Authenticode signature is valid, timestamped and matches the exact
+   `Bulle Consulting` common name. A failure blocks any claim of signing
+   readiness; never bypass updater signature verification. A passing preflight
+   is not a signed production release: integrate signing into the production
+   build and verify the resulting installers and updater separately.
+
+
 ### Enable GitHub Pages (one-time)
 
 1. Go to **Settings → Pages**.
