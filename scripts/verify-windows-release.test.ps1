@@ -19,10 +19,15 @@ $directory = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $directory | Out-Null
 try {
     Expect-Failure { Test-BulleWindowsRelease -Directory $directory -ReleaseVersion '1.2.3' } 'missing installers'
-    foreach ($suffix in @('-x64', '-arm64', '')) {
+    foreach ($suffix in @('-x64', '-arm64')) {
         $name = "BulleBrowser-Setup-1.2.3$suffix.exe"
         Set-Content -LiteralPath (Join-Path $directory $name) -Value 'not an executable, never signed' -Encoding UTF8
     }
+    $two = @(Get-BulleWindowsReleaseInstallers -Directory $directory -ReleaseVersion '1.2.3')
+    if ($two.Count -ne 2) { throw 'Both configured architecture installers are required; a universal installer is not required.' }
+    Set-Content -LiteralPath (Join-Path $directory 'BulleBrowser-Setup-1.2.3.exe') -Value 'not an executable, never signed' -Encoding UTF8
+    $three = @(Get-BulleWindowsReleaseInstallers -Directory $directory -ReleaseVersion '1.2.3')
+    if ($three.Count -ne 3) { throw 'If produced, the universal installer must also be verified.' }
     Expect-Failure { Test-BulleWindowsRelease -Directory $directory -ReleaseVersion '1.2.3' } 'actual unsigned files on Windows'
 } finally {
     Remove-Item -LiteralPath $directory -Recurse -Force
