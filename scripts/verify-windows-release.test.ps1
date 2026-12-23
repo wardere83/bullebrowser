@@ -15,6 +15,17 @@ Expect-Failure { Assert-BulleInstallerSignature -Path 'wrong.exe' -Status 'Valid
 Expect-Failure { Assert-BulleInstallerSignature -Path 'bad.exe' -Status 'HashMismatch' -SignatureType 'Authenticode' -Publisher 'Bulle Consulting' } 'modified installer'
 Expect-Failure { Assert-BulleInstallerSignature -Path 'catalog.exe' -Status 'Valid' -SignatureType 'Catalog' -Publisher 'Bulle Consulting' } 'catalog signature rather than embedded Authenticode'
 
+$dnType = [System.Security.Cryptography.X509Certificates.X500DistinguishedName]
+$validDn = $dnType::new('CN=Bulle Consulting, O=Bulle Consulting, C=US')
+if ((Get-BulleSubjectCommonName -SubjectName $validDn) -cne 'Bulle Consulting') { throw 'Expected exact subject CN.' }
+Expect-Failure { Get-BulleSubjectCommonName -SubjectName ($dnType::new('O=Bulle Consulting, C=US')) } 'subject lacking CN but containing matching organization'
+Expect-Failure { Get-BulleSubjectCommonName -SubjectName ($dnType::new('OU=Bulle Consulting, C=US')) } 'subject lacking CN but containing matching organizational unit'
+Expect-Failure { Get-BulleSubjectCommonName -SubjectName ($dnType::new('CN=Bulle Consulting, CN=Other, C=US')) } 'duplicate CN'
+$suffixDn = $dnType::new('CN="Bulle Consulting, LLC", O="Bulle Consulting, LLC", C=US')
+$actualSuffix = Get-BulleSubjectCommonName -SubjectName $suffixDn
+if ($actualSuffix -cne 'Bulle Consulting, LLC') { throw 'Expected quoted CN to preserve legal suffix.' }
+Expect-Failure { Assert-BulleInstallerSignature -Path 'mismatch.exe' -Status 'Valid' -SignatureType 'Authenticode' -Publisher $actualSuffix } 'quoted CN with legal suffix'
+
 $directory = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $directory | Out-Null
 try {
