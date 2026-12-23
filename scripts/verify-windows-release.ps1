@@ -20,6 +20,26 @@ function Assert-BulleInstallerSignature {
     }
 }
 
+function Get-BulleSubjectCommonName {
+    param([System.Security.Cryptography.X509Certificates.X500DistinguishedName] $SubjectName)
+    # Read the actual CN attribute by its OID, not GetNameInfo(SimpleName),
+    # which can fall back to O/OU/email. Ambiguous multi-valued or duplicate
+    # subjects are rejected conservatively for legacy updater compatibility.
+    $commonNames = @()
+    foreach ($rdn in $SubjectName.EnumerateRelativeDistinguishedNames($false)) {
+        if ($rdn.HasMultipleElements) {
+            throw 'Multi-valued signer subject RDN is not supported for the legacy publisher pin.'
+        }
+        if ($rdn.GetSingleElementType().Value -eq '2.5.4.3') {
+            $commonNames += $rdn.GetSingleElementValue()
+        }
+    }
+    if ($commonNames.Count -ne 1 -or [string]::IsNullOrEmpty($commonNames[0])) {
+        throw 'Signer subject must contain exactly one non-empty Common Name.'
+    }
+    return $commonNames[0]
+}
+
 function Get-BulleWindowsReleaseInstallers {
     param([string] $Directory, [string] $ReleaseVersion)
     if ($ReleaseVersion -notmatch '^\d+\.\d+\.\d+$') {
@@ -45,7 +65,7 @@ function Test-BulleWindowsRelease {
     foreach ($installer in Get-BulleWindowsReleaseInstallers -Directory $Directory -ReleaseVersion $ReleaseVersion) {
         $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
         $publisher = if ($signature.SignerCertificate) {
-            $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+            Get-BulleSubjectCommonName -SubjectName $signature.SignerCertificate.SubjectName
         } else { '' }
         Assert-BulleInstallerSignature -Path $installer.Name -Status ([string]$signature.Status) -SignatureType ([string]$signature.SignatureType) -Publisher $publisher
         Write-Host "Verified Authenticode installer: $($installer.Name)"
