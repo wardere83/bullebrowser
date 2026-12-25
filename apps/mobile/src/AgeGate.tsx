@@ -11,6 +11,36 @@ export function AgeGate({
   check(declaration?: boolean): void;
 }) {
   const selfDeclaration = state?.method === 'selfDeclaration';
+  if (state?.method === 'apple' && state.status === 'declined') {
+    return (
+      <main className="mobile-shell">
+        <header>
+          <span className="brand">BulleBrowser</span>
+        </header>
+        <section className="age-gate" aria-labelledby="age-title">
+          <h1 id="age-title">Share your age range to continue</h1>
+          <p role="status">
+            Apple reports that your age range was not shared. BulleBrowser needs confirmation that
+            you are 18 or older. Your birth date stays private.
+          </p>
+          <ol>
+            <li>Open Settings and tap your name.</li>
+            <li>Tap Personal Information, then Age Range for Apps.</li>
+            <li>Tap BulleBrowser and choose Share Age Range Again if available.</li>
+            <li>Return here, tap the button below and choose Share when Apple asks.</li>
+          </ol>
+          <button disabled={checking} onClick={() => check()}>
+            {checking ? 'Checking eligibility…' : 'Check age eligibility again'}
+          </button>
+          <p>
+            If you can’t change this setting, check your Apple Account or contact Apple Support.
+            Browsing and AI stay locked until Apple confirms an adult age range.
+          </p>
+        </section>
+        <PrivacyFooter />
+      </main>
+    );
+  }
   return (
     <main className="mobile-shell">
       <header>
