@@ -140,6 +140,7 @@ function nativeRect(element: HTMLElement) {
   };
 }
 interface Message {
+  scope: string;
   role: 'user' | 'assistant';
   content: string;
 }
@@ -159,7 +160,7 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState('');
   const [question, setQuestion] = useState<(typeof BROWSER_TASKS)[number] | null>(null);
-  const [status, setStatus] = useState('A funding research browser for nonprofits and businesses.');
+  const [status, setStatus] = useState('Local search uses no AI credits. Cloud AI is optional in Settings.');
   const [error, setError] = useState('');
   const [running, setRunning] = useState(false);
   const [approval, setApproval] = useState<Approval | null>(null);
@@ -173,6 +174,8 @@ export function App() {
   const denyButton = useRef<HTMLButtonElement>(null);
   const approvalTitle = useRef<HTMLHeadingElement>(null);
   const [model, setModelState] = useState<ModelId>(savedModel);
+  // A saved key or remembered sharing consent never authorizes spending.
+  const [cloudOnce, setCloudOnce] = useState(false);
   const consent = useRef<ModelSharingConsent>(null as unknown as ModelSharingConsent);
   if (!consent.current)
     consent.current = new ModelSharingConsent(providerFor(model), globalThis.localStorage);
@@ -372,6 +375,7 @@ export function App() {
   function revokeSharing() {
     stop();
     consent.current.revoke();
+    setCloudOnce(false);
     refreshSharing((revision) => revision + 1);
   }
   async function ask(
@@ -445,6 +449,8 @@ export function App() {
     event.preventDefault();
     if (!prompt.trim() || running || !state || !ageAllowed.current) return;
     setError('');
+    const cloud = cloudOnce === true;
+    setCloudOnce(false);
     const epoch = stopEpoch.current;
     let fresh = await Mobile.getState();
     if (epoch !== stopEpoch.current) return;
@@ -469,8 +475,11 @@ export function App() {
     const taskModel = model;
     const provider = providerFor(taskModel);
     const route = modelRoute(provider === 'anthropic' ? fresh.hasKeyAnthropic : fresh.hasKeyOpenai);
-    const included = route === 'included';
-    const turn = crypto.randomUUID();
+    const included = cloud && route === 'included';
+    const scope = cloud ? provider + '/' + route : 'local';
+    const history = messages
+      .filter((message) => message.scope === scope)
+      .map(({ role, content }) => ({ role, content }));
     const text = prompt.trim();
     const selected = question;
     setRunning(true);
@@ -482,28 +491,38 @@ export function App() {
     // Set when a task is handed back unchanged so the user can start it again.
     let restored = false;
     try {
-      if (!consent.current.allows(provider, route))
-        setStatus('Review AI data sharing before starting.');
-      const allowed = await consent.current.request(provider, route, () =>
-        ask('', undefined, provider, route),
-      );
-      refreshSharing((revision) => revision + 1);
-      abort.signal.throwIfAborted();
-      if (epoch !== stopEpoch.current) return;
-      if (!allowed) {
-        setStatus('AI sharing was declined. This task did not send an AI request.');
-        return;
+      if (cloud) {
+        const account = included ? 'BulleBrowser’s relay account' : 'your saved API key';
+        const confirmed = await ask(
+          'Use ' + AI_PROVIDERS[provider].name + ' for this task only? Requests through ' +
+            account + ' can use paid credits. Decline to return to local search.',
+        );
+        if (!confirmed || epoch !== stopEpoch.current || abort.signal.aborted) {
+          setStatus('Cloud task cancelled. Start uses local search.');
+          return;
+        }
+        if (!consent.current.allows(provider, route))
+          setStatus('Review AI data sharing before starting.');
+        const allowed = await consent.current.request(provider, route, () =>
+          ask('', undefined, provider, route),
+        );
+        refreshSharing((revision) => revision + 1);
+        abort.signal.throwIfAborted();
+        if (epoch !== stopEpoch.current) return;
+        if (!allowed) {
+          setStatus('AI sharing was declined. This task did not send an AI request.');
+          return;
+        }
       }
       abort.signal.throwIfAborted();
       taskStarted = true;
-      setStatus(
-        included ? 'Starting your task with BulleBrowser included access…' : 'Starting your task…',
-      );
+      setStatus(cloud ? 'Starting the approved cloud task…' : 'Searching without AI credits…');
       setPrompt('');
       setQuestion(null);
       setActivity([]);
       setFreshGrants(new Set());
-      setMessages((previous) => [...previous, { role: 'user', content: text }]);
+      // Do not forward a local conversation when starting a cloud task.
+      setMessages((previous) => [...previous, { scope, role: 'user', content: text }]);
       runtime.activeTabId =
         (await runtime.listTabs()).find((entry) => entry.active)?.id ?? (await runtime.newTab()).id;
       let completionIssue = '';
@@ -512,31 +531,36 @@ export function App() {
       const result = await runAgent({
         onSourceRead: (page) => grantSources.add(page),
         model: taskModel,
-        apiKey: 'native-vault-managed',
-        modelFetch: nativeModelFetch(
-          Mobile,
-          (recipient) => recipient === provider && consent.current.allows(provider, route),
-          {
-            route,
-            turn,
-            onRemaining: (remaining) => {
-              if (!included) return;
-              setFreeLeft(remaining);
-              try {
-                localStorage.setItem(FREE_LEFT_KEY, String(remaining));
-              } catch {
-                /* Shown for this session only. */
-              }
-            },
-          },
-        ),
+        // Omitting credentials dispatches to the built-in local agent.
+        ...(cloud
+          ? {
+              apiKey: 'native-vault-managed',
+              modelFetch: nativeModelFetch(
+                Mobile,
+                (recipient) => recipient === provider && consent.current.allows(provider, route),
+                {
+                  route,
+                  turn: crypto.randomUUID(),
+                  onRemaining: (remaining) => {
+                    if (!included) return;
+                    setFreeLeft(remaining);
+                    try {
+                      localStorage.setItem(FREE_LEFT_KEY, String(remaining));
+                    } catch {
+                      /* Shown for this session only. */
+                    }
+                  },
+                },
+              ),
+            }
+          : {}),
         // Grant research reads several funder pages per opportunity; 40 steps ended tasks
         // before anything was saved.
         budget: 60,
         systemPrompt: mobileSystemPrompt(new Date(), selected ? undefined : text),
         userMessage: selected ? `${selected.label}: ${text}` : text,
         userRequest: text,
-        history: messages,
+        history,
         browserTask: selected?.id,
         researchMode: true,
         referenceContext: fresh.files
@@ -593,43 +617,33 @@ export function App() {
           void loadTabs().catch(() => {});
         },
       });
-      setMessages((previous) => [...previous, { role: 'assistant', content: result }]);
+      setMessages((previous) => [...previous, { scope, role: 'assistant', content: result }]);
       setStatus(completionIssue || 'Ready for your review.');
     } catch (err) {
       if (lastText)
-        setMessages((previous) => [...previous, { role: 'assistant', content: lastText }]);
+        setMessages((previous) => [...previous, { scope, role: 'assistant', content: lastText }]);
       if (abort.signal.aborted) setStatus('Stopped.');
       else {
-        const message = (err as Error).message;
+        const message = err instanceof Error ? err.message : String(err);
         const name = AI_PROVIDERS[provider].name;
-        if (isKeyRejected(message) && !included) {
-          // A rejected saved key would fail every task. Remove it so the next run uses
-          // BulleBrowser's included access (after its own sharing notice) instead.
-          try {
-            await Mobile.setKey({ provider, key: '' });
-            // The earlier approval was for direct sending; included access shows its own notice.
-            consent.current.revoke(provider);
-            setState(await Mobile.getState());
-            // Hand the task back as it was, so Start retries it with included access.
-            setMessages((previous) =>
-              previous[previous.length - 1]?.role === 'user' &&
-              previous[previous.length - 1]?.content === text
-                ? previous.slice(0, -1)
-                : previous,
-            );
-            setPrompt(text);
-            setQuestion(selected);
-            restored = true;
-            setError(
-              `${name} did not accept the saved API key, so BulleBrowser removed it. Tap Start to run the same task with BulleBrowser’s included access, or add a new ${name} key in Settings → AI provider keys.`,
-            );
-          } catch {
-            setError(friendlyTaskError(message, provider));
-          }
-        } else if (isKeyRejected(message)) {
+        if (!cloud) {
+          setError('Local search could not finish. Check the website or try a simpler search.');
+        } else if (
+          isKeyRejected(message) ||
+          /credit balance|insufficient_quota|billing|trial_exhausted|capacity|gateway_unconfigured|model_not_allowed|^402\b/i.test(message)
+        ) {
+          // Never switch billing accounts, remove a key or replay a failed request.
+          setMessages(messages);
+          setPrompt(text);
+          setQuestion(selected);
+          restored = true;
           setError(
-            'BulleBrowser’s included AI access is temporarily unavailable. Try again in a few minutes, or add your own key in Settings → AI provider keys.',
+            included
+              ? 'Included access is unavailable for ' + name + '. Start uses local search without AI credits.'
+              : 'The saved ' + name + ' account could not run this task. Start uses local search without AI credits.',
           );
+        } else if (included) {
+          setError('The included ' + name + ' request failed. Start uses local search without AI credits.');
         } else setError(friendlyTaskError(message, provider));
         setStatus('Task needs attention.');
       }
@@ -771,8 +785,24 @@ export function App() {
           </section>
           <section className="settings-section">
             <h2>Your assistant</h2>
+            <p>
+              Local search finds public sources without AI credits. Search terms can reach websites.
+              Written AI analysis requires a cloud provider.
+            </p>
+            <label className="permission">
+              <span>
+                Use cloud AI for the next task only
+                <small>Provider charges may apply. You’ll confirm before sending.</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={cloudOnce}
+                disabled={running}
+                onChange={(event) => setCloudOnce(event.target.checked)}
+              />
+            </label>
             <label>
-              Assistant
+              Cloud assistant
               <select
                 value={model}
                 disabled={running}
@@ -792,8 +822,8 @@ export function App() {
               {ASSISTANTS.find((entry) => entry.id === model)?.label} runs on{' '}
               <strong>{AI_PROVIDERS[providerFor(model)].name}</strong>.{' '}
               {(providerFor(model) === 'anthropic' ? state.hasKeyAnthropic : state.hasKeyOpenai)
-                ? 'Your own key is saved, so tasks go straight to the provider.'
-                : `It uses BulleBrowser included access${freeLeft === null ? ', a free allowance of research tasks on this device' : `: ${freeLeft} free research task${freeLeft === 1 ? '' : 's'} left on this device`}. You can also use your own key, subject to provider limits.`}
+                ? 'Approved cloud tasks use your saved key and may incur charges.'
+                : `Approved cloud tasks use BulleBrowser included access${freeLeft === null ? ', a free allowance of research tasks on this device' : `: ${freeLeft} free research task${freeLeft === 1 ? '' : 's'} left on this device`}. The relay uses BulleBrowser’s provider credits.`}
             </p>
             <p>
               {sharingAllowed
@@ -1041,7 +1071,7 @@ export function App() {
                 </button>
               ) : (
                 <button type="submit" disabled={!prompt.trim()}>
-                  Start
+                  {cloudOnce ? 'Review cost' : 'Start'}
                 </button>
               )}
             </form>
