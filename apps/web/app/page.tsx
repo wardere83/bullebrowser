@@ -18,14 +18,14 @@ export default function HomePage() {
 
   return (
     <>
-      {/* White introduction, with the navy film as the visual focal point. */}
-      <section className="relative overflow-hidden bg-white text-ink-primary">
+      {/* Ice-blue introduction, with the navy film as the visual focal point. */}
+      <section className="relative overflow-hidden bg-gradient-to-b from-brand-ice to-white text-ink-primary">
         <div className="relative mx-auto max-w-7xl px-6 pb-12 pt-20 text-center md:pb-16 md:pt-28">
           <Reveal>
-            <p className="inline-flex items-center gap-2 rounded-full border border-line bg-white px-3 py-1 text-xs tracking-wide text-ink-secondary">
+            <p className="inline-flex items-center gap-2 rounded-full bg-brand-navy px-4 py-2 text-xs font-medium tracking-wide text-white">
               <span
                 aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-primary"
+                className="h-1.5 w-1.5 rounded-full bg-brand-gold"
                 style={{ animation: 'soft-pulse 1.8s ease-in-out infinite' }}
               />
               {t('home.badge')}
@@ -62,7 +62,7 @@ export default function HomePage() {
 
       <BrowserWalkthrough />
 
-      <section className="border-y border-line bg-white py-20 md:py-24">
+      <section className="border-y border-line bg-surface-muted py-20 md:py-24">
         <div className="mx-auto max-w-6xl px-6">
           <Reveal>
             <Eyebrow>{t('app.eyebrow')}</Eyebrow>
@@ -106,7 +106,7 @@ export default function HomePage() {
       </section>
 
       {/* Privacy — a clean white statement card. */}
-      <section className="bg-surface-light py-20 md:py-24">
+      <section className="bg-surface-muted py-20 md:py-24">
         <div className="mx-auto max-w-4xl px-6">
           <Reveal>
             <div className="rounded-3xl border border-line bg-white p-8 text-center shadow-sm md:p-12">

@@ -10,28 +10,28 @@ const config: Config = {
       colors: {
         primary: {
           DEFAULT: '#20BAD1',
-          hover: '#1FA6BB',
+          hover: '#1A9BAE',
         },
         accent: {
-          DEFAULT: '#20BAD1',
-          hover: '#1FA6BB',
+          DEFAULT: '#E8D833',
+          hover: '#CBBC26',
         },
         surface: {
-          dark: '#142127',
+          dark: '#071422',
           light: '#FFFFFF',
-          muted: '#F9FAFB',
+          muted: '#EFF7F8',
         },
         ink: {
-          primary: '#142127',
-          secondary: '#6B7280',
+          primary: '#191825',
+          // Darkened brand slate for WCAG AA on white and ice surfaces.
+          secondary: '#58616B',
           inverse: '#FFFFFF',
         },
         line: {
-          DEFAULT: '#E5E7EB',
-          strong: '#CBD5E1',
+          DEFAULT: '#DCE9EC',
+          strong: '#BFD4D9',
         },
-        // BulleBrowser's own palette (packages/brand-tokens), for illustrations
-        // of the app itself.
+        // Shared brand palette (packages/brand-tokens), also used in the app previews.
         brand: {
           teal: '#20BAD1',
           gold: '#E8D833',
